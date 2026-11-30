@@ -76,7 +76,7 @@ one becomes an evaluation case in phase 3:
 - **FR2** One model, Claude Haiku 5.5 (`ANTHROPIC_MODEL_CHEAP`), with no streaming. Each call sends the system prompt
   and the last 10 turns of the conversation.
 - **FR3** The system prompt holds the persona and the log. The log is a summary of `knowledge/` of at most about
-  4,000 tokens, which Nestor keeps in a file of its own in that folder. Retrieval replaces it in phase 2. *[ASSUMPTION: the knowledge
+  5,000 tokens, which Nestor keeps in a file of its own in that folder. Retrieval replaces it in phase 2. *[ASSUMPTION: the knowledge
   goes into the prompt in phase 1, so the assistant can follow rule 2 from day one.]*
 - **FR4** The API passes the current date and time to the model with every call (rule 9).
 - **FR5** Answers are capped at 300 output tokens. A cut-off answer is still returned, and the cut is recorded.
