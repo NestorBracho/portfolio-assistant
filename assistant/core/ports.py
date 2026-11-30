@@ -1,0 +1,90 @@
+"""The core's ports to external systems, and the data that crosses them (AD-2).
+
+Phase 1 has exactly four ports: `LanguageModel`, `ConversationStore`, `KnowledgeSource` and `Clock`. Each has a fake
+in `tests/fakes.py`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from uuid import UUID
+
+if TYPE_CHECKING:
+    from assistant.core.turn import Reason, Turn
+
+
+@dataclass(frozen=True)
+class Exchange:
+    """One earlier question and its answer, as history for the model."""
+
+    question: str
+    answer: str
+
+
+@dataclass(frozen=True)
+class Knowledge:
+    """What the model may know for a turn, and the ids of the sources it came from (AD-17)."""
+
+    text: str
+    source_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Usage:
+    """One model call as billed: never a cost, which only `pricing` computes (AD-15)."""
+
+    model_id: str
+    input_tokens: int
+    output_tokens: int
+    stop_reason: str
+
+
+@dataclass(frozen=True)
+class Completion:
+    """The model's answer to one call, and its usage."""
+
+    text: str
+    usage: Usage
+
+
+@dataclass(frozen=True)
+class TurnRecord:
+    """A finished turn as the runner saves it (AD-5). `error_kind` is set only when `reason` is `error`."""
+
+    turn: Turn
+    reason: Reason
+    answer: str | None
+    latency_ms: int
+    error_kind: str | None
+
+
+@runtime_checkable
+class LanguageModel(Protocol):
+    def complete(self, system_prompt: str, history: tuple[Exchange, ...], question: str) -> Completion: ...
+
+
+@runtime_checkable
+class ConversationStore(Protocol):
+    def open(self, conversation_id: UUID | None) -> UUID:
+        """Return `conversation_id` if the store knows it, else the id of a new conversation (AD-16)."""
+        ...
+
+    def recent_exchanges(self, conversation_id: UUID, limit: int) -> tuple[Exchange, ...]:
+        """The last `limit` messages with reason `answered` and a non-empty question and answer, oldest first."""
+        ...
+
+    def save(self, record: TurnRecord) -> None: ...
+
+
+@runtime_checkable
+class KnowledgeSource(Protocol):
+    def knowledge_for(self, question: str, history: tuple[Exchange, ...]) -> Knowledge: ...
+
+
+@runtime_checkable
+class Clock(Protocol):
+    def now(self) -> datetime:
+        """The current time, timezone-aware in UTC."""
+        ...

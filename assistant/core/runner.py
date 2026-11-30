@@ -1,0 +1,109 @@
+"""Runs one chat turn through an ordered tuple of stages and always records it (AD-3, AD-5, AD-16)."""
+
+import json
+import logging
+import uuid
+from dataclasses import dataclass
+from datetime import timedelta
+from uuid import UUID
+
+from assistant.core.ports import Clock, ConversationStore, TurnRecord
+from assistant.core.turn import Continue, Reason, Reply, Stage, Turn
+
+HISTORY_LIMIT = 10
+
+logger = logging.getLogger(__name__)
+
+
+class NoAnswerError(Exception):
+    """The stages ran out and none wrote `turn.answer`."""
+
+
+@dataclass(frozen=True)
+class TurnResult:
+    conversation_id: UUID
+    answer: str
+    reason: Reason
+
+
+class Runner:
+    def __init__(self, store: ConversationStore, clock: Clock, stages: tuple[Stage, ...]):
+        self._store = store
+        self._clock = clock
+        self._stages = tuple(stages)
+
+    def run(self, question: str, page_language: str, conversation_id: UUID | None = None) -> TurnResult:
+        # A failure before the turn exists raises without a record
+        started_at = self._clock.now()
+        opened_id = self._store.open(conversation_id)
+        is_known = conversation_id is not None and opened_id == conversation_id
+        history = self._store.recent_exchanges(opened_id, HISTORY_LIMIT) if is_known else ()
+        turn = Turn(
+            conversation_id=opened_id,
+            message_id=uuid.uuid4(),
+            started_at=started_at,
+            question=question,
+            page_language=page_language,
+            history=tuple(history),
+        )
+
+        try:
+            for stage in self._stages:
+                outcome = stage(turn)
+                if not isinstance(outcome, Continue | Reply):
+                    raise TypeError(f'A stage must return Continue or Reply, not {type(outcome).__name__}')
+                turn = outcome.turn
+                if isinstance(outcome, Reply):
+                    answer, reason = outcome.answer, outcome.reason
+                    break
+            else:
+                if turn.answer is None or not turn.answer.strip():
+                    raise NoAnswerError('The stages ran out without an answer')
+                answer, reason = turn.answer, Reason.ANSWERED
+        except BaseException as error:
+            # `turn` is the last turn a stage returned, so it holds the usage already billed
+            self._record(turn, Reason.ERROR, None, type(error).__name__)
+            raise
+
+        self._record(turn, reason, answer, None)
+        return TurnResult(conversation_id=opened_id, answer=answer, reason=reason)
+
+    def _record(self, turn, reason, answer, error_kind):
+        # A wall clock can step back; a latency is never negative
+        latency_ms = max(0, (self._clock.now() - turn.started_at) // timedelta(milliseconds=1))
+        record = TurnRecord(turn=turn, reason=reason, answer=answer, latency_ms=latency_ms, error_kind=error_kind)
+        try:
+            self._store.save(record)
+        except Exception as save_error:
+            # No exc_info: a database error can quote the visitor's text
+            logger.error(json.dumps(_loggable_fields(record, type(save_error).__name__)))
+
+
+def _loggable_fields(record, save_error_kind):
+    """The record's fields without any visitor or model text: no question, answer, history or knowledge text."""
+    turn = record.turn
+    return {
+        'event': 'turn_not_saved',
+        'save_error_kind': save_error_kind,
+        'conversation_id': str(turn.conversation_id),
+        'message_id': str(turn.message_id),
+        'started_at': turn.started_at.isoformat(),
+        'page_language': turn.page_language,
+        'reason': str(record.reason),
+        'latency_ms': record.latency_ms,
+        'error_kind': record.error_kind,
+        'month_spend_eur': None if turn.month_spend_eur is None else str(turn.month_spend_eur),
+        'source_ids': None if turn.knowledge is None else list(turn.knowledge.source_ids),
+        'usages': [
+            {
+                'model_id': usage.model_id,
+                'input_tokens': usage.input_tokens,
+                'output_tokens': usage.output_tokens,
+                'stop_reason': usage.stop_reason,
+            }
+            for usage in turn.usages
+        ],
+        'cut_off': turn.cut_off,
+        'prompt_version': turn.prompt_version,
+        'prompt_hash': turn.prompt_hash,
+    }
