@@ -96,6 +96,10 @@ try:
 except UnknownModelError as error:
     raise ImproperlyConfigured(f'ANTHROPIC_MODEL_CHEAP has no price in MODEL_PRICES: {error}') from error
 
+# The kill switch (FR12). False: every turn gets the static `disabled` reply and the model is never called. Read
+# once at startup; docs/runbook.md, "Switching Clio off", says how to make a new value take effect
+ASSISTANT_ENABLED = env.bool('ASSISTANT_ENABLED', default=True)
+
 AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
     {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},
