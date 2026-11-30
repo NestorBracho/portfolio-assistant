@@ -78,6 +78,32 @@ jobs:
 
       - run: pytest
 
+  # The production files as Docker and nginx read them, not only as text (story 2.4)
+  deploy-config:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # A throwaway self-signed pair where the origin certificate goes, valid for a day
+      - name: nginx accepts deploy/nginx/api.conf
+        run: |
+          certs="$(mktemp -d)"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=api.nestorbracho.com" \
+            -keyout "$certs/origin.key" -out "$certs/origin.pem"
+          docker run --rm --add-host api:127.0.0.1 \
+            -v "$PWD/deploy/nginx/api.conf:/etc/nginx/conf.d/default.conf:ro" \
+            -v "$certs:/etc/nginx/certs:ro" \
+            nginx:1.30 nginx -t
+
+      # The api service reads ../.env, so one must exist; the variable fills the postgres service's password
+      - name: The production Compose files are valid
+        run: |
+          cp .env.example .env
+          docker compose --env-file .env.example -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml \
+            config --quiet
+        env:
+          POSTGRES_PASSWORD: ci-only-not-a-secret
+
   secrets:
     runs-on: ubuntu-24.04
     env:
