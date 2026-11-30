@@ -3,5 +3,6 @@
 import-linter==2.17
 pytest==9.2.0
 pytest-django==4.14.0
+PyYAML==6.0.4  # tests/test_production.py parses the Compose files; also installed by pre-commit
 ruff==0.17.0  # same as .pre-commit-config.yaml
 pre-commit==4.7.0  # same as the lint job in .github/workflows/checks.yml

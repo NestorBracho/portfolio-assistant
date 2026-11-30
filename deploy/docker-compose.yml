@@ -1,5 +1,7 @@
-# Local development and production alike (no staging). Run from the repository root:
+# The base for local development and production alike (no staging). Locally, from the repository root:
 #   docker compose --env-file .env -f deploy/docker-compose.yml up -d --wait
+# Production adds deploy/docker-compose.prod.yml on top (nginx in front, no published api port), as
+# docs/runbook-production-host.md describes.
 # Settings come from .env (copied from .env.example): the api reads it whole, and --env-file lets this file
 # interpolate POSTGRES_PASSWORD for the postgres service, which gets no other secret. PostgreSQL and Redis are
 # reachable only inside the Compose network: their ports are not published.
@@ -23,8 +25,17 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      # No endpoint exists yet: healthy means gunicorn accepts connections
-      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), timeout=2)"]
+      # Healthy means GET /healthz answers 200, so Django reaches PostgreSQL. The Host header is the first entry of
+      # the container's ALLOWED_HOSTS, so production needs no extra host for it; an error status or no answer within
+      # 4 s raises, and the check fails
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import os, urllib.request;
+          host = os.environ['ALLOWED_HOSTS'].split(',')[0].strip();
+          urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8000/healthz', headers={'Host': host}), timeout=4)
       interval: 10s
       timeout: 5s
       retries: 5

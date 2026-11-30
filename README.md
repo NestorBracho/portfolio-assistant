@@ -29,6 +29,7 @@ before and after.
 | Why it is built this way       | [`docs/adr/`](docs/adr): architecture decision records             |
 | What the assistant knows       | [`knowledge/`](knowledge): the versioned knowledge base, in Markdown |
 | The settings it will need      | [`.env.example`](.env.example)                                     |
+| How production is hosted       | [`docs/runbook-production-host.md`](docs/runbook-production-host.md): the EC2 host, its security group, nginx and Cloudflare |
 
 ## Principles
 

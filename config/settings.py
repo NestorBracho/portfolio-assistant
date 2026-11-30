@@ -76,6 +76,23 @@ DATABASES = {'default': env.db_url('DATABASE_URL')}
 if not DATABASES['default'].get('PASSWORD'):
     DATABASES['default']['PASSWORD'] = env.str('POSTGRES_PASSWORD', default='')
 
+# Production behind nginx and Cloudflare (story 2.4, ADR 5; docs/runbook-production-host.md). nginx terminates TLS
+# and always sets X-Forwarded-Proto, and the api publishes no port in production, so the header can be trusted.
+# A healthcheck against a database that does not answer fails within the connect timeout instead of hanging
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+DATABASES['default'].setdefault('OPTIONS', {})['connect_timeout'] = 3
+# Only off DEBUG. Locally, the only cookies are the admin's, over plain HTTP, and the admin is mounted only under
+# DEBUG; with DEBUG off the API sets no cookie at all, so plain HTTP still works
+if not DEBUG:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = 60 * 60 * 24 * 365
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+# W008, no SECURE_SSL_REDIRECT: nginx listens only on 443 and Cloudflare redirects visitors to HTTPS, so only the
+# in-container healthcheck reaches Django over HTTP, and a redirect would send it out to the internet.
+# W021, no HSTS preload: preloading commits the whole nestorbracho.com domain, a call outside this API
+SILENCED_SYSTEM_CHECKS = ['security.W008', 'security.W021']
+
 # Redis, for the rate limit counters and the caches of later stories
 REDIS_URL = env.str('REDIS_URL', default='redis://localhost:6379/0')
 
