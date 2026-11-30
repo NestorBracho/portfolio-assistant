@@ -515,3 +515,52 @@ def test_a_real_pg_dump_restores_and_passes(pings, monkeypatch, tmp_path, live, 
     assert line['rows']['django_migrations'] > 0
     assert pings == [PING_URL]
     assert _throwaways() == []
+
+
+def test_it_reaches_storage_and_heartbeat_through_story_3_2s_modules():
+    from assistant.persistence import backup_storage, heartbeat
+
+    assert restore_check.backup_storage_from_settings is backup_storage.backup_storage_from_settings
+    assert restore_check.ping is heartbeat.ping
+    assert restore_check.BACKUP_PREFIX == 'backups/'
+
+
+class StubS3Client:
+    """The two boto3 calls S3BackupStorage makes to find and fetch the latest dump."""
+
+    def __init__(self, keys, content):
+        self.keys = keys
+        self.content = content
+        self.downloaded = []
+
+    def get_paginator(self, operation):
+        assert operation == 'list_objects_v2'
+        client = self
+
+        class Paginator:
+            def paginate(self, Bucket, Prefix):  # noqa: N803 (boto3's argument names)
+                yield {'Contents': [{'Key': key} for key in client.keys if key.startswith(Prefix)]}
+
+        return Paginator()
+
+    def download_file(self, bucket, key, path):
+        self.downloaded.append(key)
+        Path(path).write_bytes(self.content)
+
+
+def test_the_real_s3_storage_hands_over_the_latest_dump(monkeypatch, pings, pg_restore, caplog):
+    from assistant.persistence.backup_storage import S3BackupStorage
+
+    client = StubS3Client(
+        ['backups/2026-11-28T031500Z.dump', 'backups/2026-11-29T031500Z.dump', 'other/2026-12-31T000000Z.dump'],
+        b'PGDMP fake dump',
+    )
+    monkeypatch.setattr(
+        restore_check, 'backup_storage_from_settings', lambda: S3BackupStorage('bucket', 'region', client=client)
+    )
+
+    status, (record,) = run(caplog)
+
+    assert status == 0
+    assert client.downloaded == ['backups/2026-11-29T031500Z.dump']
+    assert record.backup_key == 'backups/2026-11-29T031500Z.dump'

@@ -36,6 +36,8 @@ from django.core.management.base import BaseCommand
 from django.db import connection
 from psycopg import sql
 
+from assistant.persistence.backup_storage import BACKUP_PREFIX, backup_storage_from_settings
+from assistant.persistence.heartbeat import ping
 from assistant.persistence.models import Conversation, Message
 
 PREFIX = 'restore_check_'
@@ -45,23 +47,8 @@ NAME_PATTERN = re.compile(r'^restore_check_(\d{8}t\d{6}z)_[0-9a-f]{8}$')
 LEFTOVER_AGE = timedelta(hours=6)
 # Generous for a phase 1 database; a pg_restore that hangs is a failure, not a cron job that never ends
 RESTORE_TIMEOUT_SECONDS = 3600
-BACKUP_PREFIX = 'backups/'
 
 logger = logging.getLogger('assistant.persistence.restore_check')
-
-
-def backup_storage_from_settings():
-    """The backup storage of story 3.2. Tests replace this function with a fake."""
-    from assistant.persistence.backup_storage import backup_storage_from_settings as from_settings
-
-    return from_settings()
-
-
-def ping(url):
-    """Story 3.2's heartbeat ping. Tests replace this function with a fake."""
-    from assistant.persistence.heartbeat import ping as heartbeat_ping
-
-    heartbeat_ping(url)
 
 
 def now():
