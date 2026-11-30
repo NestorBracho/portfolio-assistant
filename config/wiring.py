@@ -13,6 +13,7 @@ from assistant.adapters.django_store import DjangoConversationStore
 from assistant.adapters.file_knowledge import FileKnowledge
 from assistant.adapters.system_clock import SystemClock
 from assistant.core.runner import Runner
+from assistant.core.stages.budget import Budget
 from assistant.core.stages.generate import Generate, SystemPrompt
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
@@ -23,14 +24,18 @@ def build_runner() -> Runner:
     clock = SystemClock()
     prompt = load_current()
     model = AnthropicModel(settings.ANTHROPIC_MODEL_CHEAP, settings.ANTHROPIC_API_KEY)
-    # The pipeline composition: `kill_switch` first, so a disabled turn spends nothing; `generate` renders the log
-    # that `knowledge` writes to the turn
+    # One store: the runner saves the messages whose costs `budget` adds up
+    store = DjangoConversationStore(settings.MODEL_PRICES)
+    # The pipeline composition: `kill_switch` first, so a disabled turn spends nothing, not even a query; `budget`
+    # next, so a turn over the cap reaches neither knowledge nor the model; `generate` renders the log that
+    # `knowledge` writes to the turn
     stages = (
         KillSwitch(settings.ASSISTANT_ENABLED),
+        Budget(store, settings.ANTHROPIC_MONTHLY_BUDGET_EUR),
         LookUpKnowledge(FileKnowledge()),
         Generate(model, clock, SystemPrompt(prompt.version, prompt.hash, prompt.template)),
     )
-    return Runner(DjangoConversationStore(settings.MODEL_PRICES), clock, stages)
+    return Runner(store, clock, stages)
 
 
 _runner = None

@@ -237,3 +237,70 @@ def test_save_with_an_unpriced_model_keeps_the_message_without_a_cost(caplog):
     assert warning.conversation_id == str(conversation_id)
     assert warning.model_ids == ['claude-unpriced-9']
     assert 'Visitor text' not in caplog.text and 'Model text' not in caplog.text
+
+
+class TestSpend:
+    """`spend_eur` sums the messages of `[start, end)` (AD-7), counting unpriced tokens at the ceiling (story 2.2)."""
+
+    NOV = (datetime(2026, 11, 1, tzinfo=UTC), datetime(2026, 12, 1, tzinfo=UTC))
+    # The ceiling is input 2 (strong) and output 5 (cheap), at 1.25 euros per dollar
+    CEILING_PRICES = pricing.Prices(
+        per_model={
+            'claude-cheap': pricing.ModelPrice(input_usd_per_mtok=Decimal('1'), output_usd_per_mtok=Decimal('5')),
+            'claude-strong': pricing.ModelPrice(input_usd_per_mtok=Decimal('2'), output_usd_per_mtok=Decimal('4')),
+        },
+        usd_to_eur=Decimal('1.25'),
+    )
+
+    @pytest.fixture
+    def add(self):
+        conversation = Conversation.objects.create()
+
+        def add(created_at, cost_eur=None, input_tokens=None, output_tokens=None):
+            Message.objects.create(
+                conversation=conversation,
+                created_at=created_at,
+                question='',
+                page_language='en',
+                reason=Reason.ANSWERED.value,
+                latency_ms=1,
+                cost_eur=cost_eur,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+            )
+
+        return add
+
+    def test_no_messages_spend_zero(self):
+        spend = DjangoConversationStore(self.CEILING_PRICES).spend_eur(*self.NOV)
+        assert spend == Decimal('0')
+        assert isinstance(spend, Decimal)
+
+    def test_sums_the_costs_of_the_month_only(self, add):
+        add(datetime(2026, 10, 31, 23, 59, 59, 999999, tzinfo=UTC), Decimal('7'))
+        add(datetime(2026, 11, 1, tzinfo=UTC), Decimal('1.5'))
+        add(datetime(2026, 11, 30, 23, 59, 59, 999999, tzinfo=UTC), Decimal('0.000250'))
+        add(datetime(2026, 12, 1, tzinfo=UTC), Decimal('9'))
+        assert DjangoConversationStore(self.CEILING_PRICES).spend_eur(*self.NOV) == Decimal('1.500250')
+
+    def test_static_replies_without_tokens_add_nothing(self, add):
+        add(datetime(2026, 11, 5, tzinfo=UTC), Decimal('2'))
+        add(datetime(2026, 11, 6, tzinfo=UTC))
+        assert DjangoConversationStore(self.CEILING_PRICES).spend_eur(*self.NOV) == Decimal('2')
+
+    def test_an_unpriced_message_counts_at_the_highest_prices_and_stays_null(self, add):
+        add(datetime(2026, 11, 5, tzinfo=UTC), Decimal('2'))
+        add(datetime(2026, 11, 6, tzinfo=UTC), None, 1_000_000, 1_000_000)
+        # 2 + (2 + 5) * 1.25
+        assert DjangoConversationStore(self.CEILING_PRICES).spend_eur(*self.NOV) == Decimal('10.75')
+        assert Message.objects.filter(cost_eur__isnull=True).count() == 1
+
+    def test_an_unpriced_message_of_another_month_is_ignored(self, add):
+        add(datetime(2026, 12, 1, tzinfo=UTC), None, 1_000_000, 1_000_000)
+        assert DjangoConversationStore(self.CEILING_PRICES).spend_eur(*self.NOV) == Decimal('0')
+
+    def test_a_message_saved_by_the_store_counts_at_its_saved_cost(self):
+        store = DjangoConversationStore(REAL_PRICES)
+        usage = Usage(model_id='claude-haiku-5-5', input_tokens=1000, output_tokens=200, stop_reason='end_turn')
+        save(store, store.open(None), usages=(usage,))
+        assert store.spend_eur(*self.NOV) == Decimal('0.002500')

@@ -1,7 +1,9 @@
-"""Stories 1.7 and 2.1: the ports bound to their adapters, and the pipeline `kill_switch`, `knowledge`, `generate`."""
+"""Stories 1.7, 2.1 and 2.2: the ports bound to their adapters, and the pipeline `kill_switch`, `budget`, `knowledge`,
+`generate`."""
 
 import importlib
 import sys
+from decimal import Decimal
 
 import pytest
 
@@ -10,6 +12,7 @@ from assistant.adapters.django_store import DjangoConversationStore
 from assistant.adapters.file_knowledge import SOURCE_ID, FileKnowledge
 from assistant.adapters.system_clock import SystemClock
 from assistant.core.runner import Runner
+from assistant.core.stages.budget import Budget
 from assistant.core.stages.generate import Generate
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
@@ -24,6 +27,7 @@ from tests.fakes import FakeLanguageModel
 def fresh_runner(monkeypatch, settings):
     settings.ANTHROPIC_API_KEY = 'test-only-key'
     settings.ASSISTANT_ENABLED = True
+    settings.ANTHROPIC_MONTHLY_BUDGET_EUR = Decimal('10')
     monkeypatch.setattr(wiring, '_runner', None)
 
 
@@ -38,9 +42,10 @@ def test_the_store_prices_messages_with_the_settings_prices(settings):
     assert wiring.build_runner()._store._prices is settings.MODEL_PRICES
 
 
-def test_kill_switch_runs_first_then_knowledge_then_generate():
-    kill_switch, knowledge, generate = wiring.build_runner()._stages
+def test_kill_switch_runs_first_then_budget_then_knowledge_then_generate():
+    kill_switch, budget, knowledge, generate = wiring.build_runner()._stages
     assert isinstance(kill_switch, KillSwitch)
+    assert isinstance(budget, Budget)
     assert isinstance(knowledge, LookUpKnowledge)
     assert isinstance(knowledge._source, FileKnowledge)
     assert isinstance(generate, Generate)
@@ -82,6 +87,24 @@ def test_a_wired_turn_switched_off_never_calls_the_model(monkeypatch, settings):
     monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args: model)
     result = wiring.get_runner().run('Who is Nestor?', 'en', None)
     assert result.reason is Reason.DISABLED
+    assert model.calls == []
+
+
+def test_budget_reads_the_runners_store_against_the_settings_cap(settings):
+    settings.ANTHROPIC_MONTHLY_BUDGET_EUR = Decimal('3.5')
+    runner = wiring.build_runner()
+    _, budget, *_ = runner._stages
+    assert budget._store is runner._store
+    assert budget._cap_eur == Decimal('3.5')
+
+
+@pytest.mark.django_db
+def test_a_wired_turn_at_the_cap_never_calls_the_model(monkeypatch, settings):
+    settings.ANTHROPIC_MONTHLY_BUDGET_EUR = Decimal('0')
+    model = FakeLanguageModel()
+    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args: model)
+    result = wiring.get_runner().run('Who is Nestor?', 'en', None)
+    assert result.reason is Reason.BUDGET_REACHED
     assert model.calls == []
 
 

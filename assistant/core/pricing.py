@@ -48,9 +48,27 @@ class Prices:
                 return price
         raise UnknownModelError(f'No price is configured for model {model_id!r}')
 
+    def ceiling(self) -> ModelPrice:
+        """The highest input price and the highest output price among the configured models, possibly of two models."""
+        if not self.per_model:
+            raise UnknownModelError('No model has a configured price')
+        return ModelPrice(
+            input_usd_per_mtok=max(price.input_usd_per_mtok for price in self.per_model.values()),
+            output_usd_per_mtok=max(price.output_usd_per_mtok for price in self.per_model.values()),
+        )
+
 
 def cost_eur(usage: Usage, prices: Prices) -> Decimal:
     """The cost of one model call in euros, unrounded."""
-    price = prices.price_for(usage.model_id)
-    usd = (usage.input_tokens * price.input_usd_per_mtok + usage.output_tokens * price.output_usd_per_mtok) / MILLION
-    return usd * prices.usd_to_eur
+    return _eur(usage.input_tokens, usage.output_tokens, prices.price_for(usage.model_id), prices.usd_to_eur)
+
+
+def ceiling_cost_eur(input_tokens: int, output_tokens: int, prices: Prices) -> Decimal:
+    """What tokens of a model without a configured price count for: the highest prices configured, so the spend
+    errs high (story 2.2). Unrounded, like `cost_eur`."""
+    return _eur(input_tokens, output_tokens, prices.ceiling(), prices.usd_to_eur)
+
+
+def _eur(input_tokens: int, output_tokens: int, price: ModelPrice, usd_to_eur: Decimal) -> Decimal:
+    usd = (input_tokens * price.input_usd_per_mtok + output_tokens * price.output_usd_per_mtok) / MILLION
+    return usd * usd_to_eur
