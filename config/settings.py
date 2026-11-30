@@ -29,10 +29,16 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'rest_framework',
+    'corsheaders',
     'assistant.persistence',
 ]
 
+# The access log and no-store wrap everything else, preflight answers and Django's error responses included;
+# CORS comes before CommonMiddleware, as django-cors-headers requires
 MIDDLEWARE = [
+    'assistant.api.middleware.RequestLogMiddleware',
+    'assistant.api.middleware.NoStoreMiddleware',
+    'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -86,3 +92,30 @@ STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# Origins whose pages may call the API (ADR 5). Empty by default: no other origin is allowed. Only what the
+# widget needs, without credentials
+CORS_ALLOWED_ORIGINS = [origin.strip() for origin in env.list('CORS_ALLOWED_ORIGINS', default=[]) if origin.strip()]
+CORS_ALLOW_METHODS = ('OPTIONS', 'POST')
+CORS_ALLOW_HEADERS = ('accept', 'content-type')
+
+# JSON lines on stdout, one access line per request from RequestLogMiddleware (spine conventions: Logging).
+# django.request would add a second line for every 4xx and 500, and django.security one for each suspicious
+# request (with the raw Host header, for one), so both go to a NullHandler: with no handler at all, Python's
+# last-resort handler would print them, tracebacks included, to stderr. The access line records the status and
+# the exception
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {'json': {'()': 'assistant.api.json_log.JsonFormatter'}},
+    'handlers': {
+        'stdout': {'class': 'logging.StreamHandler', 'stream': 'ext://sys.stdout', 'formatter': 'json'},
+        'null': {'class': 'logging.NullHandler'},
+    },
+    'root': {'handlers': ['stdout'], 'level': 'INFO'},
+    'loggers': {
+        'django': {'handlers': [], 'level': 'INFO', 'propagate': True},
+        'django.request': {'handlers': ['null'], 'propagate': False},
+        'django.security': {'handlers': ['null'], 'propagate': False},
+    },
+}
