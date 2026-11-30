@@ -1,4 +1,4 @@
-"""A test-only URLconf for the API's middleware, until story 1.7 brings POST /api/chat."""
+"""A test-only URLconf that exercises the API's middleware with every kind of response, apart from the real views."""
 
 from django.urls import path
 from rest_framework import status
