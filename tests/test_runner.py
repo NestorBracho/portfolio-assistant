@@ -1,0 +1,250 @@
+import json
+import logging
+import uuid
+from dataclasses import replace
+from decimal import Decimal
+
+import pytest
+
+from assistant.core.ports import Exchange, Knowledge, Usage
+from assistant.core.runner import HISTORY_LIMIT, NoAnswerError, Runner
+from assistant.core.turn import Continue, Reason, Reply
+from tests.fakes import FakeClock, FakeConversationStore
+
+QUESTION = 'What did Nestor build last year?'
+ANSWER = 'He built a portfolio assistant.'
+USAGE = Usage(model_id='claude-test', input_tokens=120, output_tokens=40, stop_reason='end_turn')
+
+
+class StageFailedError(Exception):
+    pass
+
+
+@pytest.fixture
+def store():
+    return FakeConversationStore()
+
+
+@pytest.fixture
+def clock():
+    return FakeClock()
+
+
+def passing(turn):
+    return Continue(turn)
+
+
+def answering(turn):
+    return Continue(replace(turn, answer=ANSWER, usages=(*turn.usages, USAGE)))
+
+
+def billing(turn):
+    return Continue(replace(turn, usages=(*turn.usages, USAGE)))
+
+
+def failing(turn):
+    raise StageFailedError('the stage broke')
+
+
+class Spy:
+    """A stage that records the turns it receives, then passes them on."""
+
+    def __init__(self, then=passing):
+        self.turns = []
+        self.then = then
+
+    def __call__(self, turn):
+        self.turns.append(turn)
+        return self.then(turn)
+
+
+def test_a_new_conversation_is_opened_and_history_is_not_queried(store, clock):
+    spy = Spy(then=answering)
+    result = Runner(store, clock, (spy,)).run(QUESTION, 'en')
+
+    assert result.conversation_id in store.conversations
+    assert spy.turns[0].conversation_id == result.conversation_id
+    assert spy.turns[0].history == ()
+    assert store.recent_exchanges_calls == []
+
+
+def test_an_unknown_id_opens_a_new_conversation(store, clock):
+    unknown = uuid.uuid4()
+    spy = Spy(then=answering)
+    result = Runner(store, clock, (spy,)).run(QUESTION, 'en', unknown)
+
+    assert result.conversation_id != unknown
+    assert result.conversation_id in store.conversations
+    assert spy.turns[0].history == ()
+    assert store.recent_exchanges_calls == []
+
+
+def test_a_known_conversation_loads_its_last_answered_exchanges_once(store, clock):
+    conversation_id = store.add_conversation()
+    for number in range(12):
+        answer = '' if number == 5 else f'a{number}'
+        store.add_message(conversation_id, f'q{number}', answer)
+    store.add_message(conversation_id, 'q-off', 'off', Reason.DISABLED)
+
+    spy, second = Spy(), Spy(then=answering)
+    result = Runner(store, clock, (spy, second)).run(QUESTION, 'en', conversation_id)
+
+    assert result.conversation_id == conversation_id
+    expected = tuple(Exchange(f'q{number}', f'a{number}') for number in (1, 2, 3, 4, 6, 7, 8, 9, 10, 11))
+    assert spy.turns[0].history == expected
+    assert second.turns[0].history == expected
+    assert store.recent_exchanges_calls == [(conversation_id, HISTORY_LIMIT)]
+
+
+def test_the_turn_is_answered_when_the_stages_run_out(store, clock):
+    def slow_answer(turn):
+        clock.advance(milliseconds=1234, microseconds=900)
+        return answering(turn)
+
+    first, last = Spy(), Spy(then=slow_answer)
+    result = Runner(store, clock, (first, last)).run(QUESTION, 'es')
+
+    assert (result.answer, result.reason) == (ANSWER, Reason.ANSWERED)
+    assert last.turns == first.turns
+    [record] = store.saved
+    assert record.reason is Reason.ANSWERED
+    assert record.answer == ANSWER
+    assert record.latency_ms == 1234
+    assert record.error_kind is None
+    assert record.turn.question == QUESTION
+    assert record.turn.page_language == 'es'
+    assert record.turn.started_at == FakeClock().now()
+    assert record.turn.usages == (USAGE,)
+
+
+def test_an_early_reply_skips_the_remaining_stages(store, clock):
+    def replying(turn):
+        return Reply(replace(turn, month_spend_eur=Decimal('5')), 'off', Reason.DISABLED)
+
+    second = Spy(then=answering)
+    result = Runner(store, clock, (replying, second)).run(QUESTION, 'en')
+
+    assert (result.answer, result.reason) == ('off', Reason.DISABLED)
+    assert second.turns == []
+    [record] = store.saved
+    assert (record.reason, record.answer, record.error_kind) == (Reason.DISABLED, 'off', None)
+    assert record.turn.month_spend_eur == Decimal('5')
+
+
+def test_a_failing_stage_is_recorded_with_the_usage_already_billed_and_re_raised(store, clock):
+    with pytest.raises(StageFailedError):
+        Runner(store, clock, (billing, failing, answering)).run(QUESTION, 'en')
+
+    [record] = store.saved
+    assert record.reason is Reason.ERROR
+    assert record.error_kind == 'StageFailedError'
+    assert record.answer is None
+    assert record.turn.usages == (USAGE,)
+
+
+def test_running_out_of_stages_without_an_answer_is_a_failure(store, clock):
+    with pytest.raises(NoAnswerError):
+        Runner(store, clock, (billing, passing)).run(QUESTION, 'en')
+
+    [record] = store.saved
+    assert (record.reason, record.error_kind) == (Reason.ERROR, 'NoAnswerError')
+    assert record.turn.usages == (USAGE,)
+
+
+def test_a_blank_answer_is_no_answer(store, clock):
+    with pytest.raises(NoAnswerError):
+        Runner(store, clock, (lambda turn: Continue(replace(turn, answer='')),)).run(QUESTION, 'en')
+
+    assert store.saved[0].error_kind == 'NoAnswerError'
+
+
+def test_an_interrupt_is_recorded_and_re_raised(store, clock):
+    def interrupted(turn):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        Runner(store, clock, (billing, interrupted)).run(QUESTION, 'en')
+
+    [record] = store.saved
+    assert (record.reason, record.error_kind) == (Reason.ERROR, 'KeyboardInterrupt')
+    assert record.turn.usages == (USAGE,)
+
+
+def test_a_clock_that_steps_back_gives_zero_latency(store, clock):
+    def stepping_back(turn):
+        clock.advance(seconds=-5)
+        return answering(turn)
+
+    Runner(store, clock, (stepping_back,)).run(QUESTION, 'en')
+
+    assert store.saved[0].latency_ms == 0
+
+
+def test_a_stage_returning_something_else_is_a_failure(store, clock):
+    with pytest.raises(TypeError):
+        Runner(store, clock, (lambda turn: turn,)).run(QUESTION, 'en')
+
+    assert store.saved[0].error_kind == 'TypeError'
+
+
+def _log_lines(caplog):
+    return [record for record in caplog.records if record.name == 'assistant.core.runner']
+
+
+def test_a_failed_save_after_a_failing_stage_is_logged_and_the_stage_error_re_raised(store, clock, caplog):
+    store.fail_on_save = True
+    with caplog.at_level(logging.ERROR, logger='assistant.core.runner'):
+        with pytest.raises(StageFailedError):
+            Runner(store, clock, (billing, failing)).run(QUESTION, 'en')
+
+    [line] = _log_lines(caplog)
+    fields = json.loads(line.getMessage())
+    assert fields['reason'] == 'error'
+    assert fields['error_kind'] == 'StageFailedError'
+    assert fields['save_error_kind'] == 'SaveFailedError'
+    assert fields['usages'] == [
+        {'model_id': 'claude-test', 'input_tokens': 120, 'output_tokens': 40, 'stop_reason': 'end_turn'}
+    ]
+
+
+def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, clock, caplog):
+    def with_knowledge(turn):
+        knowledge = Knowledge(text='Secret knowledge text', source_ids=('log',))
+        return Continue(replace(turn, month_spend_eur=Decimal('12.34'), knowledge=knowledge))
+
+    def generating(turn):
+        return answering(replace(turn, cut_off=True, prompt_version='clio-v1', prompt_hash='abc123'))
+
+    conversation_id = store.add_conversation()
+    store.add_message(conversation_id, 'An earlier visitor question', 'An earlier answer')
+    store.fail_on_save = True
+    with caplog.at_level(logging.ERROR, logger='assistant.core.runner'):
+        result = Runner(store, clock, (with_knowledge, generating)).run(QUESTION, 'en', conversation_id)
+
+    assert (result.answer, result.reason) == (ANSWER, Reason.ANSWERED)
+    [line] = _log_lines(caplog)
+    message = line.getMessage()
+    fields = json.loads(message)
+    assert fields['conversation_id'] == str(conversation_id)
+    assert fields['reason'] == 'answered'
+    assert fields['error_kind'] is None
+    assert fields['source_ids'] == ['log']
+    assert fields['month_spend_eur'] == '12.34'
+    assert (fields['cut_off'], fields['prompt_version'], fields['prompt_hash']) == (True, 'clio-v1', 'abc123')
+    for text in (QUESTION, ANSWER, 'An earlier visitor question', 'An earlier answer', 'Secret knowledge text'):
+        assert text not in message
+    assert line.exc_info is None
+
+
+def test_a_failure_before_the_turn_exists_raises_without_a_record(clock):
+    class OpenFailedError(Exception):
+        pass
+
+    class BrokenStore(FakeConversationStore):
+        def open(self, conversation_id):
+            raise OpenFailedError()
+
+    store = BrokenStore()
+    with pytest.raises(OpenFailedError):
+        Runner(store, clock, (answering,)).run(QUESTION, 'en')
+    assert store.saved == []
