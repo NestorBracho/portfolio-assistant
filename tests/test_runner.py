@@ -6,8 +6,10 @@ from decimal import Decimal
 
 import pytest
 
+from assistant.core.messages import message_for
 from assistant.core.ports import Exchange, Knowledge, Usage
 from assistant.core.runner import HISTORY_LIMIT, NoAnswerError, Runner
+from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.turn import Continue, Reason, Reply
 from tests.fakes import FakeClock, FakeConversationStore
 
@@ -129,6 +131,17 @@ def test_an_early_reply_skips_the_remaining_stages(store, clock):
     [record] = store.saved
     assert (record.reason, record.answer, record.error_kind) == (Reason.DISABLED, 'off', None)
     assert record.turn.month_spend_eur == Decimal('5')
+
+
+def test_the_kill_switch_reply_is_recorded_like_any_static_reply(store, clock):
+    second = Spy(then=answering)
+    result = Runner(store, clock, (KillSwitch(enabled=False), second)).run(QUESTION, 'es')
+
+    assert (result.answer, result.reason) == (message_for(Reason.DISABLED, 'es'), Reason.DISABLED)
+    assert second.turns == []
+    [record] = store.saved
+    assert (record.reason, record.answer, record.error_kind) == (Reason.DISABLED, result.answer, None)
+    assert record.turn.usages == ()
 
 
 def test_a_failing_stage_is_recorded_with_the_usage_already_billed_and_re_raised(store, clock):

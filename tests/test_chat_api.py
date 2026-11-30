@@ -1,4 +1,4 @@
-"""Story 1.7: POST /api/chat/ and GET /healthz (FR1, AD-5)."""
+"""Stories 1.7 and 2.1: POST /api/chat/ and GET /healthz (FR1, FR12, AD-5)."""
 
 import io
 import json
@@ -11,8 +11,10 @@ from django.test import Client
 
 from assistant.adapters.django_store import DjangoConversationStore
 from assistant.api.json_log import JsonFormatter
+from assistant.core.messages import message_for
 from assistant.core.runner import Runner, TurnResult
 from assistant.core.stages.generate import Generate, SystemPrompt
+from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
 from assistant.core.turn import Reason
 from assistant.persistence.models import Conversation, Message
@@ -237,6 +239,34 @@ def test_a_turn_through_the_api_is_recorded_in_postgresql(client, use_runner, se
         body['answer'],
         'es',
     )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('language', ['es', 'en'])
+def test_switched_off_the_api_answers_the_static_text_and_records_it_without_cost(
+    client, use_runner, settings, language
+):
+    # The real runner and store; the model and the knowledge source are fakes that must not be called
+    model = FakeLanguageModel()
+    knowledge = FakeKnowledgeSource()
+    stages = (
+        KillSwitch(enabled=False),
+        LookUpKnowledge(knowledge),
+        Generate(model, FakeClock(), SystemPrompt('v', 'h', '${log}')),
+    )
+    use_runner(Runner(DjangoConversationStore(settings.MODEL_PRICES), FakeClock(), stages))
+    response = _chat(client, message='Who is Nestor?', page_language=language)
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {'conversation_id', 'answer', 'reason'}
+    assert body['reason'] == 'disabled'
+    assert body['answer'] == message_for(Reason.DISABLED, language)
+    assert model.calls == []
+    assert knowledge.calls == []
+    message = Message.objects.get(conversation_id=body['conversation_id'])
+    assert (message.reason, message.answer, message.page_language) == ('disabled', body['answer'], language)
+    for name in ('model_id', 'input_tokens', 'output_tokens', 'cost_eur'):
+        assert getattr(message, name) is None, name
 
 
 @pytest.mark.django_db

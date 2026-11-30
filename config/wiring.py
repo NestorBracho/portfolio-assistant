@@ -14,6 +14,7 @@ from assistant.adapters.file_knowledge import FileKnowledge
 from assistant.adapters.system_clock import SystemClock
 from assistant.core.runner import Runner
 from assistant.core.stages.generate import Generate, SystemPrompt
+from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
 from assistant.prompts.versions import load_current
 
@@ -22,8 +23,10 @@ def build_runner() -> Runner:
     clock = SystemClock()
     prompt = load_current()
     model = AnthropicModel(settings.ANTHROPIC_MODEL_CHEAP, settings.ANTHROPIC_API_KEY)
-    # The pipeline composition: `generate` renders the log that `knowledge` writes to the turn
+    # The pipeline composition: `kill_switch` first, so a disabled turn spends nothing; `generate` renders the log
+    # that `knowledge` writes to the turn
     stages = (
+        KillSwitch(settings.ASSISTANT_ENABLED),
         LookUpKnowledge(FileKnowledge()),
         Generate(model, clock, SystemPrompt(prompt.version, prompt.hash, prompt.template)),
     )

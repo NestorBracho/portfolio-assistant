@@ -62,3 +62,27 @@ def test_a_password_in_the_url_is_kept(monkeypatch):
         POSTGRES_PASSWORD='pw',
     )
     assert module.DATABASES['default']['PASSWORD'] == 'from-url'
+
+
+@pytest.mark.parametrize(
+    ('value', 'enabled'),
+    [
+        (None, True),
+        ('true', True),
+        ('True', True),
+        ('yes', True),
+        ('on', True),
+        ('1', True),
+        ('false', False),
+        ('0', False),
+        ('', False),
+        ('maybe', False),
+    ],
+)
+def test_assistant_enabled_defaults_to_true_and_anything_unrecognised_is_false(monkeypatch, value, enabled):
+    # Story 2.1: the kill switch flag, read once by the settings (AD-11)
+    monkeypatch.delenv('ASSISTANT_ENABLED', raising=False)
+    variables = {'DJANGO_SECRET_KEY': 'test-only', 'DATABASE_URL': 'postgres://assistant@localhost:5432/assistant'}
+    if value is not None:
+        variables['ASSISTANT_ENABLED'] = value
+    assert _load_settings(monkeypatch, **variables).ASSISTANT_ENABLED is enabled
