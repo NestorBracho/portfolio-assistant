@@ -4,10 +4,13 @@ Every value comes from the environment (AD-11): this is the only module that rea
 repository root is read when present; variables already set in the environment take precedence.
 """
 
+from decimal import Decimal
 from pathlib import Path
 
 import environ
 from django.core.exceptions import ImproperlyConfigured
+
+from assistant.core.pricing import ModelPrice, Prices, UnknownModelError
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -75,6 +78,23 @@ if not DATABASES['default'].get('PASSWORD'):
 
 # Redis, for the rate limit counters and the caches of later stories
 REDIS_URL = env.str('REDIS_URL', default='redis://localhost:6379/0')
+
+# Claude API (ADR 7). Prices are Anthropic's list prices in US dollars per million tokens, the under-100K-token tier,
+# as checked on 2026-11-30. The dollar-to-euro rate of 1.00 is above the market rate on purpose, so the spending cap
+# is reached early rather than late (AD-15)
+ANTHROPIC_API_KEY = env.str('ANTHROPIC_API_KEY', default='')
+ANTHROPIC_MODEL_CHEAP = env.str('ANTHROPIC_MODEL_CHEAP', default='claude-haiku-5-5')
+MODEL_PRICES = Prices(
+    per_model={
+        'claude-haiku-5-5': ModelPrice(input_usd_per_mtok=Decimal('0.10'), output_usd_per_mtok=Decimal('0.50')),
+        'claude-sonnet-5-5': ModelPrice(input_usd_per_mtok=Decimal('2'), output_usd_per_mtok=Decimal('10')),
+    },
+    usd_to_eur=Decimal('1.00'),
+)
+try:
+    MODEL_PRICES.price_for(ANTHROPIC_MODEL_CHEAP)
+except UnknownModelError as error:
+    raise ImproperlyConfigured(f'ANTHROPIC_MODEL_CHEAP has no price in MODEL_PRICES: {error}') from error
 
 AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},

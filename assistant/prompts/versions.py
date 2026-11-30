@@ -7,6 +7,7 @@ either one without a version bump is caught by CI against the committed record i
 import hashlib
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 PROMPTS_DIR = Path(__file__).resolve().parent
 TEMPLATE_PATH = PROMPTS_DIR / 'clio.md'
@@ -49,3 +50,20 @@ def read_text(path):
         return path.read_bytes().decode('utf-8')
     except FileNotFoundError:
         return None
+
+
+class CurrentPrompt(NamedTuple):
+    """The prompt as committed: its manual version, the hash of the template and the log, and the body to render."""
+
+    version: str
+    hash: str
+    template: str
+
+
+def load_current(template_path=TEMPLATE_PATH, log_path=LOG_PATH):
+    """Read the committed template and log once, at wiring time, for the `generate` stage."""
+    template_text = read_text(template_path)
+    if template_text is None:
+        raise FileNotFoundError(f'the prompt template {template_path} does not exist')
+    version, body = read_template(template_text)
+    return CurrentPrompt(version=version, hash=prompt_hash(template_text, read_text(log_path)), template=body)
