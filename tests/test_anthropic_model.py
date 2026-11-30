@@ -1,13 +1,14 @@
 """The Claude adapter of `LanguageModel` (FR2, FR5, AD-12, AD-15), against a fake client: no network."""
 
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
-from django.core.exceptions import ImproperlyConfigured
 
 from assistant.adapters import anthropic_model
 from assistant.adapters.anthropic_model import AnthropicModel
 from assistant.core.ports import Completion, Exchange, LanguageModel, Usage
+from assistant.core.pricing import ModelPrice
 from tests.test_project import _load_settings
 
 SYSTEM_PROMPT = 'You are Clio.'
@@ -121,9 +122,15 @@ def test_a_model_error_propagates():
 SETTINGS = {'DJANGO_SECRET_KEY': 'test-only', 'DATABASE_URL': 'postgres://assistant@localhost:5432/assistant'}
 
 
-def test_settings_refuse_to_load_with_an_unpriced_cheap_model(monkeypatch):
-    with pytest.raises(ImproperlyConfigured, match='ANTHROPIC_MODEL_CHEAP'):
-        _load_settings(monkeypatch, ANTHROPIC_MODEL_CHEAP='claude-unpriced', **SETTINGS)
+def test_settings_price_whichever_cheap_model_is_configured(monkeypatch):
+    module = _load_settings(
+        monkeypatch,
+        ANTHROPIC_MODEL_CHEAP='claude-other-1',
+        ANTHROPIC_PRICE_CHEAP_INPUT_USD_PER_MTOK='0.3',
+        ANTHROPIC_PRICE_CHEAP_OUTPUT_USD_PER_MTOK='1.5',
+        **SETTINGS,
+    )
+    assert module.MODEL_PRICES.price_for('claude-other-1') == ModelPrice(Decimal('0.3'), Decimal('1.5'))
 
 
 def test_settings_default_to_haiku(monkeypatch):

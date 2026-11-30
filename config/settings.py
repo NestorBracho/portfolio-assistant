@@ -4,13 +4,13 @@ Every value comes from the environment (AD-11): this is the only module that rea
 repository root is read when present; variables already set in the environment take precedence.
 """
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import environ
 from django.core.exceptions import ImproperlyConfigured
 
-from assistant.core.pricing import ModelPrice, Prices, UnknownModelError
+from assistant.core.pricing import ModelPrice, Prices
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -96,22 +96,53 @@ SILENCED_SYSTEM_CHECKS = ['security.W008', 'security.W021']
 # Redis, for the rate limit counters and the caches of later stories
 REDIS_URL = env.str('REDIS_URL', default='redis://localhost:6379/0')
 
-# Claude API (ADR 7). Prices are Anthropic's list prices in US dollars per million tokens, the under-100K-token tier,
-# as checked on 2026-11-30. The dollar-to-euro rate of 1.00 is above the market rate on purpose, so the spending cap
-# is reached early rather than late (AD-15)
+
+def _decimal(name, default, positive):
+    """A money amount or rate from the environment: a bad value stops the process instead of mispricing the cap."""
+    raw = env.str(name, default=default)
+    try:
+        value = Decimal(raw.strip())
+    except InvalidOperation:
+        value = None
+    if value is None or not value.is_finite() or value < 0 or (positive and value == 0):
+        kind = 'positive' if positive else 'non-negative'
+        raise ImproperlyConfigured(f'{name} must be a {kind} decimal number, such as {default or 1}, not {raw!r}')
+    return value
+
+
+# Claude API (ADR 7). The default prices are Anthropic's list prices in US dollars per million tokens, the
+# under-100K-token tier, as checked on 2026-11-30, and apply only to the models they belong to: any other model needs
+# its prices set. The default dollar-to-euro rate of 1.00 is above the market rate on purpose, so the spending cap is
+# reached early rather than late (AD-15). Prices and rate must be positive, or every cost would be 0. Prices, rate and
+# cap are read once at startup
+_KNOWN_PRICES = {'claude-haiku-5-5': ('0.10', '0.50'), 'claude-sonnet-5-5': ('2', '10')}
+
+
+def _model_price(slot, model_id):
+    defaults = _KNOWN_PRICES.get(model_id, (None, None))
+    amounts = []
+    for side, default in zip(('INPUT', 'OUTPUT'), defaults, strict=True):
+        name = f'ANTHROPIC_PRICE_{slot}_{side}_USD_PER_MTOK'
+        if default is None and not env.str(name, default=''):
+            raise ImproperlyConfigured(f'Set {name}: model {model_id!r} has no default price')
+        amounts.append(_decimal(name, default, positive=True))
+    return ModelPrice(input_usd_per_mtok=amounts[0], output_usd_per_mtok=amounts[1])
+
+
 ANTHROPIC_API_KEY = env.str('ANTHROPIC_API_KEY', default='')
 ANTHROPIC_MODEL_CHEAP = env.str('ANTHROPIC_MODEL_CHEAP', default='claude-haiku-5-5')
+ANTHROPIC_MODEL_STRONG = env.str('ANTHROPIC_MODEL_STRONG', default='claude-sonnet-5-5')
+_CHEAP_PRICE = _model_price('CHEAP', ANTHROPIC_MODEL_CHEAP)
+_STRONG_PRICE = _model_price('STRONG', ANTHROPIC_MODEL_STRONG)
+if ANTHROPIC_MODEL_CHEAP == ANTHROPIC_MODEL_STRONG and _CHEAP_PRICE != _STRONG_PRICE:
+    raise ImproperlyConfigured('ANTHROPIC_MODEL_CHEAP and ANTHROPIC_MODEL_STRONG name the same model at two prices')
 MODEL_PRICES = Prices(
-    per_model={
-        'claude-haiku-5-5': ModelPrice(input_usd_per_mtok=Decimal('0.10'), output_usd_per_mtok=Decimal('0.50')),
-        'claude-sonnet-5-5': ModelPrice(input_usd_per_mtok=Decimal('2'), output_usd_per_mtok=Decimal('10')),
-    },
-    usd_to_eur=Decimal('1.00'),
+    per_model={ANTHROPIC_MODEL_CHEAP: _CHEAP_PRICE, ANTHROPIC_MODEL_STRONG: _STRONG_PRICE},
+    usd_to_eur=_decimal('ANTHROPIC_USD_TO_EUR', '1.00', positive=True),
 )
-try:
-    MODEL_PRICES.price_for(ANTHROPIC_MODEL_CHEAP)
-except UnknownModelError as error:
-    raise ImproperlyConfigured(f'ANTHROPIC_MODEL_CHEAP has no price in MODEL_PRICES: {error}') from error
+# The spending cap (FR11, ADR 2): once the month's spend in UTC reaches it, every turn gets the static
+# `budget_reached` reply and the model is never called. 0 blocks every turn
+ANTHROPIC_MONTHLY_BUDGET_EUR = _decimal('ANTHROPIC_MONTHLY_BUDGET_EUR', '10', positive=False)
 
 # The kill switch (FR12). False: every turn gets the static `disabled` reply and the model is never called. Read
 # once at startup; docs/runbook.md, "Switching Clio off", says how to make a new value take effect

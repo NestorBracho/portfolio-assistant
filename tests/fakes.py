@@ -3,6 +3,7 @@
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 from assistant.core.ports import Completion, Exchange, Knowledge, TurnRecord, Usage
 from assistant.core.turn import Reason
@@ -35,7 +36,7 @@ class SaveFailedError(Exception):
 
 
 class FakeConversationStore:
-    """Keeps conversations and messages in memory and applies the history rule of AD-16."""
+    """Keeps conversations, messages and spend in memory and applies the history rule of AD-16."""
 
     def __init__(self):
         self.conversations = set()
@@ -44,11 +45,17 @@ class FakeConversationStore:
         self.fail_on_save = False
         self.open_calls = []
         self.recent_exchanges_calls = []
+        self.spends = []
+        self.spend_eur_calls = []
 
     def add_conversation(self):
         conversation_id = uuid.uuid4()
         self.conversations.add(conversation_id)
         return conversation_id
+
+    def add_spend(self, created_at, cost_eur):
+        """A message's cost in euros, already priced, created at `created_at`."""
+        self.spends.append((created_at, Decimal(cost_eur)))
 
     def add_message(self, conversation_id, question, answer, reason=Reason.ANSWERED):
         self.messages.append(StoredMessage(conversation_id, question, answer, reason))
@@ -76,6 +83,10 @@ class FakeConversationStore:
             raise SaveFailedError('the database is down')
         self.saved.append(record)
         self.add_message(record.turn.conversation_id, record.turn.question, record.answer, record.reason)
+
+    def spend_eur(self, start, end):
+        self.spend_eur_calls.append((start, end))
+        return sum((cost for created_at, cost in self.spends if start <= created_at < end), Decimal(0))
 
 
 class FakeKnowledgeSource:

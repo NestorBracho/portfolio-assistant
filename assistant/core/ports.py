@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 from uuid import UUID
 
@@ -76,6 +77,11 @@ class ConversationStore(Protocol):
         ...
 
     def save(self, record: TurnRecord) -> None: ...
+
+    def spend_eur(self, start: datetime, end: datetime) -> Decimal:
+        """The spend of the messages created in `[start, end)`, from their `cost_eur` (AD-7). A message saved without a
+        cost but with tokens counts at the highest configured prices; one without tokens adds nothing."""
+        ...
 
 
 @runtime_checkable

@@ -4,10 +4,14 @@ Every value that leaves this module is a core type (`UUID`, `Exchange`): no mode
 """
 
 import logging
+from datetime import datetime
+from decimal import Decimal
 from uuid import UUID
 
+from django.db.models import Q, Sum
+
 from assistant.core.ports import Exchange, TurnRecord
-from assistant.core.pricing import UnknownModelError, cost_eur
+from assistant.core.pricing import UnknownModelError, ceiling_cost_eur, cost_eur
 from assistant.core.turn import Reason
 from assistant.persistence.models import Conversation, Message
 
@@ -60,6 +64,23 @@ class DjangoConversationStore:
             prompt_hash=turn.prompt_hash,
             source_ids=list(knowledge.source_ids) if knowledge is not None else None,
         )
+
+    def spend_eur(self, start: datetime, end: datetime) -> Decimal:
+        unpriced = Q(cost_eur__isnull=True)
+        totals = Message.objects.filter(created_at__gte=start, created_at__lt=end).aggregate(
+            priced=Sum('cost_eur'),
+            unpriced_input=Sum('input_tokens', filter=unpriced),
+            unpriced_output=Sum('output_tokens', filter=unpriced),
+        )
+        # Sum skips nulls: a static reply or an error before any model call (no tokens) adds nothing
+        spend = totals['priced'] or Decimal(0)
+        unpriced_input = totals['unpriced_input'] or 0
+        unpriced_output = totals['unpriced_output'] or 0
+        if unpriced_input or unpriced_output:
+            # Tokens saved without a cost (`cost_unknown`) count at the highest configured prices, so the spend errs
+            # high; the rows themselves keep their null cost
+            spend += ceiling_cost_eur(unpriced_input, unpriced_output, self._prices)
+        return spend
 
     def _cost_eur(self, conversation_id, usages):
         if not usages:
