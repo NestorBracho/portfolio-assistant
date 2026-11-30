@@ -36,10 +36,25 @@ jobs:
 
   tests:
     runs-on: ubuntu-24.04
+    # The same database image as deploy/docker-compose.yml: the store's tests run against PostgreSQL
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg18
+        env:
+          POSTGRES_USER: assistant
+          POSTGRES_DB: assistant
+          POSTGRES_PASSWORD: ci-only-not-a-secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U assistant -d assistant"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
-      # Dummy values: settings need them to load, and no test reaches a database yet
+      # CI-only values: settings need them to load, and pytest-django creates its test database on this service
       DJANGO_SECRET_KEY: ci-only-not-a-secret
-      DATABASE_URL: postgres://assistant@localhost:5432/assistant
+      DATABASE_URL: postgres://assistant:ci-only-not-a-secret@localhost:5432/assistant
     steps:
       - uses: actions/checkout@v7
         with:
@@ -56,6 +71,10 @@ jobs:
       # AD-1: the layers point inward and the core depends on no framework or SDK
       - name: Import contracts
         run: lint-imports
+
+      # Every model change ships with its migration
+      - name: Migrations match the models
+        run: python manage.py makemigrations --check --dry-run
 
       - run: pytest
 

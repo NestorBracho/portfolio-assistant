@@ -20,6 +20,8 @@ select = [
 [tool.ruff.lint.per-file-ignores]
 # AD-11: the settings module is the one place that reads the environment
 "config/settings.py" = ["TID251"]
+# AD-8: a field a turn never filled, such as the model on a static reply, is null, not an empty string
+"assistant/persistence/models.py" = ["DJ001"]
 
 # AD-11: only config/settings reads environment variables. manage.py and config/wsgi.py name the settings module
 # with Django's os.environ.setdefault, the only two exceptions, each marked with a noqa
