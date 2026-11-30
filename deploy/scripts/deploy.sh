@@ -21,7 +21,7 @@
 #
 # GitHub Actions runs this script through AWS Systems Manager on the host, and in CI's smoke test, where the
 # checkout is already at <sha> and the image already loaded, so steps 2 and 3 do nothing. It never prints .env or an
-# expanded Compose configuration, which hold secrets. Needs bash, git, flock, curl and Docker Compose v2.24 or later.
+# expanded Compose configuration, which hold secrets. Needs bash, git, flock, curl and Docker Compose v2.24.4 or later (for !override).
 set -euo pipefail
 
 usage() {

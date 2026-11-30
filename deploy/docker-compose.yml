@@ -1,6 +1,6 @@
 # The base for local development and production alike (no staging). Locally, from the repository root:
 #   docker compose --env-file .env -f deploy/docker-compose.yml up -d --wait
-# Production adds deploy/docker-compose.prod.yml on top (nginx in front, no published api port), as
+# Production adds deploy/docker-compose.prod.yml on top (nginx in front, the api on the host's loopback only), as
 # docs/runbook-production-host.md describes.
 # Settings come from .env (copied from .env.example): the api reads it whole, and --env-file lets this file
 # interpolate POSTGRES_PASSWORD for the postgres service, which gets no other secret. PostgreSQL and Redis are

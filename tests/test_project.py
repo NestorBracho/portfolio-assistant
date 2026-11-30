@@ -11,7 +11,7 @@ SETTINGS_FILE = Path(__file__).resolve().parent.parent / 'config' / 'settings.py
 
 def _load_settings(monkeypatch, **variables):
     """Run config/settings.py afresh with exactly these settings variables, ignoring any local .env."""
-    for name in ('DJANGO_SECRET_KEY', 'DATABASE_URL', 'POSTGRES_PASSWORD'):
+    for name in ('DJANGO_SECRET_KEY', 'DATABASE_URL', 'POSTGRES_PASSWORD', 'ADMIN_ENABLED'):
         monkeypatch.delenv(name, raising=False)
     for name, value in variables.items():
         monkeypatch.setenv(name, value)

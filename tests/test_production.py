@@ -66,6 +66,31 @@ def test_local_development_keeps_cookies_and_hsts_off(monkeypatch):
     assert not getattr(module, 'SECURE_HSTS_SECONDS', 0)
 
 
+def test_the_admin_is_off_by_default_and_adds_localhost_only_when_on(monkeypatch):
+    module = _load_settings(monkeypatch, **PRODUCTION_ENV)
+    assert module.ADMIN_ENABLED is False
+    assert module.ALLOWED_HOSTS == ['api.nestorbracho.com']
+
+    module = _load_settings(monkeypatch, **{**PRODUCTION_ENV, 'ADMIN_ENABLED': 'True'})
+    assert module.ADMIN_ENABLED is True
+    # The healthcheck sends the first entry, which stays the configured host
+    assert module.ALLOWED_HOSTS == ['api.nestorbracho.com', 'localhost', '127.0.0.1']
+    # Production cookies stay secure with the admin on
+    assert module.SESSION_COOKIE_SECURE is True
+    assert module.CSRF_COOKIE_SECURE is True
+
+
+def test_the_admin_adds_no_host_twice(monkeypatch):
+    module = _load_settings(monkeypatch, **{**PRODUCTION_ENV, 'ALLOWED_HOSTS': 'localhost', 'ADMIN_ENABLED': 'True'})
+    assert module.ALLOWED_HOSTS == ['localhost', '127.0.0.1']
+
+
+def test_production_settings_with_the_admin_on_pass_the_deploy_checks(monkeypatch):
+    module = _load_settings(monkeypatch, **{**PRODUCTION_ENV, 'ADMIN_ENABLED': 'True'})
+    with override_settings(**_settings_values(module)):
+        call_command('check', deploy=True, fail_level='WARNING')
+
+
 def test_the_database_connection_gives_up_after_3_seconds(monkeypatch):
     module = _load_settings(monkeypatch, **PRODUCTION_ENV)
     assert module.DATABASES['default']['OPTIONS']['connect_timeout'] == 3
@@ -79,16 +104,21 @@ class _Reset:
         self.value = value
 
 
+class _Override(_Reset):
+    pass
+
+
 class _ComposeLoader(yaml.SafeLoader):
-    """SafeLoader plus Compose's `!reset` tag."""
+    """SafeLoader plus Compose's `!reset` and `!override` tags."""
 
 
-_ComposeLoader.add_constructor(
-    '!reset',
-    lambda loader, node: _Reset(
-        loader.construct_sequence(node) if isinstance(node, yaml.SequenceNode) else loader.construct_scalar(node)
-    ),
-)
+for _tag, _kind in (('!reset', _Reset), ('!override', _Override)):
+    _ComposeLoader.add_constructor(
+        _tag,
+        lambda loader, node, kind=_kind: kind(
+            loader.construct_sequence(node) if isinstance(node, yaml.SequenceNode) else loader.construct_scalar(node)
+        ),
+    )
 
 
 def _compose(name):
@@ -101,10 +131,11 @@ def test_local_development_still_builds_the_api_and_publishes_8000():
     assert api['ports'] == ['8000:8000']
 
 
-def test_production_publishes_only_nginx_on_443():
+def test_production_publishes_only_nginx_on_443_and_the_api_on_the_hosts_loopback():
     services = _compose('docker-compose.prod.yml')['services']
-    assert isinstance(services['api']['ports'], _Reset)
-    assert services['api']['ports'].value == []
+    # !override replaces the base file's 8000:8000, which would listen on every interface (story 4.2)
+    assert type(services['api']['ports']) is _Override
+    assert services['api']['ports'].value == ['127.0.0.1:8000:8000']
     assert services['api']['image'].startswith('${API_IMAGE:-')
     assert services['nginx']['image'] == 'nginx:1.30'
     assert services['nginx']['ports'] == ['443:443']
@@ -221,6 +252,38 @@ def test_nginx_refuses_bodies_over_64_kb():
     assert [directive for _, directive in _named('client_max_body_size')] == ['client_max_body_size 64k']
 
 
+def test_nginx_refuses_the_admin_and_static_files_before_django():
+    directives = _nginx_directives()
+    for prefix in ('/admin', '/static'):
+        # ^~ without a trailing slash: /admin and /admin/ alike, and no regex location can win over it
+        start = directives.index((1, f'location ^~ {prefix}'))
+        assert directives[start + 1] == (2, 'return 404')
+    assert (1, 'merge_slashes on') in directives
+    # The raw path, which Django receives, may hold no dot segment: /admin/../healthz matches as /healthz
+    start = directives.index((1, r'if ($request_uri ~* "^[^?]*(\.|%2e)(\.|%2e)")'))
+    assert directives[start + 1] == (2, 'return 404')
+    assert [d for _, d in _named('location')] == ['location ^~ /admin', 'location ^~ /static', 'location /']
+
+
+@pytest.mark.parametrize(
+    ('raw', 'refused'),
+    [
+        ('/admin/../healthz', True),
+        ('/static/..%2Fhealthz', True),
+        ('/admin/%2e%2E/healthz', True),
+        ('/admin/.%2e/healthz', True),
+        ('/healthz', False),
+        ('/api/chat/', False),
+        ('/api/chat/?a=1..2', False),
+    ],
+)
+def test_nginx_dot_segment_pattern(raw, refused):
+    (directive,) = [d for _, d in _named('if')]
+    pattern = re.search(r'~\* "(.*)"\)$', directive).group(1)
+    # nginx's ~* is a case-insensitive PCRE; this one is plain enough for Python's re
+    assert bool(re.search(pattern, raw, re.IGNORECASE)) is refused
+
+
 def test_nginx_passes_the_host_and_https_but_never_x_forwarded_for():
     headers = {directive for _, directive in _named('proxy_set_header')}
     assert 'proxy_set_header Host $host' in headers
@@ -234,7 +297,10 @@ def test_nginx_passes_the_host_and_https_but_never_x_forwarded_for():
 
 
 def test_nginx_logs_no_address_user_agent_or_query_string():
-    conf = ' '.join(directive for _, directive in _nginx_directives())
+    # The one exception: the dot-segment guard reads $request_uri to refuse a path, and logs nothing (story 4.2)
+    guards = [directive for _, directive in _named('if')]
+    assert all(directive.startswith('if ($request_uri ~* ') for directive in guards)
+    conf = ' '.join(directive for _, directive in _nginx_directives() if directive not in guards)
     for variable in (
         'remote_addr',
         'http_x_forwarded_for',

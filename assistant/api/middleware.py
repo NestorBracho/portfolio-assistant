@@ -10,7 +10,10 @@ import time
 import traceback
 import uuid
 
+from django.conf import settings
 from django.core.signals import got_request_exception
+from django.http import HttpResponseNotFound
+from django.http.request import split_domain_port
 
 logger = logging.getLogger('assistant.api.requests')
 
@@ -25,6 +28,29 @@ class NoStoreMiddleware:
         response = self.get_response(request)
         response['Cache-Control'] = 'no-store'
         return response
+
+
+class LocalAdminOnlyMiddleware:
+    """With DEBUG off, the admin and its static files answer only to localhost: the SSM tunnel's Host (story 4.2).
+
+    nginx already refuses /admin and /static; this keeps a request that reaches Django under the public host from
+    being served, whatever nginx does. It comes after the access log and no-store, so its 404 gets both.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if not settings.DEBUG and _is_admin_path(request.path):
+            host, _ = split_domain_port(request.get_host())
+            if host not in ('localhost', '127.0.0.1'):
+                return HttpResponseNotFound()
+        return self.get_response(request)
+
+
+def _is_admin_path(path):
+    # STATIC_URL is normalized by Django to a path such as /static/, the same prefix config/urls.py mounts
+    return path == '/admin' or path.startswith(('/admin/', settings.STATIC_URL))
 
 
 def _conversation_id(response):

@@ -7,8 +7,10 @@ This page covers the host; deploying new versions to it, and rolling them back, 
 
 The shape of it: visitors reach Cloudflare over HTTPS; Cloudflare reaches the instance on port 443, the only open
 port, and only from its own published ranges; nginx on the instance terminates that connection with a Cloudflare
-origin certificate and passes the request to gunicorn in the `api` container, which publishes no port. Nobody logs
-in over SSH: shell access goes through AWS Systems Manager.
+origin certificate and passes the request to gunicorn in the `api` container. The `api` is also published on
+`127.0.0.1:8000`, for the admin's tunnel: the security group, with no inbound rule on 8000, is what keeps it private,
+and the loopback bind and Django's localhost-only admin are extra layers. Nobody logs in over SSH: shell access, and
+that tunnel, go through AWS Systems Manager.
 
 This page holds no ids, addresses or secrets. Where a command needs one, it is written as `<instance-id>`,
 `<security-group-id>` and so on; the values live in the AWS console and in my password manager.
@@ -29,7 +31,7 @@ This page holds no ids, addresses or secrets. Where a command needs one, it is w
    sudo dnf install -y docker git
    sudo systemctl enable --now docker
    sudo mkdir -p /usr/local/lib/docker/cli-plugins
-   # Docker Compose v2.24 or later is needed for the !reset tag in deploy/docker-compose.prod.yml. Pick the current
+   # Docker Compose v2.24.4 or later is needed for the !override tag in deploy/docker-compose.prod.yml. Pick the current
    # release from https://github.com/docker/compose/releases. The binary is checked against the release's own
    # checksum file before it is installed
    base="https://github.com/docker/compose/releases/download/<version>"
@@ -142,9 +144,13 @@ The production values that differ from the example:
 | `POSTGRES_PASSWORD`    | its own; changing it later needs the password changed in PostgreSQL too |
 | `ANTHROPIC_API_KEY`    | the production key                                                     |
 | `API_IMAGE`            | written by every deploy ([deploy runbook](runbook-deploy.md)); unset, Compose builds from the checkout |
+| `ADMIN_ENABLED`        | `False`, or `True` while labelling ([runbook](runbook.md#labelling-conversations)) |
 
 `DATABASE_URL` and `REDIS_URL` are overridden by Compose and can stay as in the example. With `DJANGO_DEBUG=False`
-the Django admin is not mounted (until story 4.2) and nginx serves no static files.
+the Django admin is mounted only when `ADMIN_ENABLED=True`, and even then nginx refuses `/admin` and `/static` with a
+404: the admin is reached only through an SSM tunnel to the api's loopback port, as the
+[runbook](runbook.md#labelling-conversations) describes. Leave `ALLOWED_HOSTS` as `api.nestorbracho.com` alone:
+`ADMIN_ENABLED` adds `localhost` and `127.0.0.1` after it.
 
 ## 7. Start, verify, restart
 
@@ -158,7 +164,7 @@ $COMPOSE pull api                           # or, with API_IMAGE set: pull that 
 $COMPOSE run --rm api python manage.py migrate
 $COMPOSE up -d --wait                       # start, wait for every healthcheck; no --build
 $COMPOSE exec api python manage.py check --deploy --fail-level WARNING
-$COMPOSE ps                                 # api healthy, nginx up, only nginx publishes a port (443)
+$COMPOSE ps                                 # api healthy (127.0.0.1:8000 only), nginx up and the only public port (443)
 ```
 
 Run either `build` or `pull`, not both. Once deploys run, `deploy/scripts/deploy.sh` does the `API_IMAGE` path on
@@ -171,6 +177,7 @@ PostgreSQL. From a laptop, through Cloudflare:
 ```bash
 curl -si https://api.nestorbracho.com/healthz        # 200, {"status":"ok"}, one Cache-Control: no-store, HSTS
 curl -si --max-time 10 https://<elastic-ip>/healthz -k   # times out: the security group drops it
+curl -si https://api.nestorbracho.com/admin/          # 404 from nginx, whether the admin is enabled or not
 ```
 
 After editing `.env`, `$COMPOSE up -d --wait` recreates the services whose configuration changed. For a new
