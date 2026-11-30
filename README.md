@@ -95,21 +95,27 @@ Each phase is done only when it meets its definition of done and its metrics are
 
 The evaluations come third on purpose, so every later layer is measured against them.
 
-## Running locally
+## Run it locally
 
-There is no application code yet: phase 1 starts the Django project. Until then, the repository only has the brief,
-the knowledge base and the tooling. To check a change before committing it:
+The API, PostgreSQL and Redis run with Docker Compose. Copy [`.env.example`](.env.example) to `.env` and set at least
+`DJANGO_SECRET_KEY` and `POSTGRES_PASSWORD`; the real `.env` is never committed. Then, from the repository root:
 
 ```bash
-python3 -m venv venv
-source venv/bin/activate
-pip install pre-commit
-pre-commit install  # ruff and gitleaks before every commit
-pre-commit run --all-files
+docker compose --env-file .env -f deploy/docker-compose.yml up -d --wait
+docker compose --env-file .env -f deploy/docker-compose.yml exec api python manage.py check
 ```
 
-[`.env.example`](.env.example) lists every setting the assistant will need. Copy it to `.env` and fill it in;
-the real `.env` is never committed.
+The API listens on port 8000. To run the checks CI runs, with Python 3.12:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+pre-commit install  # ruff and gitleaks before every commit
+pre-commit run --all-files
+lint-imports        # the core depends on nothing outside it (AD-1)
+pytest              # needs DJANGO_SECRET_KEY and DATABASE_URL, from .env or the environment
+```
 
 ## Content rules
 

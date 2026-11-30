@@ -221,6 +221,7 @@ flowchart LR
 | psycopg | `psycopg[binary]` 3.3.9 |
 | django-cors-headers | 4.9.0 (declares Django up to 6.0; CORS tests in CI guard it) |
 | redis (Python client) | 8.2.0 |
+| django-environ | 0.14.0 (used only in `config/settings`, AD-11) |
 | import-linter | 2.17 |
 | PostgreSQL with pgvector | `pgvector/pgvector:0.8.7-pg18` |
 | Redis | `redis:8.12` |

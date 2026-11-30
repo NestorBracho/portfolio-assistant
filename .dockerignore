@@ -1,0 +1,21 @@
+# Secrets reach the container through env_file at run time, never through the image (AD-14)
+**/.env
+**/.env.*
+!.env.example
+
+.git/
+.github/
+.claude/
+_bmad/
+docs/
+tests/
+requirements-dev.txt
+.pre-commit-config.yaml
+venv/
+.venv/
+env/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.import_linter_cache/
