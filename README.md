@@ -23,6 +23,7 @@ before and after.
 | To see...                      | Look at                                                            |
 |--------------------------------|--------------------------------------------------------------------|
 | What is being built and why    | [`docs/brief.md`](docs/brief.md): goals, constraints, phases (in Spanish) |
+| What phase 1 delivers          | [`docs/prd-phase-1.md`](docs/prd-phase-1.md): the assistant's persona, requirements and lead criteria |
 | Why it is built this way       | [`docs/adr/`](docs/adr): architecture decision records             |
 | What the assistant knows       | [`knowledge/`](knowledge): the versioned knowledge base, in Markdown |
 | The settings it will need      | [`.env.example`](.env.example)                                     |
