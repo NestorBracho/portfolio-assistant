@@ -1,0 +1,99 @@
+# The S3 bucket of the nightly backups and the instance role's access to it (FR8, AD-9, AD-13, story 3.2).
+# Created by hand, once, as docs/runbook-backups.md describes; it holds no account id, and its bucket name is
+# generated (the stack's BucketName output goes into BACKUP_BUCKET in .env).
+#
+# - Encrypted at rest (SSE-S3), every kind of public access blocked, plain-HTTP requests denied, versioning off.
+# - Every object expires 14 days after it was written, so no copy of a visitor's text outlives 104 days (AD-9);
+#   multipart uploads left incomplete are aborted after a day, since the role cannot abort them itself.
+# - The instance role may only write and read objects under backups/ and list that prefix. It can never delete:
+#   expiry is the bucket's job.
+# - The bucket, its policy and the role's policy are kept (Retain) if the stack is deleted, so deleting the stack
+#   never deletes a backup or stops the nightly one.
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Portfolio assistant - nightly database backups, kept for 14 days
+
+Parameters:
+  InstanceRoleName:
+    Type: String
+    Description: The name (not the ARN) of the EC2 instance's IAM role, the one in its instance profile
+    AllowedPattern: '[\w+=,.@-]+'
+    MinLength: 1
+    MaxLength: 64
+
+Resources:
+  BackupBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-backups-after-14-days
+            Status: Enabled
+            ExpirationInDays: 14
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+
+  BackupBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Bucket: !Ref BackupBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyPlainHttp
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt BackupBucket.Arn
+              - !Sub '${BackupBucket.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+  InstanceRoleBackupPolicy:
+    Type: AWS::IAM::RolePolicy
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RoleName: !Ref InstanceRoleName
+      PolicyName: portfolio-assistant-backups
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: WriteAndReadBackups
+            Effect: Allow
+            Action:
+              - s3:PutObject
+              - s3:GetObject
+            Resource: !Sub '${BackupBucket.Arn}/backups/*'
+          - Sid: ListBackups
+            Effect: Allow
+            Action: s3:ListBucket
+            Resource: !GetAtt BackupBucket.Arn
+            Condition:
+              StringLike:
+                s3:prefix: 'backups/*'
+
+Outputs:
+  BucketName:
+    Description: Goes into BACKUP_BUCKET in the instance's .env
+    Value: !Ref BackupBucket
+  Region:
+    Description: Goes into AWS_REGION in the instance's .env
+    Value: !Ref AWS::Region

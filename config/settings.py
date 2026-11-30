@@ -93,6 +93,14 @@ if not DEBUG:
 # W021, no HSTS preload: preloading commits the whole nestorbracho.com domain, a call outside this API
 SILENCED_SYSTEM_CHECKS = ['security.W008', 'security.W021']
 
+# The nightly backup (FR8, AD-13, story 3.2; docs/runbook-backups.md). The bucket that deploy/backup-bucket.yml
+# creates and its region; empty, the `backup` command fails before dumping, so it never pings and the monitor alerts.
+# No AWS key is ever read here: boto3 takes the instance role's credentials from the instance metadata service.
+# HEALTHCHECK_BACKUP_URL is the Healthchecks.io check pinged after each upload; empty, no ping is sent
+BACKUP_BUCKET = env.str('BACKUP_BUCKET', default='')
+AWS_REGION = env.str('AWS_REGION', default='')
+HEALTHCHECK_BACKUP_URL = env.str('HEALTHCHECK_BACKUP_URL', default='')
+
 # Redis, for the rate limit counters and the caches of later stories
 REDIS_URL = env.str('REDIS_URL', default='redis://localhost:6379/0')
 # Django's own Redis backend, so every gunicorn worker shares the rate limit counters (AD-6). Short socket
