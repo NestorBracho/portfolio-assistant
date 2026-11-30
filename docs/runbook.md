@@ -109,6 +109,9 @@ Locally, `docker compose --env-file .env -f deploy/docker-compose.yml exec cron 
 `emptied: 0`. Its 90 days are fixed in the command (`RETENTION_DAYS`), as the privacy notice states them; there is
 no option to change them.
 
+The baseline report (story 4.1) is read-only and is run the same way, with a range of UTC days, both inclusive:
+`$COMPOSE exec cron python manage.py baseline_report --start 2026-11-01 --end 2026-11-30`.
+
 ### Adding a job
 
 Write the management command in `assistant/persistence/management/commands/`, then append one line to

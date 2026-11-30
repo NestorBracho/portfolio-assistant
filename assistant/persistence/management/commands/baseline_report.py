@@ -1,0 +1,55 @@
+"""Prints the phase 1 baseline numbers for a range of UTC days, as plain text (story 4.1, NFR7).
+
+    python manage.py baseline_report --start 2026-11-01 --end 2026-11-30
+
+Both days are UTC and both are inclusive: it reads the messages created from `--start` 00:00Z up to, not including,
+the day after `--end` 00:00Z. It prints the conversations and messages in the range, the messages by reason, latency
+p50/p95 over `answered` messages, the average cost per conversation and the share of cut-off answers; the numbers
+are computed in `assistant.persistence.baseline`. Read-only: it selects only metric fields (no question, answer or
+error), prints no id and changes no row.
+"""
+
+from datetime import UTC, date, datetime, time, timedelta
+
+from django.core.management.base import BaseCommand, CommandError
+
+from assistant.persistence import baseline
+from assistant.persistence.models import Message
+
+
+def _day(name, value):
+    try:
+        return datetime.strptime(value, '%Y-%m-%d').date()
+    except ValueError:
+        raise CommandError(f'--{name} must be a date as YYYY-MM-DD, such as 2026-11-30') from None
+
+
+def _midnight(day: date) -> datetime:
+    return datetime.combine(day, time.min, tzinfo=UTC)
+
+
+class Command(BaseCommand):
+    help = 'Print the baseline numbers (latency, cost, volume, reasons, cut-off share) for a range of UTC days.'
+
+    def add_arguments(self, parser):
+        parser.add_argument('--start', required=True, help='first UTC day of the range, YYYY-MM-DD, inclusive')
+        parser.add_argument('--end', required=True, help='last UTC day of the range, YYYY-MM-DD, inclusive')
+
+    def handle(self, *args, start, end, **options):
+        first, last = _day('start', start), _day('end', end)
+        if last < first:
+            raise CommandError('--end must not be before --start')
+        rows = list(
+            Message.objects.filter(
+                created_at__gte=_midnight(first),
+                created_at__lt=_midnight(last + timedelta(days=1)),
+            )
+            .order_by()
+            .values(*baseline.METRIC_FIELDS)
+        )
+        if not rows:
+            self.stdout.write(baseline.empty(first, last))
+            return
+        self.stdout.write(baseline.header(first, last))
+        self.stdout.write('')
+        self.stdout.write(baseline.render(baseline.report(rows)))
