@@ -21,7 +21,8 @@ prompt is too.
 answers are capped at 300 output tokens, and each call sends the system prompt and the last 10 turns of the
 conversation. Haiku is the cheapest model, and we assume it can follow the persona's rules; the phase 3 evaluations
 check that assumption. A short answer streamed or not reads the same; streaming is reconsidered if the p95 latency
-turns out to be noticeable.
+turns out to be noticeable. Thinking is disabled on the call (`thinking: {"type": "disabled"}`): Haiku 5.5 thinks by
+default, and thinking tokens count towards the same 300-token cap, so they would cut answers short.
 
 **The prompt.** Clio's system prompt is `assistant/prompts/clio.md`, written in English, in this order:
 
@@ -38,7 +39,8 @@ turns out to be noticeable.
    herself, replies to terminal commands), at most one per reply and never ahead of being useful.
 6. The language rule of [ADR 4](0004-answer-in-the-language-of-the-question.md).
 7. The log, then the visit, filled through three `string.Template` slots: `${log}`, `${current_datetime}` and
-   `${page_language}`.
+   `${page_language}`. `${current_datetime}` is ISO 8601 in UTC with its offset, to the second
+   (`2026-11-30T12:00:00+00:00`); `${log}` is empty when there is no log.
 
 Static text comes first and the slots last, so the unchanging part can be cached later. `string.Template` is used
 because the braces of Markdown and JSON would clash with `str.format`. A test fails if a slot is misspelt, missing or
