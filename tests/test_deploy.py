@@ -268,10 +268,13 @@ case "$*" in
         exit 0 ;;
     *' exec -T nginx cat '*) cat "$STUB_DIR/nginx-conf"; exit 0 ;;
     *' ps --quiet api'*) echo cafe1234; exit 0 ;;
+    *' ps --quiet cron'*) echo beef5678; exit 0 ;;
+    *' config --services'*) echo api; [ -f "$STUB_DIR/no-cron" ] || echo cron; exit 0 ;;
     'image inspect --format {{.Id}} '*) echo sha256:new; exit 0 ;;
     'image inspect '*) [ -f "$STUB_DIR/image-present" ] ;;
     'pull '*) touch "$STUB_DIR/image-present" ;;
     'inspect --format {{.Image}} cafe1234') cat "$STUB_DIR/running-image" ;;
+    'inspect --format {{.Image}} beef5678') cat "$STUB_DIR/cron-image" 2>/dev/null || cat "$STUB_DIR/running-image" ;;
     *) exit 0 ;;
 esac
 """
@@ -523,6 +526,40 @@ def test_a_changed_nginx_configuration_is_checked_then_nginx_recreated(host):
     up = _index(docker, ' up -d --wait')
     recreate = _index(docker, '--no-deps --force-recreate nginx')
     assert check < migrate < up < recreate
+
+
+@needs_bash
+def test_a_deploy_checks_that_the_cron_container_runs_the_image_too(host):
+    result, calls = host.deploy()
+    assert result.returncode == 0, result.stderr
+    docker = _docker(calls)
+    up = _index(docker, ' up -d --wait')
+    api = _index(docker, 'inspect --format {{.Image}} cafe1234')
+    cron = _index(docker, 'inspect --format {{.Image}} beef5678')
+    assert up < api < cron
+    assert docker[_index(docker, ' ps --quiet cron')].startswith(f'docker API_IMAGE={host.image} compose ')
+
+
+@needs_bash
+def test_a_cron_container_running_another_image_fails(host):
+    _write(host.stubs / 'cron-image', 'sha256:old\n')
+    result, _ = host.deploy()
+    assert result.returncode != 0
+    assert f'the cron container runs sha256:old, not {host.image}' in result.stderr
+    # .env already names the new image, as for the api
+    assert f'API_IMAGE={host.image}\n' in host.env()
+
+
+@needs_bash
+def test_a_rollback_to_a_commit_without_the_cron_service_checks_only_the_api(host):
+    _write(host.stubs / 'no-cron', '')
+    _write(host.stubs / 'cron-image', 'sha256:old\n')
+    result, calls = host.deploy()
+    assert result.returncode == 0, result.stderr
+    docker = _docker(calls)
+    assert not any(' ps --quiet cron' in call for call in docker)
+    # The newer cron container is removed, not left running with the newer crontab
+    assert '--remove-orphans' in docker[_index(docker, ' up -d --wait --wait-timeout 180')]
 
 
 # --- gunicorn's logging ---

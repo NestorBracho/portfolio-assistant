@@ -42,6 +42,24 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+  cron:
+    # The scheduled jobs (AD-13): supercronic runs deploy/crontab, baked into the API's image, with the API's settings
+    # and database. -json makes supercronic's own lines JSON, and -passthrough-logs hands a job's output to the logs
+    # unwrapped, so each command's JSON line stays one line. It publishes no port and has no healthcheck: supercronic
+    # has no health endpoint, and Compose treats a running container without one as ready for `up --wait`
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["supercronic", "-json", "-passthrough-logs", "deploy/crontab"]
+    env_file: ../.env
+    environment:
+      DATABASE_URL: postgres://assistant@postgres:5432/assistant
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
   postgres:
     image: pgvector/pgvector:0.8.7-pg18
     environment:

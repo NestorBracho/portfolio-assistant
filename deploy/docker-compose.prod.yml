@@ -18,6 +18,12 @@ services:
     ports: !reset []
     logging: *logging
 
+  cron:
+    # The api's image, always: a deploy that changes API_IMAGE recreates cron with it, so the crontab and the code
+    # it runs move together (AD-14)
+    image: ${API_IMAGE:-portfolio-assistant-api:local}
+    logging: *logging
+
   nginx:
     image: nginx:1.30
     ports:

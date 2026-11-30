@@ -1,0 +1,9 @@
+# The scheduled jobs (AD-13), run by the cron service's supercronic inside the API image, from /app. Each job is a
+# management command in assistant/persistence. The file is baked into the image, so a deploy or a rollback brings it
+# with the code it runs. Times are UTC, the container's zone. supercronic never starts a job while the previous run of
+# the same job is still going. docs/runbook.md, "Scheduled jobs", says how to read their logs and run one by hand.
+#
+# min hour day month weekday  command
+
+# FR7, AD-9: empty the question and answer of messages older than 90 days, before the night's backup
+45 2 * * * python manage.py purge_texts

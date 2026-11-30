@@ -31,9 +31,10 @@ This page holds no account ids, ARNs with real ids, instance ids or secrets. Whe
    - runs `migrate` in a one-off container of the new image, while the running one keeps serving;
    - if anything so far failed, puts the checkout back at the commit it was at, so the host is as it was;
    - writes `API_IMAGE=<image>` to `.env`, so later manual Compose commands keep the deployed image;
-   - runs `up -d --wait`, which recreates the `api` container and waits for every healthcheck;
+   - runs `up -d --wait`, which recreates the `api` and `cron` containers (both run `API_IMAGE`, so the scheduled
+     jobs and their crontab move with the code) and waits for every healthcheck;
    - recreates nginx if its configuration changed;
-   - checks that the `api` container runs the new image and that `/healthz` answers 200 through nginx.
+   - checks that the `api` and `cron` containers run the new image and that `/healthz` answers 200 through nginx.
 
    The workflow prints the host's output and fails unless the command ended with `Success`. Deploys never overlap:
    the workflow has one concurrency group and the host has a lock. Nothing is rolled back on its own.
@@ -140,8 +141,10 @@ gh run watch
 The SHAs of past deploys are in the **Deploy** runs and in the `production` environment's deployment history. The
 workflow refuses, before reaching AWS, a SHA that is short, not on `main` or without a published image.
 
-The deploy runs today's `deploy.sh` against the old commit's Compose files and image. The schema is not rolled back:
-migrations only ever move forward, which is why the next rule matters.
+The deploy runs today's `deploy.sh` against the old commit's Compose files and image. Its `up` runs with
+`--remove-orphans`, so a rollback to a commit from before the `cron` service stops the newer `cron` container rather
+than leaving it running. The schema is not rolled back: migrations only ever move forward, which is why the next rule
+matters.
 
 Things to know:
 
@@ -180,6 +183,7 @@ host (an SSM session, `sudo`), from `/opt/portfolio-assistant`:
 COMPOSE="docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml"
 $COMPOSE ps
 $COMPOSE logs --tail 100 api
+$COMPOSE logs --tail 100 cron    # the scheduled jobs (runbook, "Scheduled jobs")
 grep '^API_IMAGE=' .env          # the image the last deploy that got past its migrations recorded
 git log -1 --format='%H %s'       # the commit the checkout is at
 ```
@@ -197,5 +201,7 @@ Never print the whole `.env`, or `$COMPOSE config` without `--quiet`: both show 
 | `could not read the command's status`        | The deploy role can't read the command (its permission policy, section 1). The command may still be running on the host: check there before deploying again |
 | `answered 502` or the `up` step timing out   | The new image doesn't become healthy. `.env` already names it, so restarts keep it: roll back (section 4) to the previous SHA, then look at the api's logs |
 | `the api container runs ..., not ...`        | Something else started the `api` container. Run the deploy again                    |
+| `the cron container runs ..., not ...`       | The `cron` container wasn't recreated with the new image, or something else started it. `.env` already names the new image: run the deploy again. If it fails the same way, look at `$COMPOSE ps cron` and `$COMPOSE logs --tail 100 cron` |
+| `no cron container is running`               | The `cron` service didn't start, or exited. Look at `$COMPOSE logs --tail 100 cron`, then run the deploy again |
 
 The command gives up after 20 minutes and the workflow after 30.

@@ -11,8 +11,10 @@
 #   4. checks nginx's configuration with nginx -t, if it differs from what the running nginx reads;
 #   5. runs the migrations in a one-off container of the new image, while the running api keeps serving the old one;
 #   6. writes API_IMAGE=<image> to .env, so later manual Compose commands (the kill switch) keep this image;
-#   7. starts what changed and waits for every healthcheck, then recreates nginx if its configuration changed;
-#   8. checks that the api container runs <image> and that /healthz answers 200 through nginx.
+#   7. starts what changed (the api and cron services, whose image is <image>) and waits for every healthcheck,
+#      removing services the checkout's Compose files no longer define (a rollback to before cron stops it), then
+#      recreates nginx if its configuration changed;
+#   8. checks that the api and cron containers run <image> and that /healthz answers 200 through nginx.
 # Any failure stops the script with a non-zero status. A failure before step 6 (a pull, the Compose files, nginx -t,
 # a migration) puts the checkout back at the commit it was at, so the host is as it was: the old image serving, .env
 # untouched. From step 6 on nothing is undone: a rollback is a deploy of an earlier SHA (docs/runbook-deploy.md).
@@ -124,7 +126,7 @@ log ".env now names $image"
 # --- Start ---
 
 log "starting"
-compose up -d --wait --wait-timeout 180 --no-build
+compose up -d --wait --wait-timeout 180 --no-build --remove-orphans
 
 # nginx still reads the old configuration when it changed: recreate it (nginx -t accepted it above)
 if nginx_differs; then
@@ -134,11 +136,20 @@ fi
 
 # --- Verify ---
 
-container="$(compose ps --quiet api)"
-[ -n "$container" ] || fail "no api container is running"
-running="$(docker inspect --format '{{.Image}}' "$container")"
+# The api and the cron service both run the one image (AD-13, AD-14); up recreated each whose image changed. A
+# rollback to a commit from before the cron service (story 3.1) has no cron to check
 expected="$(docker image inspect --format '{{.Id}}' "$image")"
-[ "$running" = "$expected" ] || fail "the api container runs $running, not $image"
+defined="$(compose config --services)"
+services=api
+if grep -qx cron <<<"$defined"; then
+    services='api cron'
+fi
+for service in $services; do
+    container="$(compose ps --quiet "$service")"
+    [ -n "$container" ] || fail "no $service container is running"
+    running="$(docker inspect --format '{{.Image}}' "$container")"
+    [ "$running" = "$expected" ] || fail "the $service container runs $running, not $image"
+done
 
 # Through nginx, with the name Cloudflare sends; -k because the origin certificate is not publicly trusted
 host='api.nestorbracho.com'

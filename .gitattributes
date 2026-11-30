@@ -1,0 +1,2 @@
+# supercronic reads deploy/crontab inside a Linux image: keep LF even in a Windows checkout
+deploy/crontab text eol=lf
