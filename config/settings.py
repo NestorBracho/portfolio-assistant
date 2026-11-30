@@ -95,6 +95,18 @@ SILENCED_SYSTEM_CHECKS = ['security.W008', 'security.W021']
 
 # Redis, for the rate limit counters and the caches of later stories
 REDIS_URL = env.str('REDIS_URL', default='redis://localhost:6379/0')
+# Django's own Redis backend, so every gunicorn worker shares the rate limit counters (AD-6). Short socket
+# timeouts: a hung Redis fails fast and the rate limit lets the request through, instead of blocking every chat
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+        'LOCATION': REDIS_URL,
+        'OPTIONS': {'socket_connect_timeout': 0.5, 'socket_timeout': 0.5},
+    }
+}
+
+# The per-visitor limits on POST /api/chat/ (FR9), as (window name, messages, window length in seconds)
+CHAT_RATE_LIMITS = (('20m', 40, 1200), ('day', 120, 86400))
 
 
 def _decimal(name, default, positive):
@@ -170,6 +182,8 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 CORS_ALLOWED_ORIGINS = [origin.strip() for origin in env.list('CORS_ALLOWED_ORIGINS', default=[]) if origin.strip()]
 CORS_ALLOW_METHODS = ('OPTIONS', 'POST')
 CORS_ALLOW_HEADERS = ('accept', 'content-type')
+# So the widget can read how long a rate-limited visitor has to wait (FR9)
+CORS_EXPOSE_HEADERS = ('retry-after',)
 
 # JSON lines on stdout, one access line per request from RequestLogMiddleware (spine conventions: Logging).
 # django.request would add a second line for every 4xx and 500, and django.security one for each suspicious

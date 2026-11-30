@@ -1,16 +1,19 @@
-"""The HTTP adapter: POST /api/chat/ and GET /healthz (FR1, AD-5)."""
+"""The HTTP adapter: POST /api/chat/ and GET /healthz (FR1, FR9, AD-4, AD-5, AD-6)."""
 
 import logging
 
 from django.db import DatabaseError, connection
 from rest_framework import status
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.parsers import JSONParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from assistant.api.serializers import ChatRequestSerializer
+from assistant.api.serializers import PAGE_LANGUAGES, ChatRequestSerializer, StringUUIDField
+from assistant.api.throttling import ChatRateThrottle
+from assistant.core.messages import FALLBACK_LANGUAGE, message_for
+from assistant.core.turn import Reason
 
 logger = logging.getLogger(__name__)
 
@@ -34,10 +37,42 @@ class _PublicView(APIView):
     parser_classes = (JSONParser,)
 
 
+class RateLimited(APIException):
+    """Raised by `ChatView.throttled`; carries the static reply that `ChatView.handle_exception` answers with."""
+
+    status_code = status.HTTP_429_TOO_MANY_REQUESTS
+
+    def __init__(self, reply, wait):
+        super().__init__()
+        self.reply = reply
+        self.wait = wait
+
+
 class ChatView(_PublicView):
-    """One chat turn. `get_runner` returns the runner wired in `config`, which this layer cannot import (AD-1)."""
+    """One chat turn. `get_runner` returns the runner wired in `config`, which this layer cannot import (AD-1).
+
+    The rate limit runs before the body is read, so malformed requests count too, and a refused request never
+    reaches the runner: nothing is stored (AD-6).
+    """
 
     get_runner = None
+    throttle_classes = (ChatRateThrottle,)
+
+    def throttled(self, request, wait):
+        # A static answer is a reply (AD-4): the API's reply shape, the catalog's text, never DRF's error body
+        data = _body_or_empty(request)
+        reply = {
+            'conversation_id': _valid_conversation_id(data.get('conversation_id')),
+            'answer': message_for(Reason.RATE_LIMITED, _valid_page_language(data.get('page_language'))),
+            'reason': str(Reason.RATE_LIMITED),
+        }
+        raise RateLimited(reply, wait)
+
+    def handle_exception(self, exc):
+        if isinstance(exc, RateLimited):
+            headers = {} if exc.wait is None else {'Retry-After': str(int(exc.wait))}
+            return Response(exc.reply, status=exc.status_code, headers=headers)
+        return super().handle_exception(exc)
 
     def post(self, request):
         serializer = ChatRequestSerializer(data=request.data)
@@ -65,6 +100,27 @@ class ChatView(_PublicView):
 
 def _id_or_none(conversation_id):
     return None if conversation_id is None else str(conversation_id)
+
+
+def _body_or_empty(request):
+    # The body only picks the reply's language and id: invalid JSON, a wrong content type or a body over Django's
+    # size limit (RequestDataTooBig) must not turn the 429 into a 400 or a 415, so any failure reading it is ignored
+    try:
+        data = request.data
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _valid_page_language(value):
+    return value if isinstance(value, str) and value in PAGE_LANGUAGES else FALLBACK_LANGUAGE
+
+
+def _valid_conversation_id(value):
+    try:
+        return _id_or_none(StringUUIDField().run_validation(value))
+    except ValidationError:
+        return None
 
 
 class HealthView(_PublicView):
