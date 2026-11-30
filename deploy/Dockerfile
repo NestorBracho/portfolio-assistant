@@ -27,6 +27,17 @@ RUN case "${TARGETARCH}" in \
     && install -m 0755 /tmp/supercronic /usr/local/bin/supercronic \
     && rm /tmp/supercronic
 
+# pg_dump for the nightly backup (story 3.2): postgresql-client 18, the server's major version, from the PostgreSQL
+# project's apt repository (PGDG). postgresql-common's own script adds the repository with the signing key it ships,
+# so nothing is fetched unchecked. The cron service shares this image, so no container needs the Docker socket
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-common \
+    && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+    && apt-get install -y --no-install-recommends postgresql-client-18 \
+    && rm -rf /var/lib/apt/lists/* \
+    && { pg_dump --version | grep -q ' 18\.' \
+        || { echo "pg_dump is not major version 18, the server's: $(pg_dump --version)" >&2; exit 1; }; }
+
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 

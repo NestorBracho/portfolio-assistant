@@ -308,3 +308,121 @@ def test_the_image_pins_supercronic_by_version_and_sha1_and_tests_the_crontab():
     # The check comes before the binary is installed, and the crontab is tested after it is copied in
     assert dockerfile.index('sha1sum -c') < dockerfile.index('/usr/local/bin/supercronic')
     assert dockerfile.index('COPY . .') < dockerfile.index('RUN supercronic -test deploy/crontab')
+
+
+# --- The nightly backup (story 3.2, FR8, AD-9, AD-13) ---
+
+
+def test_the_crontab_backs_up_at_0315_utc_after_the_purge():
+    jobs = _crontab_jobs()
+    assert '15 3 * * * python manage.py backup' in jobs
+    assert jobs.index('45 2 * * * python manage.py purge_texts') < jobs.index('15 3 * * * python manage.py backup')
+
+
+def test_the_image_installs_postgresql_client_18_from_pgdg():
+    dockerfile = (DEPLOY / 'Dockerfile').read_text(encoding='utf-8')
+    assert '/usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y' in dockerfile
+    assert 'apt-get install -y --no-install-recommends postgresql-client-18' in dockerfile
+    assert 'rm -rf /var/lib/apt/lists/*' in dockerfile
+    # The build fails unless the installed pg_dump is major 18, the server's
+    assert "pg_dump --version | grep -q ' 18\\.'" in dockerfile
+    assert re.search(r"grep -q ' 18\\\.' \\\n\s*\|\| \{ echo [^\n]*exit 1; \}; \}", dockerfile)
+    assert dockerfile.index('postgresql-client-18') < dockerfile.index('pg_dump --version')
+    # The repository is added before the client is installed, and the image never carries an AWS key
+    assert dockerfile.index('apt.postgresql.org.sh') < dockerfile.index('postgresql-client-18')
+    assert 'AWS_ACCESS_KEY_ID' not in dockerfile
+    assert 'AWS_SECRET_ACCESS_KEY' not in dockerfile
+
+
+def test_no_aws_key_is_named_in_the_settings_or_the_example_env():
+    root = DEPLOY.parent
+    for path in (root / '.env.example', root / 'config' / 'settings.py'):
+        text = path.read_text(encoding='utf-8')
+        assert 'AWS_ACCESS_KEY_ID' not in text, path.name
+        assert 'AWS_SECRET_ACCESS_KEY' not in text, path.name
+    example = (root / '.env.example').read_text(encoding='utf-8')
+    for name in ('BACKUP_BUCKET=', 'AWS_REGION=', 'HEALTHCHECK_BACKUP_URL='):
+        assert f'\n{name}\n' in example, name
+
+
+class _CloudFormationLoader(yaml.SafeLoader):
+    """SafeLoader that keeps CloudFormation's short-form tags (!Ref, !Sub, !GetAtt) as {tag: value}."""
+
+
+_CloudFormationLoader.add_multi_constructor(
+    '!',
+    lambda loader, suffix, node: {
+        suffix: loader.construct_sequence(node)
+        if isinstance(node, yaml.SequenceNode)
+        else loader.construct_mapping(node)
+        if isinstance(node, yaml.MappingNode)
+        else loader.construct_scalar(node)
+    },
+)
+
+
+def _backup_template():
+    return yaml.load((DEPLOY / 'backup-bucket.yml').read_text(encoding='utf-8'), Loader=_CloudFormationLoader)
+
+
+def _resources(kind):
+    resources = _backup_template()['Resources']
+    return [resource for resource in resources.values() if resource['Type'] == kind]
+
+
+def test_the_bucket_encrypts_blocks_public_access_and_expires_after_14_days():
+    (bucket,) = _resources('AWS::S3::Bucket')
+    properties = bucket['Properties']
+    (encryption,) = properties['BucketEncryption']['ServerSideEncryptionConfiguration']
+    assert encryption['ServerSideEncryptionByDefault'] == {'SSEAlgorithm': 'AES256'}
+    assert properties['PublicAccessBlockConfiguration'] == {
+        'BlockPublicAcls': True,
+        'BlockPublicPolicy': True,
+        'IgnorePublicAcls': True,
+        'RestrictPublicBuckets': True,
+    }
+    (rule,) = properties['LifecycleConfiguration']['Rules']
+    assert rule['Status'] == 'Enabled'
+    assert rule['ExpirationInDays'] == 14
+    assert rule['AbortIncompleteMultipartUpload'] == {'DaysAfterInitiation': 1}
+    assert 'Prefix' not in rule and 'Filter' not in rule, 'every object expires, not only some'
+    # Versioning off: a noncurrent version would outlive the 14 days
+    assert 'VersioningConfiguration' not in properties
+    # A generated name, and deleting the stack keeps the backups
+    assert 'BucketName' not in properties
+    assert bucket['DeletionPolicy'] == 'Retain'
+    assert bucket['UpdateReplacePolicy'] == 'Retain'
+
+
+def test_the_bucket_denies_plain_http():
+    (policy,) = _resources('AWS::S3::BucketPolicy')
+    (statement,) = policy['Properties']['PolicyDocument']['Statement']
+    assert statement['Effect'] == 'Deny'
+    assert statement['Action'] == 's3:*'
+    assert statement['Condition'] == {'Bool': {'aws:SecureTransport': 'false'}}
+    assert policy['DeletionPolicy'] == 'Retain'
+
+
+def test_the_role_may_only_put_and_get_backups_and_list_their_prefix():
+    (role_policy,) = _resources('AWS::IAM::RolePolicy')
+    assert role_policy['Properties']['RoleName'] == {'Ref': 'InstanceRoleName'}
+    statements = role_policy['Properties']['PolicyDocument']['Statement']
+    assert all(statement['Effect'] == 'Allow' for statement in statements)
+    objects, listing = statements
+    assert sorted(objects['Action']) == ['s3:GetObject', 's3:PutObject']
+    assert objects['Resource'] == {'Sub': '${BackupBucket.Arn}/backups/*'}
+    assert listing['Action'] == 's3:ListBucket'
+    assert listing['Resource'] == {'GetAtt': 'BackupBucket.Arn'}
+    assert listing['Condition'] == {'StringLike': {'s3:prefix': 'backups/*'}}
+    # Expiry is the bucket's job: nothing in the template grants a delete, or any wildcard action
+    text = (DEPLOY / 'backup-bucket.yml').read_text(encoding='utf-8')
+    assert 'Delete' not in text.replace('DeletionPolicy', '')
+    actions = [objects['Action'], listing['Action']]
+    assert not any('*' in action for group in actions for action in ([group] if isinstance(group, str) else group))
+
+
+def test_the_template_outputs_the_bucket_and_holds_no_account_id():
+    template = _backup_template()
+    assert template['Outputs']['BucketName']['Value'] == {'Ref': 'BackupBucket'}
+    assert list(template['Parameters']) == ['InstanceRoleName']
+    assert not re.search(r'\b\d{12}\b', (DEPLOY / 'backup-bucket.yml').read_text(encoding='utf-8'))
