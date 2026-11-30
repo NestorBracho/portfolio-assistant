@@ -203,3 +203,37 @@ def test_admin_is_mounted_only_in_debug(debug, mounted, settings):
     finally:
         settings.DEBUG = False
         importlib.reload(config.urls)
+
+
+REAL_PRICES = pricing.Prices(
+    per_model={
+        'claude-haiku-5-5': pricing.ModelPrice(input_usd_per_mtok=Decimal('1'), output_usd_per_mtok=Decimal('5')),
+    },
+    usd_to_eur=Decimal('1.25'),
+)
+
+
+def test_save_fixes_the_cost_from_the_real_prices():
+    store = DjangoConversationStore(REAL_PRICES)
+    usage = Usage(model_id='claude-haiku-5-5', input_tokens=1000, output_tokens=200, stop_reason='end_turn')
+
+    message = save(store, store.open(None), usages=(usage,))
+
+    # (1000 * 1 + 200 * 5) / 1M dollars, at 1.25 euros per dollar
+    assert message.cost_eur == Decimal('0.002500')
+
+
+def test_save_with_an_unpriced_model_keeps_the_message_without_a_cost(caplog):
+    store = DjangoConversationStore(REAL_PRICES)
+    usage = Usage(model_id='claude-unpriced-9', input_tokens=100, output_tokens=40, stop_reason='end_turn')
+    conversation_id = store.open(None)
+
+    message = save(store, conversation_id, question='Visitor text', answer='Model text', usages=(usage,))
+
+    assert message.cost_eur is None
+    assert (message.model_id, message.input_tokens, message.output_tokens) == ('claude-unpriced-9', 100, 40)
+    [warning] = [record for record in caplog.records if record.name == 'assistant.adapters.django_store']
+    assert warning.event == 'cost_unknown'
+    assert warning.conversation_id == str(conversation_id)
+    assert warning.model_ids == ['claude-unpriced-9']
+    assert 'Visitor text' not in caplog.text and 'Model text' not in caplog.text

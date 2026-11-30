@@ -3,12 +3,15 @@
 Every value that leaves this module is a core type (`UUID`, `Exchange`): no model or queryset reaches the core.
 """
 
+import logging
 from uuid import UUID
 
 from assistant.core.ports import Exchange, TurnRecord
-from assistant.core.pricing import cost_eur
+from assistant.core.pricing import UnknownModelError, cost_eur
 from assistant.core.turn import Reason
 from assistant.persistence.models import Conversation, Message
+
+logger = logging.getLogger(__name__)
 
 
 class DjangoConversationStore:
@@ -51,9 +54,26 @@ class DjangoConversationStore:
             output_tokens=sum(usage.output_tokens for usage in usages) if usages else None,
             latency_ms=record.latency_ms,
             # Fixed now, never recomputed: a later price change does not rewrite past spend (AD-15)
-            cost_eur=sum(cost_eur(usage, self._prices) for usage in usages) if usages else None,
+            cost_eur=self._cost_eur(turn.conversation_id, usages),
             cut_off=turn.cut_off,
             prompt_version=turn.prompt_version,
             prompt_hash=turn.prompt_hash,
             source_ids=list(knowledge.source_ids) if knowledge is not None else None,
         )
+
+    def _cost_eur(self, conversation_id, usages):
+        if not usages:
+            return None
+        try:
+            return sum(cost_eur(usage, self._prices) for usage in usages)
+        except UnknownModelError:
+            # The message is still saved, with its tokens: losing the row would lose the spend too
+            logger.warning(
+                'cost_unknown',
+                extra={
+                    'event': 'cost_unknown',
+                    'conversation_id': str(conversation_id),
+                    'model_ids': [usage.model_id for usage in usages],
+                },
+            )
+            return None
