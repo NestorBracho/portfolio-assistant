@@ -1,0 +1,143 @@
+"""AD-8: Clio's system prompt has a manual version, and its hash is recorded for every version shipped."""
+
+import json
+import re
+import subprocess
+from pathlib import Path
+from string import Template
+
+import pytest
+
+from assistant.prompts.versions import LOG_PATH, RECORD_PATH, TEMPLATE_PATH, prompt_hash, read_template, read_text
+
+REPO = Path(__file__).resolve().parent.parent
+BASE_REF = 'origin/main'
+
+EXPECTED_SLOTS = ['log', 'current_datetime', 'page_language']
+
+TEMPLATE = '---\nversion: clio-v9\n---\n# Clio\n\n${log}\n'
+
+
+def _no_duplicate_keys(pairs):
+    keys = [key for key, _ in pairs]
+    duplicates = sorted({key for key in keys if keys.count(key) > 1})
+    assert not duplicates, f'{RECORD_PATH.name} lists {duplicates} more than once'
+    return dict(pairs)
+
+
+def _parse_record(text):
+    return json.loads(text, object_pairs_hook=_no_duplicate_keys)
+
+
+def _record():
+    return _parse_record(RECORD_PATH.read_text(encoding='utf-8'))
+
+
+def _git(*args):
+    return subprocess.run(['git', *args], cwd=REPO, capture_output=True, text=True, encoding='utf-8')
+
+
+def _record_on_main():
+    """The record as committed on origin/main, or an empty one before it first lands there."""
+    ref = _git('rev-parse', '--verify', '--quiet', f'{BASE_REF}^{{commit}}')
+    assert ref.returncode == 0, f'{BASE_REF} is missing: fetch it (CI checks out with fetch-depth: 0)'
+    path = RECORD_PATH.relative_to(REPO).as_posix()
+    if _git('cat-file', '-e', f'{BASE_REF}:{path}').returncode != 0:
+        return {}
+    shown = _git('show', f'{BASE_REF}:{path}')
+    assert shown.returncode == 0, shown.stderr
+    return _parse_record(shown.stdout)
+
+
+def test_the_record_is_only_appended_to():
+    record = _record()
+    changed = {
+        version: (digest, record.get(version))
+        for version, digest in _record_on_main().items()
+        if record.get(version) != digest
+    }
+    assert not changed, (
+        f'{RECORD_PATH.name} changed or removed versions already on {BASE_REF} (AD-8): {changed}. '
+        'Restore them and record the change under a new version.'
+    )
+
+
+def test_the_hash_of_the_template_and_log_is_recorded_for_the_version():
+    template_text = read_text(TEMPLATE_PATH)
+    version, _ = read_template(template_text)
+    actual = prompt_hash(template_text, read_text(LOG_PATH))
+    record = _record()
+
+    assert version in record, (
+        f'{version} has no entry in {RECORD_PATH.name}. Add "{version}": "{actual}" to the record '
+        '(one entry per version, never edit or remove an old one).'
+    )
+    expected = record[version]
+    assert actual == expected, (
+        f'The prompt template or the log changed but the version did not (AD-8).\n'
+        f'  version:  {version}\n  expected: {expected}\n  actual:   {actual}\n'
+        f'Bump "version" in {TEMPLATE_PATH.name} and add the new version with hash {actual} to {RECORD_PATH.name}.'
+    )
+
+
+def test_the_template_has_exactly_the_expected_slots():
+    _, body = read_template(read_text(TEMPLATE_PATH))
+    template = Template(body)
+    found = template.get_identifiers()
+    assert template.is_valid(), f'the template has a malformed "$" placeholder; expected only {EXPECTED_SLOTS}'
+    assert sorted(found) == sorted(EXPECTED_SLOTS), f'expected slots {EXPECTED_SLOTS}, found {found}'
+
+
+def test_the_version_is_clio_v_and_a_number():
+    version, _ = read_template(read_text(TEMPLATE_PATH))
+    assert re.fullmatch(r'clio-v[1-9]\d*', version), f'{version!r} is not of the form clio-v<N>'
+
+
+def test_the_record_maps_versions_to_sha256_hashes():
+    record = _record()
+    assert record
+    for version, digest in record.items():
+        assert re.fullmatch(r'clio-v[1-9]\d*', version), f'{version!r} is not of the form clio-v<N>'
+        assert re.fullmatch(r'[0-9a-f]{64}', digest), f'{version}: {digest!r} is not a 64-character hex SHA-256'
+
+
+def test_the_version_is_the_highest_recorded():
+    version, _ = read_template(read_text(TEMPLATE_PATH))
+    highest = max(_record(), key=lambda v: int(v.removeprefix('clio-v')))
+    assert version == highest, f'{version} is not the highest recorded version ({highest}); never reuse or roll back'
+
+
+def test_a_bom_prefixed_template_reads_and_hashes_like_the_plain_one():
+    assert read_template('﻿' + TEMPLATE) == read_template(TEMPLATE)
+    assert prompt_hash('﻿' + TEMPLATE, None) == prompt_hash(TEMPLATE, None)
+
+
+def test_the_body_is_the_text_after_the_front_matter():
+    assert read_template(TEMPLATE) == ('clio-v9', '# Clio\n\n${log}\n')
+
+
+def test_crlf_template_reads_like_lf():
+    assert read_template(TEMPLATE.replace('\n', '\r\n')) == read_template(TEMPLATE)
+
+
+@pytest.mark.parametrize('text', ['# no front matter\n', '---\ntitle: Clio\n---\nbody\n'], ids=['none', 'no-version'])
+def test_a_template_without_a_version_is_refused(text):
+    with pytest.raises(ValueError):
+        read_template(text)
+
+
+def test_line_endings_do_not_change_the_hash():
+    log = 'line one\nline two\n'
+    assert prompt_hash(TEMPLATE.replace('\n', '\r\n'), log.replace('\n', '\r\n')) == prompt_hash(TEMPLATE, log)
+
+
+def test_without_a_log_the_hash_covers_the_template_alone():
+    assert prompt_hash(TEMPLATE, None) != prompt_hash(TEMPLATE, '')
+    assert prompt_hash(TEMPLATE, None) != prompt_hash(TEMPLATE, 'the log')
+
+
+def test_a_change_to_the_template_or_the_log_changes_the_hash():
+    base = prompt_hash(TEMPLATE, 'the log')
+    assert prompt_hash(TEMPLATE + ' ', 'the log') != base
+    assert prompt_hash(TEMPLATE, 'the log.') != base
+    assert re.fullmatch(r'[0-9a-f]{64}', base)
