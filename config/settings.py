@@ -100,6 +100,9 @@ SILENCED_SYSTEM_CHECKS = ['security.W008', 'security.W021']
 BACKUP_BUCKET = env.str('BACKUP_BUCKET', default='')
 AWS_REGION = env.str('AWS_REGION', default='')
 HEALTHCHECK_BACKUP_URL = env.str('HEALTHCHECK_BACKUP_URL', default='')
+# The Healthchecks.io check that `restore_check` pings, only when a restore of the latest backup passed (FR8, AD-13,
+# story 3.3). Empty: the check still runs, and pings nothing. docs/runbook-restore.md says how to set it up
+HEALTHCHECK_RESTORE_URL = env.str('HEALTHCHECK_RESTORE_URL', default='')
 
 # Redis, for the rate limit counters and the caches of later stories
 REDIS_URL = env.str('REDIS_URL', default='redis://localhost:6379/0')
