@@ -117,6 +117,14 @@ lint-imports        # the core depends on nothing outside it (AD-1)
 pytest              # needs DJANGO_SECRET_KEY and DATABASE_URL, from .env or the environment
 ```
 
+The tests need a PostgreSQL where the `DATABASE_URL` user can create a test database. Compose does not publish its
+database port, so for the tests run one of your own, for example
+`docker run -d -p 5432:5432 -e POSTGRES_USER=assistant -e POSTGRES_PASSWORD=<any> pgvector/pgvector:0.8.7-pg18`
+with `DATABASE_URL=postgres://assistant:<any>@localhost:5432/assistant`.
+
+With `DJANGO_DEBUG=True`, conversations and messages can be browsed read-only in the Django admin at `/admin/`,
+after `python manage.py migrate` and `python manage.py createsuperuser`. The admin is not mounted otherwise.
+
 ## Content rules
 
 The repository is public. It never holds secrets or client data, and the knowledge base only contains what is
