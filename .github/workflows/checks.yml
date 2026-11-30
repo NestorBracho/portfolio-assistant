@@ -192,10 +192,11 @@ jobs:
           IMAGE: ${{ steps.name.outputs.image }}
         run: docker push "$IMAGE"
 
-  # Every push to main that passes is deployed (docs/runbook-deploy.md)
+  # Every push to main that passes is deployed (docs/runbook-deploy.md), once the repository variable DEPLOY_ENABLED
+  # is 'true'. Until the host and AWS are set up it is unset, and the job is skipped instead of failing
   deploy:
     needs: [lint, tests, deploy-config, secrets, image]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
     permissions:
       contents: read
       id-token: write
