@@ -1,4 +1,4 @@
-# The one image for the API (and, later, the cron service). Secrets come from the environment at run time,
+# The one image for the API and the cron service (AD-13). Secrets come from the environment at run time,
 # never from the image (AD-14); .dockerignore keeps .env out of the build context.
 FROM python:3.12-slim
 
@@ -12,10 +12,28 @@ WORKDIR /app
 # The home directory holds gunicorn's control socket (~/.gunicorn)
 RUN useradd --system --create-home --uid 10001 assistant
 
+# supercronic runs the scheduled jobs of deploy/crontab in the cron service. Pinned, and checked against the SHA1 its
+# release publishes for each architecture (it publishes no other sum) before it is installed: a mismatch, or an
+# architecture without a pinned sum, fails the build. TARGETARCH is set by BuildKit
+ARG TARGETARCH
+ARG SUPERCRONIC_VERSION=0.2.51
+ADD https://github.com/aptible/supercronic/releases/download/v${SUPERCRONIC_VERSION}/supercronic-linux-${TARGETARCH} /tmp/supercronic
+RUN case "${TARGETARCH}" in \
+        amd64) sha1=1692066e350a88ff4d7d6474fe3c7a6c41ec5e89 ;; \
+        arm64) sha1=9d4c2000493215a1898502b2fc2dada3e8ea8c7a ;; \
+        *) echo "no supercronic checksum pinned for architecture '${TARGETARCH}'" >&2; exit 1 ;; \
+    esac \
+    && echo "${sha1}  /tmp/supercronic" | sha1sum -c - \
+    && install -m 0755 /tmp/supercronic /usr/local/bin/supercronic \
+    && rm /tmp/supercronic
+
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
 COPY . .
+
+# A crontab supercronic can't parse fails the build, not the night's jobs
+RUN supercronic -test deploy/crontab
 
 USER assistant
 
