@@ -72,4 +72,5 @@ class Reply:
             raise ValueError('A stage raises on failure; it never replies with reason error (AD-5)')
 
 
-type Stage = Callable[[Turn], Continue | Reply]
+# A plain alias, not a `type` statement: deploy/scripts/prove_protections.py imports this module on Python 3.11
+Stage = Callable[[Turn], Continue | Reply]
