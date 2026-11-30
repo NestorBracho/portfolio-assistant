@@ -16,7 +16,9 @@ This page holds no account ids, ARNs with real ids, instance ids or secrets. Whe
    request stops there: nothing is pushed.
 2. **On a push to `main`**, the same job then pushes the image to GHCR as
    `ghcr.io/nestorbracho/portfolio-assistant:<sha>`, the full 40-character commit SHA and no other tag, and the
-   `deploy` job calls the [Deploy workflow](../.github/workflows/deploy.yml).
+   `deploy` job calls the [Deploy workflow](../.github/workflows/deploy.yml). That job runs only when the repository
+   variable `DEPLOY_ENABLED` is `true` ([section 2](#2-one-time-setup-in-github)); until then it is skipped, so `main`
+   stays green while no host exists. Images are still pushed, and a deploy by hand works either way.
 3. **Deploy** starts with a `gate` job, outside the `production` environment, that checks the SHA is a full SHA on
    `main` and that its image can be pulled anonymously. An automatic deploy whose SHA is no longer `main`'s head is
    skipped (the newer commit's own run deploys it), so it never undoes a newer one; a deploy by hand goes ahead for
@@ -117,15 +119,20 @@ In the repository, **Settings**, **Environments**, **New environment** named `pr
 
 No other secret is needed: pushing to GHCR uses the workflow's own `GITHUB_TOKEN`.
 
+Automatic deploys are off until the repository variable (**Settings**, **Secrets and variables**, **Actions**,
+**Variables**, a repository variable, not an environment one) `DEPLOY_ENABLED` is set to `true`. Set it only after
+the first deploy by hand works (section 3); delete it, or set it to anything else, to stop deploying on every merge.
+
 ## 3. The first deploy
 
 1. The host is built and running as the [host runbook](runbook-production-host.md) describes, with `.env` in place.
    If the checkout was ever edited by hand, `git status` must be clean, or the deploy refuses to start.
-2. Merge to `main`. The `image` job pushes the first image; the `deploy` job then fails at its first step, because a
-   new GHCR package is private and the host pulls anonymously.
+2. Make sure `main` has an image: every push to `main` makes the `image` job push one, whether or not
+   `DEPLOY_ENABLED` is set. A new GHCR package is private, and the host pulls anonymously.
 3. Make the package public, once: on GitHub, the profile's **Packages**, `portfolio-assistant`, **Package settings**,
    **Change visibility**, **Public**. Check that it is linked to this repository.
-4. Run the deploy again (next section) with the SHA of that merge. Every later merge deploys on its own.
+4. Deploy by hand (next section) with the SHA of `main`'s head.
+5. Once it works, set `DEPLOY_ENABLED` to `true` (section 2). Every later merge deploys on its own.
 
 ## 4. Deploying a SHA by hand, and rolling back
 

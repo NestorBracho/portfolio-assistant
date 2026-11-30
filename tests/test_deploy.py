@@ -89,7 +89,8 @@ def test_main_calls_the_deploy_workflow_after_every_job():
     jobs = _workflow('checks.yml')['jobs']
     deploy = jobs['deploy']
     assert set(deploy['needs']) == set(jobs) - {'deploy'}
-    assert deploy['if'] == MAIN_PUSH
+    # Skipped, not failed, until Nestor turns automatic deploys on (docs/runbook-deploy.md)
+    assert deploy['if'] == MAIN_PUSH + " && vars.DEPLOY_ENABLED == 'true'"
     assert deploy['uses'] == './.github/workflows/deploy.yml'
     assert deploy['with'] == {'sha': '${{ github.sha }}'}
     assert deploy['permissions'] == {'contents': 'read', 'id-token': 'write'}
