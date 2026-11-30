@@ -9,7 +9,8 @@ from django.core.management import CommandError, call_command
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from assistant.persistence.models import Conversation, Message
+from assistant.persistence import baseline
+from assistant.persistence.models import Conversation, Message, VisitorType
 
 pytestmark = pytest.mark.django_db
 
@@ -182,3 +183,29 @@ def test_reads_no_text_prints_no_id_and_changes_no_row(known_set):
     for row in before:
         assert str(row['id']) not in output
         assert str(row['conversation_id']) not in output
+
+
+def test_the_report_and_the_model_list_the_same_visitor_types_in_the_same_order():
+    assert baseline.VISITOR_TYPES == tuple(VisitorType.values)
+
+
+def test_prints_visitor_type_shares_and_flagged_answers_but_never_a_note(known_set):
+    NOTE = 'Invented a job at visitor@example.com'
+    known_set[0].visitor_type = VisitorType.RECRUITER
+    known_set[0].save(update_fields=['visitor_type'])
+    known_set[1].visitor_type = VisitorType.CLIENT
+    known_set[1].save(update_fields=['visitor_type'])
+    flagged = Message.objects.filter(conversation=known_set[0]).order_by('created_at')[:2]
+    Message.objects.filter(id__in=[m.id for m in flagged]).update(bad_answer=True, bad_answer_note=NOTE)
+    with CaptureQueriesContext(connection) as queries:
+        output = baseline_report('--start', '2026-11-01', '--end', '2026-11-30')
+    assert value(output, 'conversations recruiter') == '1 (33.3 %)'
+    assert value(output, 'conversations client') == '1 (33.3 %)'
+    assert value(output, 'conversations curious') == '0 (0.0 %)'
+    assert value(output, 'conversations other') == '0 (0.0 %)'
+    assert value(output, 'conversations unlabelled') == '1 (33.3 %)'
+    assert value(output, 'flagged answers') == '2'
+    assert NOTE not in output
+    assert 'visitor@example.com' not in output
+    for query in queries.captured_queries:
+        assert '"bad_answer_note"' not in query['sql'].lower()

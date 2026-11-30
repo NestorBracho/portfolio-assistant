@@ -24,6 +24,8 @@ def row(
     cut_off=False,
     input_tokens=None,
     output_tokens=None,
+    visitor_type='unlabelled',
+    bad_answer=False,
 ):
     return {
         'conversation_id': conversation,
@@ -33,6 +35,8 @@ def row(
         'cut_off': cut_off,
         'input_tokens': input_tokens,
         'output_tokens': output_tokens,
+        'conversation__visitor_type': visitor_type,
+        'bad_answer': bad_answer,
     }
 
 
@@ -168,6 +172,37 @@ def test_a_new_section_prints_after_the_existing_ones(monkeypatch):
     assert text.index('Cut-off answers') < text.index('Flagged')
 
 
+def test_labels_share_conversations_by_visitor_type_and_count_flagged_answers():
+    first, second, third, fourth = (uuid.uuid4() for _ in range(4))
+    rows = [
+        # A conversation counts once, however many messages it has
+        row(first, visitor_type='recruiter', bad_answer=True),
+        row(first, visitor_type='recruiter', bad_answer=True),
+        row(second, visitor_type='recruiter'),
+        row(third, visitor_type='client', reason='disabled', cost_eur=None),
+        row(fourth, bad_answer=True),
+    ]
+    assert lines(report(rows))['Labels, set by hand in the admin'] == {
+        'conversations recruiter': '2 (50.0 %)',
+        'conversations client': '1 (25.0 %)',
+        'conversations curious': '0 (0.0 %)',
+        'conversations other': '0 (0.0 %)',
+        'conversations unlabelled': '1 (25.0 %)',
+        'flagged answers': '3',
+    }
+
+
+def test_labels_with_no_rows_print_n_a():
+    assert dict(baseline.labels([]).lines) == {
+        **{f'conversations {kind}': '0 (n/a)' for kind in baseline.VISITOR_TYPES},
+        'flagged answers': '0',
+    }
+
+
+def test_labels_print_last():
+    assert report([row(CONVERSATIONS[0])])[-1].title == 'Labels, set by hand in the admin'
+
+
 def test_render_is_plain_aligned_text():
     text = render([Section('Title', (('a', '1'), ('longer', '2')))])
     assert text == 'Title\n  a:      1\n  longer: 2'
@@ -183,6 +218,8 @@ def test_the_fields_hold_no_text():
         'cut_off',
         'input_tokens',
         'output_tokens',
+        'conversation__visitor_type',
+        'bad_answer',
     )
     for text_field in ('question', 'answer', 'error_kind', 'bad_answer_note', 'source_ids'):
         assert text_field not in baseline.METRIC_FIELDS

@@ -4,7 +4,7 @@ The `baseline_report` command reads `Message.objects.values(*METRIC_FIELDS)` for
 to `report()`, then prints `render()` of the result. This module imports no Django: a row is any mapping with the keys
 in `METRIC_FIELDS`, so its tests need no database.
 
-Extending it (story 4.2): add the new metric fields to `METRIC_FIELDS` (never a text field such as `question`,
+Extending it: add the new metric fields to `METRIC_FIELDS` (never a text field such as `question`,
 `answer`, `error_kind` or `bad_answer_note`), write one builder `rows -> Section` and append it to `SECTIONS`. Its
 section then prints after the existing ones; nothing else changes.
 """
@@ -19,7 +19,21 @@ from decimal import ROUND_HALF_UP, Decimal
 from assistant.core.turn import Reason
 
 # The only columns the report reads. No visitor text, ever.
-METRIC_FIELDS = ('conversation_id', 'reason', 'latency_ms', 'cost_eur', 'cut_off', 'input_tokens', 'output_tokens')
+METRIC_FIELDS = (
+    'conversation_id',
+    'reason',
+    'latency_ms',
+    'cost_eur',
+    'cut_off',
+    'input_tokens',
+    'output_tokens',
+    # Story 4.2's labels: the conversation's visitor type (through the join) and the bad-answer flag, never its note
+    'conversation__visitor_type',
+    'bad_answer',
+)
+
+# `persistence.models.VisitorType`'s values, in its order; this module imports no Django, and a test keeps them equal
+VISITOR_TYPES = ('recruiter', 'client', 'curious', 'other', 'unlabelled')
 
 # `cost_eur` is stored with 6 decimals (AD-15), and printed with them
 EUR = Decimal('0.000001')
@@ -99,19 +113,31 @@ def cost(rows: Sequence[Row]) -> Section:
 def cut_off(rows: Sequence[Row]) -> Section:
     answered = _answered(rows)
     cut = sum(1 for row in answered if row['cut_off'])
-    share = (
-        f'{(Decimal(cut) * 100 / len(answered)).quantize(TENTH, rounding=ROUND_HALF_UP)} %'
-        if answered
-        else NOT_AVAILABLE
-    )
+    share = _share(cut, len(answered))
     return Section(
         'Cut-off answers',
         (('cut off', str(cut)), ('answered', str(len(answered))), ('share', share)),
     )
 
 
-# In print order. Story 4.2 appends its builder here.
-SECTIONS: tuple[Callable[[Sequence[Row]], Section], ...] = (volume, latency, cost, cut_off)
+def _share(part: int, whole: int) -> str:
+    return f'{(Decimal(part) * 100 / whole).quantize(TENTH, rounding=ROUND_HALF_UP)} %' if whole else NOT_AVAILABLE
+
+
+def labels(rows: Sequence[Row]) -> Section:
+    """Story 4.2: conversations by the visitor type Nestor gave them, and how many answers he flagged. No note."""
+    visitor_type = {row['conversation_id']: row['conversation__visitor_type'] for row in rows}
+    by_type = Counter(visitor_type.values())
+    conversations = len(visitor_type)
+    lines = [
+        (f'conversations {kind}', f'{by_type[kind]} ({_share(by_type[kind], conversations)})') for kind in VISITOR_TYPES
+    ]
+    lines.append(('flagged answers', str(sum(1 for row in rows if row['bad_answer']))))
+    return Section('Labels, set by hand in the admin', tuple(lines))
+
+
+# In print order
+SECTIONS: tuple[Callable[[Sequence[Row]], Section], ...] = (volume, latency, cost, cut_off, labels)
 
 
 def report(rows: Iterable[Row]) -> list[Section]:

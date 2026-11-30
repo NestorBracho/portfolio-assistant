@@ -131,6 +131,9 @@ in the address. `Ctrl-C` closes the tunnel.
 
 A save writes only these fields, so it can never bring back a text the purge emptied while the page was open.
 
+`baseline_report` ([Running one by hand](#running-one-by-hand)) then prints, for its range, the share of
+conversations by visitor type and the number of flagged answers. It never prints a note.
+
 ### Switching it off
 
 When done, set `ADMIN_ENABLED=False` in `.env` and recreate the `api` container with the same command as above. The
