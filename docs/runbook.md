@@ -69,6 +69,7 @@ commit and reaches the host with a deploy (or a rollback), never by editing a fi
 |---------------|---------------|----------------------------------------------------------------------------------------------|
 | `purge_texts` | 02:45 every day | Empties the question and answer of every message created more than 90 days ago (FR7, AD-9). The row, its metrics and its conversation stay |
 | `backup`      | 03:15 every day | Dumps the database to S3, kept 14 days, and pings Healthchecks.io only on success (FR8): [backups runbook](runbook-backups.md) |
+| `restore_check` | 05:00 Sundays | Restores the latest backup into a throwaway database, checks the migrations, conversation and message tables hold rows, drops it, and only then pings the restore heartbeat (FR8, AD-13). Its log lines, failures and the real restore are in the [restore runbook](runbook-restore.md) |
 
 supercronic never starts a job while the previous run of the same job is still going, and it keeps running when a
 job fails: a failure shows in the logs, with the job's exit status.

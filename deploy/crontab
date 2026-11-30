@@ -10,3 +10,7 @@
 
 # FR8, AD-13: dump the database to S3, then ping the heartbeat monitor; a night without a ping raises an alert
 15 3 * * * python manage.py backup
+
+# FR8, AD-13: restore the latest backup into a throwaway database, check it and drop it, Sundays after the night's
+# backup; pings the restore heartbeat only on success (docs/runbook-restore.md)
+0 5 * * 0 python manage.py restore_check
