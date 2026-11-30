@@ -1,7 +1,9 @@
 # Production, on top of the base file (ADR 3, ADR 5). On the host, from the repository root:
 #   docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml up -d --wait
-# nginx is the only published port, 443, and only Cloudflare's ranges may reach it (the security group); the api
-# publishes nothing. The host setup is in docs/runbook-production-host.md.
+# nginx is the only public port, 443, and only Cloudflare's ranges may reach it (the security group). The api is
+# published on 127.0.0.1:8000 for the admin's SSM tunnel (story 4.2). The security group, with no inbound 8000, is
+# what keeps it private; the loopback bind and Django's localhost-only admin are extra layers. The host setup is in
+# docs/runbook-production-host.md.
 
 # Every service's logs rotate, so they can't fill the disk: at most 3 files of 10 MB each
 x-logging: &logging
@@ -15,7 +17,9 @@ services:
     # Set API_IMAGE to run a published image (story 2.5 points it at GHCR by commit SHA). Unset, Compose builds the
     # base file's build context on the host and tags it with this name
     image: ${API_IMAGE:-portfolio-assistant-api:local}
-    ports: !reset []
+    # Replaces the base file's 8000:8000, which would listen on every interface. Needs Compose 2.24.4 or later
+    ports: !override
+      - "127.0.0.1:8000:8000"
     logging: *logging
 
   cron:

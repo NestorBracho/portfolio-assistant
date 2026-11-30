@@ -305,9 +305,11 @@ def test_django_loggers_do_not_double_the_access_line():
 
 
 def test_the_middleware_wraps_everything_else():
-    assert django_settings.MIDDLEWARE[:3] == [
+    # The admin's localhost-only 404 sits inside the log and no-store, so it gets both (story 4.2)
+    assert django_settings.MIDDLEWARE[:4] == [
         'assistant.api.middleware.RequestLogMiddleware',
         'assistant.api.middleware.NoStoreMiddleware',
+        'assistant.api.middleware.LocalAdminOnlyMiddleware',
         'corsheaders.middleware.CorsMiddleware',
     ]
     assert django_settings.MIDDLEWARE.index('corsheaders.middleware.CorsMiddleware') < django_settings.MIDDLEWARE.index(

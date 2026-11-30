@@ -1,13 +1,10 @@
 """The PostgreSQL-backed `ConversationStore` (story 1.6: FR6, AD-8, AD-10, AD-15, AD-16)."""
 
-import importlib
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from django.contrib.admin.sites import site
-from django.test import RequestFactory
 
 from assistant.adapters.django_store import DjangoConversationStore
 from assistant.core import pricing
@@ -180,29 +177,12 @@ def test_save_error_after_a_model_call_keeps_its_usage_out_of_history(store, pri
     assert store.recent_exchanges(conversation_id, 10) == ()
 
 
-@pytest.mark.parametrize('model', [Conversation, Message])
-def test_admin_is_read_only(model, admin_user):
-    request = RequestFactory().get('/admin/')
-    request.user = admin_user
-    model_admin = site._registry[model]
+def test_a_new_conversation_and_message_start_unlabelled_and_unflagged(store):
+    conversation_id = store.open(None)
+    message = save(store, conversation_id)
 
-    assert model_admin.has_view_permission(request)
-    assert not model_admin.has_add_permission(request)
-    assert not model_admin.has_change_permission(request)
-    assert not model_admin.has_delete_permission(request)
-
-
-@pytest.mark.parametrize(('debug', 'mounted'), [(False, False), (True, True)])
-def test_admin_is_mounted_only_in_debug(debug, mounted, settings):
-    settings.DEBUG = debug
-    import config.urls
-
-    try:
-        urls = importlib.reload(config.urls)
-        assert any(str(pattern.pattern) == 'admin/' for pattern in urls.urlpatterns) is mounted
-    finally:
-        settings.DEBUG = False
-        importlib.reload(config.urls)
+    assert Conversation.objects.get(pk=conversation_id).visitor_type == 'unlabelled'
+    assert (message.bad_answer, message.bad_answer_note) == (False, '')
 
 
 REAL_PRICES = pricing.Prices(

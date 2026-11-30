@@ -58,6 +58,96 @@ environment from `env_file: ../.env` when its container is created, and `docker 
 container with the environment it already had: the edited `.env` is never read. Only recreating the container, as
 the command above does, gives the process the new value.
 
+## Labelling conversations
+
+The phase 1 baseline needs to know who the visitors were and which answers were wrong (Epic 4, NFR7). Both are set
+by hand in the Django admin: each conversation gets a visitor type (`recruiter`, `client`, `curious`, `other`,
+`unlabelled` until set), and each message a bad-answer flag with a short note. Nothing else can be changed there, and
+nothing can be added or deleted.
+
+> **Label before the purge.** Every night at 02:45 UTC, `purge_texts` empties the question and answer of every
+> message older than 90 days ([Scheduled jobs](#scheduled-jobs)). The visitor type, the flag and the note stay, but
+> once the texts are gone there is nothing left to judge a conversation by. Label at least monthly, oldest first.
+
+The note outlives the purge, so it must never quote the visitor or hold anything that identifies them: say what was
+wrong with the answer ("invented a client", "wrong dates for the 2021 job"), not what was asked.
+
+### Switching the admin on
+
+In production the admin is not public: nginx answers 404 to `/admin` and `/static` however they are spelled, and
+the instance has no SSH port. The `api` container is published on `127.0.0.1:8000`, and an AWS Systems Manager
+port-forwarding session carries it to the laptop. The security group, with no inbound rule on 8000, is what keeps
+that port private; the loopback bind, and Django answering the admin only to `localhost` and `127.0.0.1` with
+DEBUG off, are extra layers.
+
+1. On the host (an SSM session, as root, in `/opt/portfolio-assistant`), set in `.env`:
+
+   ```text
+   ADMIN_ENABLED=True
+   ```
+
+   Leave `ALLOWED_HOSTS` as it is: the setting adds `localhost` and `127.0.0.1` after the configured host.
+
+2. Recreate the `api` container with the same image, as for the kill switch:
+
+   ```sh
+   COMPOSE="docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml"
+   $COMPOSE up -d --wait --force-recreate --no-deps --no-build api
+   ```
+
+3. The first time only, create the superuser. It asks for a password: type it in the terminal and keep it in the
+   password manager, never in `.env` or a file:
+
+   ```sh
+   $COMPOSE exec api python manage.py createsuperuser
+   ```
+
+### Opening the tunnel
+
+From the laptop, with the AWS CLI and the Session Manager plugin
+([installing it](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)),
+and credentials whose IAM policy allows `ssm:StartSession` on both the instance
+(`arn:aws:ec2:<region>:<account-id>:instance/<instance-id>`) and the `AWS-StartPortForwardingSession` document
+(`arn:aws:ssm:<region>::document/AWS-StartPortForwardingSession`):
+
+```sh
+aws ssm start-session --target <instance-id> \
+  --document-name AWS-StartPortForwardingSession \
+  --parameters '{"portNumber":["8000"],"localPortNumber":["8000"]}'
+```
+
+While it runs, open `http://localhost:8000/admin/` in Chrome or Firefox and log in. Use those: production marks the
+session and CSRF cookies `Secure`, which Chrome and Firefox accept on `http://localhost` and Safari does not (Safari
+logs in and then loses the session). If port 8000 is taken on the laptop, pick another `localPortNumber` and use it
+in the address. `Ctrl-C` closes the tunnel.
+
+### Labelling
+
+- **Conversations:** filter by **visitor type** `unlabelled`, and set each one's type in the list (then **Save**) or
+  on its page.
+- **Bad answers:** on a conversation's page, each message is a row: tick **bad answer** on one that is wrong or
+  invented and write a short note (at most 280 characters), then **Save**. The same two fields are on each message's
+  own page, and **Messages** can be filtered by **bad answer**.
+
+A save writes only these fields, so it can never bring back a text the purge emptied while the page was open.
+
+`baseline_report` ([Running one by hand](#running-one-by-hand)) then prints, for its range, the share of
+conversations by visitor type and the number of flagged answers. It never prints a note.
+
+### Switching it off
+
+When done, set `ADMIN_ENABLED=False` in `.env` and recreate the `api` container with the same command as above. The
+admin then answers 404 on the loopback port too; check it on the host, where this prints `404`:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/admin/
+```
+
+The superuser stays in the database for next time.
+
+Locally, `DJANGO_DEBUG=True` mounts the admin at `http://localhost:8000/admin/` without any of this; create a local
+superuser with `python manage.py createsuperuser`.
+
 ## Scheduled jobs
 
 Every scheduled job is a management command in `assistant/persistence`, run by the `cron` service (AD-13). That

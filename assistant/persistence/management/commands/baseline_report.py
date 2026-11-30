@@ -4,9 +4,10 @@
 
 Both days are UTC and both are inclusive: it reads the messages created from `--start` 00:00Z up to, not including,
 the day after `--end` 00:00Z. It prints the conversations and messages in the range, the messages by reason, latency
-p50/p95 over `answered` messages, the average cost per conversation and the share of cut-off answers; the numbers
-are computed in `assistant.persistence.baseline`. Read-only: it selects only metric fields (no question, answer or
-error), prints no id and changes no row.
+p50/p95 over `answered` messages, the average cost per conversation, the share of cut-off answers, and (story 4.2)
+the share of conversations by visitor type and the number of flagged answers; the numbers are computed in
+`assistant.persistence.baseline`. Read-only: it selects only metric and label fields (no question, answer, error or
+bad-answer note), prints no id and changes no row.
 """
 
 from datetime import UTC, date, datetime, time, timedelta
@@ -29,7 +30,10 @@ def _midnight(day: date) -> datetime:
 
 
 class Command(BaseCommand):
-    help = 'Print the baseline numbers (latency, cost, volume, reasons, cut-off share) for a range of UTC days.'
+    help = (
+        'Print the baseline numbers (latency, cost, volume, reasons, cut-off share, visitor types, flagged answers) '
+        'for a range of UTC days.'
+    )
 
     def add_arguments(self, parser):
         parser.add_argument('--start', required=True, help='first UTC day of the range, YYYY-MM-DD, inclusive')

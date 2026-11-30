@@ -23,6 +23,13 @@ if not SECRET_KEY:
     raise ImproperlyConfigured('Set the DJANGO_SECRET_KEY environment variable')
 DEBUG = env.bool('DJANGO_DEBUG', default=False)
 ALLOWED_HOSTS = env.list('ALLOWED_HOSTS', default=[])
+# The Django admin, where Nestor labels conversations (story 4.2). Off by default; DEBUG mounts it too, locally. In
+# production nginx refuses /admin and /static, and the admin is reached only through an SSM tunnel to the api's
+# loopback port, whose Host is localhost: the two names are added after the configured hosts, so the healthcheck
+# still sends the first configured one. docs/runbook.md, "Labelling conversations", says how
+ADMIN_ENABLED = env.bool('ADMIN_ENABLED', default=False)
+if ADMIN_ENABLED:
+    ALLOWED_HOSTS += [host for host in ('localhost', '127.0.0.1') if host not in ALLOWED_HOSTS]
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -36,11 +43,13 @@ INSTALLED_APPS = [
     'assistant.persistence',
 ]
 
-# The access log and no-store wrap everything else, preflight answers and Django's error responses included;
+# The access log and no-store wrap everything else, preflight answers and Django's error responses included, and
+# the admin's localhost-only 404 (story 4.2);
 # CORS comes before CommonMiddleware, as django-cors-headers requires
 MIDDLEWARE = [
     'assistant.api.middleware.RequestLogMiddleware',
     'assistant.api.middleware.NoStoreMiddleware',
+    'assistant.api.middleware.LocalAdminOnlyMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -77,19 +86,22 @@ if not DATABASES['default'].get('PASSWORD'):
     DATABASES['default']['PASSWORD'] = env.str('POSTGRES_PASSWORD', default='')
 
 # Production behind nginx and Cloudflare (story 2.4, ADR 5; docs/runbook-production-host.md). nginx terminates TLS
-# and always sets X-Forwarded-Proto, and the api publishes no port in production, so the header can be trusted.
+# and always sets X-Forwarded-Proto, and the api has no public port in production (only the host's loopback, story
+# 4.2), so the header can be trusted.
 # A healthcheck against a database that does not answer fails within the connect timeout instead of hanging
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 DATABASES['default'].setdefault('OPTIONS', {})['connect_timeout'] = 3
-# Only off DEBUG. Locally, the only cookies are the admin's, over plain HTTP, and the admin is mounted only under
-# DEBUG; with DEBUG off the API sets no cookie at all, so plain HTTP still works
+# Only off DEBUG. The only cookies are the admin's. Locally they go over plain HTTP; in production the admin is
+# reached at http://localhost through the tunnel, where Chrome and Firefox accept secure cookies (Safari does not).
+# The API itself sets no cookie, so plain HTTP still works for it
 if not DEBUG:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_HSTS_SECONDS = 60 * 60 * 24 * 365
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 # W008, no SECURE_SSL_REDIRECT: nginx listens only on 443 and Cloudflare redirects visitors to HTTPS, so only the
-# in-container healthcheck reaches Django over HTTP, and a redirect would send it out to the internet.
+# in-container healthcheck and the admin's tunnel reach Django over HTTP, and a redirect would send them out to the
+# internet.
 # W021, no HSTS preload: preloading commits the whole nestorbracho.com domain, a call outside this API
 SILENCED_SYSTEM_CHECKS = ['security.W008', 'security.W021']
 

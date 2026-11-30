@@ -1,7 +1,9 @@
+import re
+
 from django.conf import settings
 from django.contrib import admin
-from django.contrib.staticfiles.urls import staticfiles_urlpatterns
-from django.urls import path
+from django.contrib.staticfiles.views import serve
+from django.urls import path, re_path
 
 from assistant.api.views import ChatView, HealthView
 from config import wiring
@@ -12,8 +14,13 @@ urlpatterns = [
     path('healthz', HealthView.as_view(), name='healthz'),
 ]
 
-# The admin is for browsing messages locally; how production reaches it is decided with stories 2.4 and 4.2
-# gunicorn serves no static files, so the admin's own are served by Django, also only under DEBUG
-if settings.DEBUG:
-    urlpatterns.append(path('admin/', admin.site.urls))
-    urlpatterns += staticfiles_urlpatterns()
+# The admin, where Nestor labels conversations (story 4.2): locally under DEBUG, in production only with
+# ADMIN_ENABLED, through an SSM tunnel (nginx refuses /admin and /static). gunicorn serves no static files, so the
+# admin's own are served by Django, from the apps' directories, with it: `insecure` lets them through with DEBUG off.
+# One user through a tunnel, so no collectstatic step and no new dependency. With DEBUG off, LocalAdminOnlyMiddleware
+# answers 404 to both unless the Host is localhost or 127.0.0.1
+if settings.DEBUG or settings.ADMIN_ENABLED:
+    urlpatterns += [
+        path('admin/', admin.site.urls),
+        re_path(rf'^{re.escape(settings.STATIC_URL.lstrip("/"))}(?P<path>.*)$', serve, {'insecure': True}),
+    ]
