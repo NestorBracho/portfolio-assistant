@@ -271,6 +271,8 @@ So that every phase can add stages without rewriting the core, and no turn goes 
 **When** I read `core/turn.py`
 **Then** the turn is a frozen dataclass whose definition lists each field with its one writer (AD-17), with the
 phase 1 fields from the spine's conventions
+**And** it also declares the optional fields `prompt_version` and `prompt_hash`, written by `generate` (story 1.5)
+and stored by the message (story 1.6), so both stories can run in parallel against the same names (AD-8)
 **And** stages return `Continue(turn)` built with `replace()` or `Reply(turn, answer, reason)`, and `reason` is a
 closed set in the core: `answered`, `disabled`, `budget_reached`, `rate_limited` (AD-3, AD-4)
 
@@ -351,7 +353,8 @@ So that I get a short, relevant answer in my language.
 **When** the `generate` stage runs
 **Then** it renders the system prompt with the log, the current date and time from `Clock` (FR4) and the page
 language, sends it with the last 10 turns to `LanguageModel`, and writes `answer`, `usages` and `cut_off` (FR2)
-**And** it writes the prompt's manual version and hash to new optional turn fields it owns, so the message can
+**And** it writes the prompt's manual version and hash to `turn.prompt_version` and `turn.prompt_hash` (declared in
+story 1.2, written only by this stage), so the message can
 store them with `turn.knowledge.source_ids` (AD-8, AD-17)
 **And** it returns `Continue`, so the turn ends with reason `answered` (AD-3)
 
