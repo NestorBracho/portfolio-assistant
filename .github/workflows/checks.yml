@@ -34,6 +34,29 @@ jobs:
         env:
           SKIP: gitleaks
 
+  tests:
+    runs-on: ubuntu-24.04
+    env:
+      # Dummy values: settings need them to load, and no test reaches a database yet
+      DJANGO_SECRET_KEY: ci-only-not-a-secret
+      DATABASE_URL: postgres://assistant@localhost:5432/assistant
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - run: pip install -r requirements-dev.txt
+
+      # AD-1: the layers point inward and the core depends on no framework or SDK
+      - name: Import contracts
+        run: lint-imports
+
+      - run: pytest
+
   secrets:
     runs-on: ubuntu-24.04
     env:

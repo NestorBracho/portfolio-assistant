@@ -1,6 +1,6 @@
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.0  # same as blogweb; keep in sync with the dev requirements once there are any
+    rev: v0.17.0  # keep in sync with ruff in requirements-dev.txt
     hooks:
       - id: ruff-check
         args: [--fix]

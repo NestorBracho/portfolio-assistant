@@ -14,7 +14,47 @@ select = [
     "B",       # bugbear: likely bugs and design problems
     "UP",      # pyupgrade: modern syntax for the target version
     "DJ",      # Django-specific checks
+    "TID251",  # banned APIs, below
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# AD-11: the settings module is the one place that reads the environment
+"config/settings.py" = ["TID251"]
+
+# AD-11: only config/settings reads environment variables. manage.py and config/wsgi.py name the settings module
+# with Django's os.environ.setdefault, the only two exceptions, each marked with a noqa
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"os.environ".msg = "Read settings from django.conf.settings; only config/settings reads the environment (AD-11)"
+"os.environb".msg = "Read settings from django.conf.settings; only config/settings reads the environment (AD-11)"
+"os.getenv".msg = "Read settings from django.conf.settings; only config/settings reads the environment (AD-11)"
+"os.getenvb".msg = "Read settings from django.conf.settings; only config/settings reads the environment (AD-11)"
+"environ".msg = "Read settings from django.conf.settings; only config/settings reads the environment (AD-11)"
 
 [tool.ruff.format]
 quote-style = "single"
+
+[tool.importlinter]
+root_packages = ["assistant", "config"]
+include_external_packages = true
+
+# AD-1: dependencies point inward, towards the core
+[[tool.importlinter.contracts]]
+name = "Layers point inward, towards the core"
+type = "layers"
+layers = [
+    "config",
+    "assistant.api | assistant.adapters",
+    "assistant.persistence",
+    "assistant.core | assistant.prompts",
+]
+
+# AD-1: the core imports only the standard library and itself
+[[tool.importlinter.contracts]]
+name = "The core and the prompts depend on no framework or provider SDK"
+type = "forbidden"
+source_modules = ["assistant.core", "assistant.prompts"]
+forbidden_modules = ["django", "rest_framework", "anthropic", "psycopg", "redis", "corsheaders", "environ"]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings"
+testpaths = ["tests"]

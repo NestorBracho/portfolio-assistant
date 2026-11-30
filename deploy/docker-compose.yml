@@ -1,0 +1,59 @@
+# Local development and production alike (no staging). Run from the repository root:
+#   docker compose --env-file .env -f deploy/docker-compose.yml up -d --wait
+# Settings come from .env (copied from .env.example): the api reads it whole, and --env-file lets this file
+# interpolate POSTGRES_PASSWORD for the postgres service, which gets no other secret. PostgreSQL and Redis are
+# reachable only inside the Compose network: their ports are not published.
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    env_file: ../.env
+    environment:
+      # .env points at localhost for running outside Compose; here the services have their own hosts. The
+      # database password comes from POSTGRES_PASSWORD in .env, through config/settings.py
+      DATABASE_URL: postgres://assistant@postgres:5432/assistant
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # No endpoint exists yet: healthy means gunicorn accepts connections
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg18
+    environment:
+      POSTGRES_USER: assistant
+      POSTGRES_DB: assistant
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U assistant -d assistant"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:8.12
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
