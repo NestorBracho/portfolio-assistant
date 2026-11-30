@@ -10,3 +10,4 @@ Michael Nygard's [format](https://cognitect.com/blog/2011/11/15/documenting-arch
 5. [The API behind Cloudflare, on a subdomain](0005-the-api-behind-cloudflare-on-a-subdomain.md)
 6. [A hexagonal core with a pipeline of stages](0006-a-hexagonal-core-with-a-pipeline-of-stages.md)
 7. [Claude Haiku and a versioned system prompt](0007-claude-haiku-and-the-system-prompt.md)
+8. [Retrieval with Voyage embeddings, Markdown sections and pgvector](0008-retrieval-with-voyage-embeddings-and-pgvector.md)

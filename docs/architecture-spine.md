@@ -4,19 +4,22 @@ type: architecture-spine
 purpose: build-substrate
 altitude: initiative
 paradigm: 'Hexagonal (ports and adapters), with the chat turn as a pipeline of stages inside the core'
-scope: 'The whole assistant across its seven phases; the seed covers phase 1'
+scope: 'The whole assistant across its seven phases; the seed covers phases 1 and 2'
 status: final
 created: '2026-11-30'
 updated: '2026-11-30'
-binds: [FR1, FR2, FR3, FR4, FR5, FR6, FR7, FR8, FR9, FR10, FR11, FR12]
+binds: [FR1, FR2, FR3, FR4, FR5, FR6, FR7, FR8, FR9, FR10, FR11, FR12, FR13, FR14, FR15, FR16, FR17, FR18, FR19, FR20,
+  FR21, FR22, FR23, FR24, FR25]
 sources:
   - docs/prd-phase-1.md
+  - docs/prd-phase-2.md
   - docs/brief.md
   - docs/adr/0001-a-separate-public-repository.md
   - docs/adr/0002-a-monthly-spending-cap.md
   - docs/adr/0003-ec2-with-docker-compose.md
   - docs/adr/0004-answer-in-the-language-of-the-question.md
   - docs/adr/0005-the-api-behind-cloudflare-on-a-subdomain.md
+  - docs/adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md
 companions: []
 ---
 
@@ -30,11 +33,12 @@ as a pipeline of stages. Each phase of the brief adds stages, turn fields or ada
 | Layer | Directory | Holds |
 | --- | --- | --- |
 | Core | `assistant/core/` | The turn, the stages, the runner, the ports, pricing, the static-message catalog. No Django, no provider SDKs |
-| Driven adapters | `assistant/adapters/` | Implementations of the ports: the Claude model, the Django-backed store, the file knowledge source, the clock |
+| Driven adapters | `assistant/adapters/` | Implementations of the ports: the Claude model, the Django-backed store, the knowledge source (the log in phase 1, retrieval over pgvector from phase 2), the Voyage embeddings client, the clock |
 | Driving adapter | `assistant/api/` | DRF views, serializers, throttling |
-| Persistence | `assistant/persistence/` | The Django app: ORM models, migrations, admin, management commands |
+| Persistence | `assistant/persistence/` | The Django app: ORM models (the knowledge chunks among them), migrations, admin, management commands (ingestion and the retrieval measurement among them) |
 | Prompt | `assistant/prompts/` | Clio's system prompt template, with its manual version |
-| Knowledge | `knowledge/` | The knowledge base in Markdown, including the log (FR3) |
+| Knowledge | `knowledge/` | The knowledge base in Markdown: the log, which is the core from phase 2 (FR14), and the indexed files (FR13) |
+| Evaluations | `evals/` | The retrieval set (FR24), which phase 3 takes over |
 
 ```mermaid
 flowchart LR
@@ -62,7 +66,9 @@ flowchart LR
 - **Rule:** a port exists only where the core meets an external system or something non-deterministic: the network,
   the database, file contents or time. Each port has a fake that tests use in place of that system. Phase 1 ports:
   `LanguageModel`, `ConversationStore`, `KnowledgeSource`, `Clock`. A new kind of record gets its own port (leads in
-  phase 4 get a `LeadStore`); `ConversationStore` never grows to hold it.
+  phase 4 get a `LeadStore`); `ConversationStore` never grows to hold it. Phase 2 adds no port: the core meets
+  retrieval only through `KnowledgeSource`, and the Voyage client is a collaborator of the retrieval adapter and of the
+  ingestion command, never called by the core.
 
 ### AD-3 — The turn is immutable, flows through ordered stages and ends when they run out [ADOPTED]
 
@@ -107,14 +113,18 @@ flowchart LR
 - **Prevents:** a separate spend table drifting from the messages it should add up
 - **Rule:** the budget stage sums `cost_eur` over the messages of the current calendar month in UTC, read through
   `ConversationStore`, and writes the total to the turn for later stages (the phase 6 router reads it there). There
-  is no other record of spend. Evaluation runs in CI use their own key and never write to this database.
+  is no other record of spend. Evaluation runs in CI use their own key and never write to this database. From phase 2
+  the turn's cost includes the embedding of its question (AD-15); the ingestion's embedding spend is not a message and
+  is not counted by the cap: it is bounded, printed by `ingest_knowledge`, and recorded in ADR 8.
 
 ### AD-8 — Every message says what produced it [ADOPTED]
 
 - **Binds:** FR2, FR3, FR6, phases 2–7 measurements
 - **Prevents:** answers that cannot be traced to a prompt or model, which breaks every before/after comparison
 - **Rule:** each message stores the model id, the prompt's manual version (for example `clio-v3`), a hash of the
-  prompt template and the log, and the `source_ids` of the knowledge used. A CI test fails when the hash changes and
+  prompt template and the log, and the `source_ids` of the knowledge used. From phase 2 it also stores the index
+  version the knowledge came from (AD-18), whether that knowledge was degraded (AD-19), and the ids the answer cited
+  (AD-20). The log is the core from phase 2, so the prompt hash still covers exactly what is always in the prompt. A CI test fails when the hash changes and
   the version does not. Fields a turn never filled, such as the model on a static reply, are stored as null.
 
 ### AD-9 — Retention empties text, never rows [ADOPTED]
@@ -144,7 +154,7 @@ flowchart LR
 - **Binds:** FR1, FR2
 - **Prevents:** the wrong layer cutting a request first, and SDK retries running past the worker timeout
 - **Rule:** views are synchronous under gunicorn with `gthread` workers. The Anthropic client is built with
-  `timeout=30` and `max_retries=1`. The gunicorn timeout is 75 s, below Cloudflare's 125 s.
+  `timeout=30` and `max_retries=1`; the Voyage client with `timeout=5` and `max_retries=1`. The gunicorn timeout is 75 s, below Cloudflare's 125 s.
 
 ### AD-13 — Scheduled jobs are management commands run by a cron service [ADOPTED]
 
@@ -161,7 +171,8 @@ flowchart LR
   be undone
 - **Rule:** GitHub Actions builds one image per commit, tagged with the commit SHA, and publishes it to GHCR. A
   deploy runs on the instance through AWS Systems Manager, authenticated with GitHub's OIDC, with no SSH port open:
-  it pulls the tag, runs the migrations, then restarts the API and the cron service. Rolling back is deploying the
+  it pulls the tag, runs the migrations, runs `ingest_knowledge` (from phase 2), then restarts the API and the cron
+  service. A failed ingestion stops the deploy before the restart. Rolling back is deploying the
   previous tag, so every migration must work with the image that is already running. Secrets live in an `.env` file
   on the instance, never in the image.
 
@@ -172,7 +183,10 @@ flowchart LR
 - **Rule:** the `LanguageModel` port returns the answer and a `Usage` (model id, input and output tokens, stop
   reason), never a cost. `core/pricing.cost_eur(usage, prices)` is the only cost function, with the price per model
   and a fixed dollar-to-euro rate that errs high, both from configuration. The turn accumulates every model call in
-  `turn.usages`, and a message's `cost_eur` is their sum, fixed when it is saved. A stop reason of `max_tokens` marks
+  `turn.usages`, and a message's `cost_eur` is their sum, fixed when it is saved. From phase 2 an embedding call is a
+  `Usage` too (its tokens as input, zero output, stop reason `embedding`), carried in `Knowledge.usages` and priced by
+  the same function from the embedding price in configuration; `cost_eur` sums `turn.usages` and
+  `turn.knowledge.usages`. A stop reason of `max_tokens` marks
   the message as cut off.
 
 ### AD-16 — The runner owns the conversation and its history [ADOPTED]
@@ -192,22 +206,54 @@ flowchart LR
 - **Rule:** the turn's definition lists each field with the one stage or runner that writes it. Phases only add new
   optional fields. Knowledge reaches the model only through `turn.knowledge`, written by the `knowledge` stage through
   `KnowledgeSource.knowledge_for(question, history) -> Knowledge(text, source_ids)`. In phase 1 the adapter returns
-  the log; in phase 2 retrieval replaces the adapter, not the stage.
+  the log; in phase 2 retrieval replaces the adapter, not the stage. `Knowledge` gains optional fields, never changed
+  ones: `usages`, `index_version`, `degraded` and `degraded_kind`, and the titles and URLs of its chunks for citations.
+
+### AD-18 — Only the ingestion writes the index, and the index has a version [ADOPTED]
+
+- **Binds:** FR13, FR15, FR16, FR17, FR23
+- **Prevents:** chunks written from more than one place, re-runs that re-embed or duplicate, and answers that cannot be
+  traced to the base that produced them
+- **Rule:** `ingest_knowledge` is the only writer of the knowledge chunks. Splitting Markdown into chunks is pure code
+  with no Django and no network, so it is tested offline and the dry run uses it. A chunk's id is its file and the slug
+  of its heading path; its content hash decides whether it is embedded again. A run is one transaction. The index
+  version hashes every chunk id and content hash plus the embedding model, and the retrieval adapter reports it with
+  each `Knowledge`.
+
+### AD-19 — Retrieval degrades to the core, never to an error [ADOPTED]
+
+- **Binds:** FR18, FR20
+- **Prevents:** a provider outage turning every visitor's question into a 503, and degraded answers that look normal
+  in the records
+- **Rule:** when the question cannot be embedded or the search fails, the retrieval adapter returns the core alone,
+  with `degraded` set and the error kind, and the turn continues. The core itself failing to load is a real failure
+  and raises (AD-5). A missing `VOYAGE_API_KEY` is a configuration that degrades every turn, and startup logs it once.
+
+### AD-20 — Citations are checked against what was retrieved [ADOPTED]
+
+- **Binds:** FR21, FR22
+- **Prevents:** the model citing a section it was not given, or inventing an id or a link
+- **Rule:** the `generate` stage is the only writer of `turn.cited_source_ids`. It strips the citation marker from the
+  answer and keeps only ids present in `turn.knowledge.source_ids`, in the order cited, without duplicates. The API
+  builds `sources` from those ids and the chunk titles and URLs in `turn.knowledge`, never from text the model wrote.
+  Static replies have no sources.
 
 ## Consistency Conventions
 
 | Concern | Convention |
 | --- | --- |
-| Naming | Stages are modules in `core/stages/` named after what they decide (`kill_switch`, `budget`, `knowledge`, `generate`). Adapters are named `<provider>_<port>` (`anthropic_model`, `django_store`, `file_knowledge`, `system_clock`) |
+| Naming | Stages are modules in `core/stages/` named after what they decide (`kill_switch`, `budget`, `knowledge`, `generate`). Adapters are named `<provider>_<port>` (`anthropic_model`, `django_store`, `file_knowledge`, `pgvector_knowledge`, `system_clock`); the Voyage client is `voyage_embeddings` |
 | Turn fields (phase 1) | Runner: `conversation_id`, `message_id`, `started_at`, `question`, `page_language`, `history`. `budget`: `month_spend_eur`. `knowledge`: `knowledge`. `generate`: `answer`, `usages`, `cut_off` |
+| Turn fields (phase 2) | `generate`: `cited_source_ids`. Everything else retrieval adds lives inside `knowledge` (AD-17) |
 | Ids and dates | UUIDs for conversations and messages. Dates in UTC, ISO 8601 |
-| API responses | `{conversation_id, answer, reason}`. Errors use DRF's error format. Every response, errors included, carries `Cache-Control: no-store`, set by middleware and by nginx with `always` |
+| API responses | `{conversation_id, answer, reason, sources}`, where `sources` (from phase 2) is a list of `{id, title, url}`, empty for static replies. Errors use DRF's error format. Every response, errors included, carries `Cache-Control: no-store`, set by middleware and by nginx with `always` |
 | Language | Model answers follow the question (ADR 4), with the page language as the fallback in the prompt. Static texts follow the page language |
 | Logging | JSON lines to stdout with the conversation id. No visitor text and no IP addresses. Docker's `json-file` driver rotates them |
-| Knowledge size | The log in `knowledge/` stays under about 5,000 tokens; a CI test checks it |
+| Knowledge size | The log in `knowledge/` stays under about 5,000 tokens in phase 1 and, as the core, about 1,500 from phase 2; a CI test checks it. An indexed section over about 800 tokens is split at paragraphs |
+| Knowledge files | Each file's front matter says whether it is indexed and which sections are left out; `[PENDIENTE]` lines are never indexed |
 | Configuration | Environment variables listed in `.env.example`, read only by `config/settings` (AD-11) |
 | Environments | Local and production, both from the same Compose file. No staging |
-| ADRs | ADR 6 records the paradigm. ADR 7 records the initial model and the prompt's structure, required to finish phase 1 |
+| ADRs | ADR 6 records the paradigm. ADR 7 records the initial model and the prompt's structure, required to finish phase 1. ADR 8 records chunking, the embedding model and *k*, required to finish phase 2 |
 
 ## Stack
 
@@ -224,6 +270,8 @@ flowchart LR
 | django-environ | 0.14.0 (used only in `config/settings`, AD-11) |
 | import-linter | 2.17 |
 | PostgreSQL with pgvector | `pgvector/pgvector:0.8.7-pg18` |
+| pgvector (Python, Django field) | pinned to the latest release by the story that adds it |
+| voyageai (Python SDK) | pinned to the latest release by the story that adds it |
 | Redis | `redis:8.12` |
 | nginx | `nginx:1.30` |
 | supercronic | 0.2.51 |
@@ -235,7 +283,7 @@ The turn in phase 1, and where later phases attach:
 ```mermaid
 flowchart LR
     q(["question"]) --> ks["kill_switch (F1)"] --> b["budget (F1)"] --> gi["input guardrail (F5)"]
-    gi --> c["cache (F6)"] --> k["knowledge (F1), retrieval adapter (F2)"] --> ro["router (F6)"]
+    gi --> c["cache (F6)"] --> k["knowledge (F1): core + retrieval adapter (F2)"] --> ro["router (F6)"]
     ro --> g["generate: model + tools (F1, F4)"] --> go["output guardrail (F5)"] --> a(["answered"])
 ```
 
@@ -253,6 +301,7 @@ flowchart LR
     end
     cf --> nginx
     api --> claude["Claude API"]
+    api --> voyage["Voyage AI embeddings"]
     cron --> s3[("S3 backups, 14-day expiry")]
     cron --> hb["heartbeat monitor"]
     gha["GitHub Actions"] --> ghcr[("GHCR")]
@@ -265,6 +314,7 @@ Core entities:
 ```mermaid
 erDiagram
     CONVERSATION ||--o{ MESSAGE : holds
+    KNOWLEDGE_CHUNK }o..o{ MESSAGE : "cited by id, no foreign key"
 ```
 
 Source tree:
@@ -272,11 +322,13 @@ Source tree:
 ```text
 assistant/
   core/          # turn.py, runner.py, stages/, ports.py, pricing.py, messages.py (static texts)
-  adapters/      # anthropic_model, django_store, file_knowledge, system_clock
+  adapters/      # anthropic_model, django_store, file_knowledge, pgvector_knowledge, voyage_embeddings, system_clock
   api/           # views, serializers, throttling
-  persistence/   # models, migrations, admin, management/commands (purge_texts, backup, restore_check)
+  persistence/   # models, migrations, admin, management/commands (purge_texts, backup, restore_check,
+                 #   ingest_knowledge, evaluate_retrieval)
   prompts/       # clio.md, with its manual version
-knowledge/       # the knowledge base, including the log
+knowledge/       # the knowledge base: the log (the core from phase 2) and the indexed files
+evals/           # retrieval.yaml (phase 2), cases.yaml (phase 3)
 config/          # settings, urls, wsgi, wiring of ports to adapters
 deploy/          # docker-compose.yml, nginx, crontab
 tests/           # fakes for every port live here
@@ -298,12 +350,24 @@ tests/           # fakes for every port live here
 | FR10 CORS and no-store | `config/settings`, middleware, nginx | AD-11, conventions |
 | FR11 spending cap | `core/stages/budget`, `core/pricing` | AD-4, AD-7, AD-15 |
 | FR12 kill switch | `core/stages/kill_switch` | AD-4, AD-11 |
+| FR13 indexed knowledge files | `knowledge/`, chunking | AD-18 |
+| FR14 the core | `knowledge/log.md`, `prompts/`, `adapters/pgvector_knowledge` | AD-8, AD-17 |
+| FR15–FR16 idempotent ingestion | `persistence` command, `adapters/voyage_embeddings`, chunking | AD-10, AD-18 |
+| FR17 ingestion in the deploy | `deploy/scripts` | AD-14, AD-18 |
+| FR18 retrieval | `core/stages/knowledge`, `adapters/pgvector_knowledge` | AD-2, AD-17 |
+| FR19 query embedding priced | `core/pricing`, `adapters/voyage_embeddings` | AD-7, AD-15 |
+| FR20 degraded knowledge | `adapters/pgvector_knowledge` | AD-5, AD-19 |
+| FR21–FR22 citations and `sources` | `core/stages/generate`, `api` | AD-17, AD-20 |
+| FR23 new prompt version, index traceability | `prompts/`, `persistence` | AD-8, AD-18 |
+| FR24 retrieval set | `evals/retrieval.yaml`, `persistence` command | AD-18 |
+| FR25 phase 2 results | `docs/results-phase-2.md`, `baseline_report` | AD-8 |
 
 ## Deferred
 
 | Decision | Why it can wait |
 | --- | --- |
-| Chunking, embedding model, the pgvector `KnowledgeSource` adapter and where embedding spend is counted | Phase 2. The port and the stage already exist (AD-17) |
+| Keyword or hybrid search, reranking, query rewriting and an approximate (HNSW) index | The base is a few hundred chunks; reconsidered past about 10,000 or if recall@k says so (ADR 8) |
+| Caching query embeddings | Phase 6, with the answer cache |
 | Evaluation harness and how CI calls the real model | Phase 3. AD-1 and AD-2 already let it run the core with fakes |
 | Tools, the `LeadStore` port, the booking provider and the admin panel | Phase 4, against the lead criteria in the PRD |
 | Guardrail technique | Phase 5. It plugs in as stages under AD-3 and AD-4 |
