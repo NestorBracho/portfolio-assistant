@@ -24,6 +24,7 @@ before and after.
 |--------------------------------|--------------------------------------------------------------------|
 | What is being built and why    | [`docs/brief.md`](docs/brief.md): goals, constraints, phases (in Spanish) |
 | What phase 1 delivers          | [`docs/prd-phase-1.md`](docs/prd-phase-1.md): the assistant's persona, requirements and lead criteria |
+| How it is built                | [`docs/architecture.md`](docs/architecture.md): the architecture explained, and the [spine](docs/architecture-spine.md) with its binding rules |
 | Why it is built this way       | [`docs/adr/`](docs/adr): architecture decision records             |
 | What the assistant knows       | [`knowledge/`](knowledge): the versioned knowledge base, in Markdown |
 | The settings it will need      | [`.env.example`](.env.example)                                     |
@@ -45,6 +46,7 @@ before and after.
 3. [A single EC2 instance with Docker Compose](docs/adr/0003-ec2-with-docker-compose.md)
 4. [Answer in the language of the question](docs/adr/0004-answer-in-the-language-of-the-question.md)
 5. [The API behind Cloudflare, on a subdomain](docs/adr/0005-the-api-behind-cloudflare-on-a-subdomain.md)
+6. [A hexagonal core with a pipeline of stages](docs/adr/0006-a-hexagonal-core-with-a-pipeline-of-stages.md)
 
 ## Planned architecture
 

@@ -8,3 +8,4 @@ Michael Nygard's [format](https://cognitect.com/blog/2011/11/15/documenting-arch
 3. [A single EC2 instance with Docker Compose](0003-ec2-with-docker-compose.md)
 4. [Answer in the language of the question](0004-answer-in-the-language-of-the-question.md)
 5. [The API behind Cloudflare, on a subdomain](0005-the-api-behind-cloudflare-on-a-subdomain.md)
+6. [A hexagonal core with a pipeline of stages](0006-a-hexagonal-core-with-a-pipeline-of-stages.md)
