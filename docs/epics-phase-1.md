@@ -31,7 +31,7 @@ conversation id. The API creates the id with the first message and returns it wi
 1,000 characters are rejected with a 400.
 FR2: One model, Claude Haiku 5.5 (`ANTHROPIC_MODEL_CHEAP`), with no streaming. Each call sends the system prompt and
 the last 10 turns of the conversation.
-FR3: The system prompt holds the persona and the log. The log is a summary of `knowledge/` of at most about 4,000
+FR3: The system prompt holds the persona and the log. The log is a summary of `knowledge/` of at most about 5,000
 tokens, kept by Nestor in a file of its own in that folder.
 FR4: The API passes the current date and time to the model with every call (persona rule 9).
 FR5: Answers are capped at 300 output tokens. A cut-off answer is still returned, and the cut is recorded.
@@ -110,7 +110,7 @@ From the architecture spine (AD-1 to AD-17) and the definition of done:
   `turn.knowledge` via `KnowledgeSource.knowledge_for`.
 - Conventions: response shape `{conversation_id, answer, reason}`; UUIDs; UTC ISO 8601; `Cache-Control: no-store`
   set by middleware and by nginx with `always`; JSON logs to stdout with the conversation id, rotated by Docker's
-  `json-file` driver; a CI test keeps the log under ~4,000 tokens; settings listed in `.env.example`; local and
+  `json-file` driver; a CI test keeps the log under ~5,000 tokens; settings listed in `.env.example`; local and
   production from the same Compose file, no staging.
 - Infrastructure: one EC2 instance with Docker Compose (nginx with origin certificate, api, cron, PostgreSQL with
   pgvector, Redis); `api.nestorbracho.com` proxied by Cloudflare; S3 bucket with 14-day expiry.
@@ -312,7 +312,7 @@ So that she only states what is in it (persona rule 2).
 
 **Given** the log
 **When** CI runs
-**Then** a test fails if it exceeds about 4,000 tokens, using an offline estimate that errs high
+**Then** a test fails if it exceeds about 5,000 tokens, using an offline estimate that errs high
 **And** the test runs without network access or an API key
 
 ### Story 1.4: Clio's system prompt is versioned and its structure recorded in ADR 7

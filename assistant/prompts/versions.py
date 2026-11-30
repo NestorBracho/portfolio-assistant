@@ -52,6 +52,15 @@ def read_text(path):
         return None
 
 
+def read_log(path=LOG_PATH):
+    """The log's text normalised as the hash normalises it (no BOM, LF line endings), or None when it does not exist.
+
+    The model sees exactly the text that `prompt_hash` covers.
+    """
+    text = read_text(path)
+    return None if text is None else _to_lf(text)
+
+
 class CurrentPrompt(NamedTuple):
     """The prompt as committed: its manual version, the hash of the template and the log, and the body to render."""
 

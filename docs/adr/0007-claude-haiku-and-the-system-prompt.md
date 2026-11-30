@@ -31,9 +31,9 @@ default, and thinking tokens count towards the same 300-token cap, so they would
 2. The rules. Rules 1 to 9 are the nine persona rules of the [PRD, section 3](../prd-phase-1.md#3-assistant-persona),
    in the same order, so each keeps its number as an evaluation case in phase 3. Rules 10 (no memory of past visits)
    and 11 (stay on topic) are added after them.
-3. The content rules of [brief, section 3](../brief.md#3-restricciones-de-contenido-obligatorias): an anonymous WMS
-   client, nothing about the World Bank Group beyond the public CV, no personal data, no rates or dates, "Nestor"
-   without an accent.
+3. The content rules of [brief, section 3](../brief.md#3-restricciones-de-contenido-obligatorias): anonymous clients (the
+   WMS and any other the log marks anonymous), nothing about the World Bank Group beyond the public CV, no personal
+   data, no rates or dates, "Nestor" without an accent.
 4. Where to send visitors.
 5. Signature touches: optional quirks of the voice (gentle pedantry, the meaning of her name, how she pictures
    herself, replies to terminal commands), at most one per reply and never ahead of being useful.
@@ -61,5 +61,5 @@ was changed or removed, so a version always names one prompt. Each message store
   sees, so it is part of the prompt.
 - The prompt is public. It says so, and nothing in the assistant's security depends on it staying secret; guardrails
   outside the model arrive in phase 5.
-- The log is limited to about 4,000 tokens, which keeps the prompt cheap. Retrieval replaces it in phase 2, and the
+- The log is limited to about 5,000 tokens, which keeps the prompt cheap. Retrieval replaces it in phase 2, and the
   prompt's structure changes then with a new version.

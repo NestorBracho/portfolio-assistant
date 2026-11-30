@@ -204,7 +204,7 @@ flowchart LR
 | API responses | `{conversation_id, answer, reason}`. Errors use DRF's error format. Every response, errors included, carries `Cache-Control: no-store`, set by middleware and by nginx with `always` |
 | Language | Model answers follow the question (ADR 4), with the page language as the fallback in the prompt. Static texts follow the page language |
 | Logging | JSON lines to stdout with the conversation id. No visitor text and no IP addresses. Docker's `json-file` driver rotates them |
-| Knowledge size | The log in `knowledge/` stays under about 4,000 tokens; a CI test checks it |
+| Knowledge size | The log in `knowledge/` stays under about 5,000 tokens; a CI test checks it |
 | Configuration | Environment variables listed in `.env.example`, read only by `config/settings` (AD-11) |
 | Environments | Local and production, both from the same Compose file. No staging |
 | ADRs | ADR 6 records the paradigm. ADR 7 records the initial model and the prompt's structure, required to finish phase 1 |
