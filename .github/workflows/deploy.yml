@@ -1,0 +1,168 @@
+name: Deploy
+
+# Deploys one image, by commit SHA, to the production host (AD-14, docs/runbook-deploy.md). Checks calls it after
+# every push to main that passes; dispatching it by hand with an earlier SHA of main is the rollback.
+on:
+  workflow_call:
+    inputs:
+      sha:
+        description: The full 40-character SHA of the commit whose image to deploy
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The full 40-character SHA of a commit on main whose image to deploy (a rollback)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  # Everything that can be checked without AWS, outside the production environment, so a skipped deploy is never
+  # recorded there as a deployment
+  gate:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      image: ${{ steps.target.outputs.image }}
+      deploy: ${{ steps.target.outputs.deploy }}
+    env:
+      SHA: ${{ inputs.sha }}
+      REF: ${{ github.ref }}
+      EVENT: ${{ github.event_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # main's whole history, to check that the SHA is on it
+
+      - name: The SHA is on main and its image is published
+        id: target
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be the full 40-character commit SHA, lowercase"; exit 1; }
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::unexpected workflow SHA"; exit 1; }
+          [ "$REF" = refs/heads/main ] || { echo "::error::deploys run only from main, not $REF"; exit 1; }
+          git cat-file -e "$SHA^{commit}" 2>/dev/null || { echo "::error::commit $SHA is not in this repository"; exit 1; }
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::commit $SHA is not on main"; exit 1; }
+          # Two merges in a row run their checks side by side, and the older one's deploy may come second: an automatic
+          # deploy goes ahead only while its SHA is still main's head, so it never undoes a newer one. By hand (a
+          # rollback), any SHA on main goes
+          if [ "$EVENT" != workflow_dispatch ] && [ "$SHA" != "$(git rev-parse origin/main)" ]; then
+            echo "::notice::main has moved past $SHA; the newer commit's own run deploys it"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$SHA"
+          # Anonymously, as the host pulls it: a missing image or a package that is not public yet fails here
+          docker manifest inspect "$image" > /dev/null || { echo "::error::$image is not published, or the package is not public"; exit 1; }
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "deploy=true" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: gate
+    if: needs.gate.outputs.deploy == 'true'
+    runs-on: ubuntu-24.04
+    # The environment allows only main (its deployment-branch rule) and holds the AWS values as variables; the role's
+    # trust policy accepts only this repository's production environment
+    environment: production
+    # Deploys never overlap; a deploy in progress is never cancelled halfway
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write  # the OIDC token that AWS exchanges for the role's short-lived credentials
+    timeout-minutes: 30
+    env:
+      SHA: ${{ inputs.sha }}
+    steps:
+      - name: The production variables are set
+        env:
+          ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          REGION: ${{ vars.AWS_REGION }}
+          INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+        run: |
+          [[ "$ROLE_ARN" =~ ^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$ ]] || { echo "::error::set AWS_DEPLOY_ROLE_ARN in the production environment"; exit 1; }
+          [[ "$REGION" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]$ ]] || { echo "::error::set AWS_REGION in the production environment"; exit 1; }
+          [[ "$INSTANCE_ID" =~ ^i-[0-9a-f]{8,17}$ ]] || { echo "::error::set EC2_INSTANCE_ID in the production environment"; exit 1; }
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: deploy-${{ github.run_id }}
+
+      - name: The instance is online in Systems Manager
+        env:
+          INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+        run: |
+          ping="$(aws ssm describe-instance-information \
+            --filters "Key=InstanceIds,Values=$INSTANCE_ID" \
+            --query 'InstanceInformationList[0].PingStatus' --output text)"
+          [ "$ping" = Online ] || { echo "::error::the instance is not online in Systems Manager ($ping)"; exit 1; }
+
+      # One command on the host: fetch, then run deploy/scripts/deploy.sh as it is at this workflow's commit, so a
+      # rollback runs today's script against the old commit's Compose files. Every value in it was validated above
+      - name: Deploy through Systems Manager
+        env:
+          INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+          IMAGE: ${{ needs.gate.outputs.image }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::unexpected SHA"; exit 1; }
+          [[ "$IMAGE" =~ ^ghcr\.io/[a-z0-9._/-]+:[0-9a-f]{40}$ ]] || { echo "::error::unexpected image $IMAGE"; exit 1; }
+          # The commands are for the host's shell, so nothing in them expands here
+          # shellcheck disable=SC2016
+          parameters="$(jq -n --arg script_sha "$GITHUB_SHA" --arg image "$IMAGE" --arg sha "$SHA" '{
+            executionTimeout: ["1200"],
+            commands: [
+              "set -eu",
+              "export HOME=/root",
+              "cd /opt/portfolio-assistant",
+              "git fetch --quiet --no-tags origin",
+              "script=\"$(mktemp)\"",
+              "trap '\''rm -f \"$script\"'\'' EXIT",
+              "git show \($script_sha):deploy/scripts/deploy.sh > \"$script\"",
+              "bash \"$script\" \($image) \($sha)"
+            ]
+          }')"
+          command_id="$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "deploy ${SHA:0:12}" \
+            --timeout-seconds 60 \
+            --parameters "$parameters" \
+            --query Command.CommandId --output text)"
+          echo "Systems Manager command $command_id"
+
+          # aws ssm wait gives up after 100 s, and a deploy can take minutes: poll until the command ends. The window
+          # (276 polls of 5 s or more) is longer than the command's executionTimeout of 1200 s, so Systems Manager
+          # reports its own end, TimedOut included, rather than this job giving up while the host still deploys
+          status=Pending
+          errors="$(mktemp)"
+          for _ in $(seq 1 276); do
+            sleep 5
+            if ! status="$(aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+              --query Status --output text 2> "$errors")"; then
+              # Only "not registered yet", right after sending, means wait; any other error (access denied) fails
+              grep -q InvocationDoesNotExist "$errors" || { cat "$errors" >&2; echo "::error::could not read the command's status"; exit 1; }
+              status=Pending
+            fi
+            case "$status" in
+              Pending|InProgress|Delayed) ;;
+              *) break ;;
+            esac
+          done
+
+          echo "::group::Output on the host"
+          aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+            --query StandardOutputContent --output text
+          echo "::endgroup::"
+          echo "::group::Errors on the host"
+          aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+            --query StandardErrorContent --output text
+          echo "::endgroup::"
+
+          [ "$status" = Success ] || { echo "::error::the deploy ended with status $status"; exit 1; }
+          echo "Deployed $IMAGE"

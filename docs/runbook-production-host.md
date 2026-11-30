@@ -2,7 +2,8 @@
 
 How the EC2 instance behind `api.nestorbracho.com` is built and kept, by hand, in the AWS and Cloudflare consoles
 ([ADR 3](adr/0003-ec2-with-docker-compose.md), [ADR 5](adr/0005-the-api-behind-cloudflare-on-a-subdomain.md)).
-Deploying new versions is story 2.5; this page covers the host they land on.
+This page covers the host; deploying new versions to it, and rolling them back, is in
+[the deploy runbook](runbook-deploy.md).
 
 The shape of it: visitors reach Cloudflare over HTTPS; Cloudflare reaches the instance on port 443, the only open
 port, and only from its own published ranges; nginx on the instance terminates that connection with a Cloudflare
@@ -140,7 +141,7 @@ The production values that differ from the example:
 | `CORS_ALLOWED_ORIGINS` | `https://nestorbracho.com` (`www` redirects to it)                     |
 | `POSTGRES_PASSWORD`    | its own; changing it later needs the password changed in PostgreSQL too |
 | `ANTHROPIC_API_KEY`    | the production key                                                     |
-| `API_IMAGE`            | optional; unset, Compose builds the image from the checkout            |
+| `API_IMAGE`            | written by every deploy ([deploy runbook](runbook-deploy.md)); unset, Compose builds from the checkout |
 
 `DATABASE_URL` and `REDIS_URL` are overridden by Compose and can stay as in the example. With `DJANGO_DEBUG=False`
 the Django admin is not mounted (until story 4.2) and nginx serves no static files.
@@ -160,8 +161,9 @@ $COMPOSE exec api python manage.py check --deploy --fail-level WARNING
 $COMPOSE ps                                 # api healthy, nginx up, only nginx publishes a port (443)
 ```
 
-Run either `build` or `pull`, not both. Story 2.5 automates the `API_IMAGE` path: pull the image by commit SHA,
-migrate, start.
+Run either `build` or `pull`, not both. Once deploys run, `deploy/scripts/deploy.sh` does the `API_IMAGE` path on
+every merge to `main`: check out the commit, pull its image, migrate, record the image in `.env`, start and verify
+([deploy runbook](runbook-deploy.md)). By hand, use `up` without `--build`, so the deployed image keeps running.
 
 The `api` healthcheck calls `GET /healthz` inside the container, so healthy means Django answers and reaches
 PostgreSQL. From a laptop, through Cloudflare:
@@ -178,8 +180,8 @@ certificate, check nginx's configuration before restarting it, so a mistake does
 $COMPOSE exec nginx nginx -t && $COMPOSE restart nginx
 ```
 
-`deploy/nginx/api.conf` is mounted as a single file, which a `git pull` replaces rather than edits, so a changed
-configuration is checked in a new container and then nginx is recreated:
+`deploy/nginx/api.conf` is mounted as a single file, which a checkout replaces rather than edits, so a changed
+configuration is checked in a new container and then nginx is recreated (a deploy does this on its own):
 `$COMPOSE run --rm --no-deps nginx nginx -t && $COMPOSE up -d --force-recreate --wait nginx`.
 Stopping everything: `$COMPOSE down` (the database volume is kept; never add `-v`).
 
@@ -201,7 +203,12 @@ address, which is always a Cloudflare edge, never the visitor.
   install `dnf-automatic` and enable `dnf-automatic.timer` with `upgrade_type = security`, so security updates
   apply on their own.
 - **The images:** nginx, PostgreSQL and Redis are pinned in the Compose files. When the pins change in the
-  repository, `git pull`, then `$COMPOSE pull nginx postgres redis` and `$COMPOSE up -d --wait`.
+  repository, the next deploy checks out the new files and `up` pulls and starts the new images. The checkout is
+  detached at the deployed commit, so never `git pull` on the host, and never edit tracked files there: a deploy
+  refuses to run over them.
+- **Old images:** every deploy leaves the previous SHA-tagged image on the disk. Monthly, remove those older than
+  30 days: `sudo docker image prune -a --filter "until=720h"`. The deployed image is in use, so it stays; a rollback
+  to a removed one pulls it again.
 
 ## 10. Later
 

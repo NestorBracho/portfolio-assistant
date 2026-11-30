@@ -30,6 +30,7 @@ before and after.
 | What the assistant knows       | [`knowledge/`](knowledge): the versioned knowledge base, in Markdown |
 | The settings it will need      | [`.env.example`](.env.example)                                     |
 | How production is hosted       | [`docs/runbook-production-host.md`](docs/runbook-production-host.md): the EC2 host, its security group, nginx and Cloudflare |
+| How it is deployed and rolled back | [`docs/runbook-deploy.md`](docs/runbook-deploy.md): every merge to `main` deployed by commit SHA, and a rollback by SHA |
 
 ## Principles
 

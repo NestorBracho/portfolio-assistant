@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# Deploys one published image of the API, by commit SHA (AD-14, story 2.5). From the repository root:
+#
+#   bash deploy/scripts/deploy.sh <image> <sha>
+#
+# <sha> is the full 40-character commit and <image> its tag, <registry>/<owner>/<repo>:<sha>. In order:
+#   1. refuses a malformed argument, a deploy already running on this host, and a checkout with edited tracked files,
+#      all before changing anything;
+#   2. moves the checkout to <sha>, detached, so the Compose files and nginx's configuration match the image;
+#   3. pulls the image if it is not on the host yet;
+#   4. checks nginx's configuration with nginx -t, if it differs from what the running nginx reads;
+#   5. runs the migrations in a one-off container of the new image, while the running api keeps serving the old one;
+#   6. writes API_IMAGE=<image> to .env, so later manual Compose commands (the kill switch) keep this image;
+#   7. starts what changed and waits for every healthcheck, then recreates nginx if its configuration changed;
+#   8. checks that the api container runs <image> and that /healthz answers 200 through nginx.
+# Any failure stops the script with a non-zero status. A failure before step 6 (a pull, the Compose files, nginx -t,
+# a migration) puts the checkout back at the commit it was at, so the host is as it was: the old image serving, .env
+# untouched. From step 6 on nothing is undone: a rollback is a deploy of an earlier SHA (docs/runbook-deploy.md).
+#
+# GitHub Actions runs this script through AWS Systems Manager on the host, and in CI's smoke test, where the
+# checkout is already at <sha> and the image already loaded, so steps 2 and 3 do nothing. It never prints .env or an
+# expanded Compose configuration, which hold secrets. Needs bash, git, flock, curl and Docker Compose v2.24 or later.
+set -euo pipefail
+
+usage() {
+    echo "usage: $0 <image> <sha>" >&2
+    exit 2
+}
+
+fail() {
+    echo "deploy: $*" >&2
+    exit 1
+}
+
+log() {
+    echo "deploy: $*"
+}
+
+[ "$#" -eq 2 ] || usage
+image="$1"
+sha="$2"
+
+# The only values that reach a command line, so both are checked before anything runs
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "the SHA must be 40 lowercase hex characters"
+[[ "$image" =~ ^[a-z0-9][a-z0-9._/-]*:[0-9a-f]{40}$ ]] || fail "the image must be <registry>/<name>:<sha>"
+[ "${image##*:}" = "$sha" ] || fail "the image tag must be the SHA being deployed"
+
+[ -f deploy/docker-compose.prod.yml ] || fail "run this from the repository root"
+[ -f .env ] || fail "no .env in the repository root (docs/runbook-production-host.md, section 6)"
+
+# One deploy at a time on this host; the workflow's concurrency group is the other half
+git_dir="$(git rev-parse --git-dir)"
+exec 9>"$git_dir/deploy.lock"
+flock --nonblock 9 || fail "another deploy is running on this host"
+
+# Hand edits on the host would be overwritten by the checkout, or would deploy something no commit holds
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    git status --short --untracked-files=no >&2
+    fail "the checkout has edited tracked files; nothing changed"
+fi
+
+compose() {
+    API_IMAGE="$image" docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml "$@"
+}
+
+# Until .env names the new image, a failure puts the checkout back where it was, to match the running containers
+previous="$(git rev-parse HEAD)"
+settled=false
+env_tmp=''
+on_exit() {
+    local status=$?
+    [ -z "$env_tmp" ] || rm -f "$env_tmp"
+    if [ "$status" -ne 0 ] && [ "$settled" = false ] && [ "$(git rev-parse HEAD)" != "$previous" ]; then
+        echo "deploy: failed; putting the checkout back at $previous" >&2
+        git checkout --quiet --detach "$previous" || echo "deploy: could not put the checkout back" >&2
+    fi
+}
+trap on_exit EXIT
+
+# --- The checkout ---
+
+if [ "$(git rev-parse HEAD)" != "$sha" ]; then
+    log "checking out $sha"
+    git fetch --quiet --no-tags origin
+    git cat-file -e "$sha^{commit}" 2>/dev/null || fail "commit $sha is not in origin"
+    git checkout --quiet --detach "$sha"
+fi
+compose config --quiet
+
+# --- The image ---
+
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+    log "pulling $image"
+    docker pull --quiet "$image"
+fi
+
+# nginx's configuration is a single-file bind mount, which a checkout replaces rather than edits: the running nginx
+# still reads the old file. When the checkout's differs (or nginx isn't running), check it before anything else moves
+nginx_differs() {
+    ! compose exec -T nginx cat /etc/nginx/conf.d/default.conf | cmp -s - deploy/nginx/api.conf
+}
+if nginx_differs; then
+    log "checking nginx's configuration"
+    compose run --rm --no-deps nginx nginx -t
+fi
+
+# --- Migrations, before the new image serves (every migration works with the image already running) ---
+
+log "migrating"
+compose run --rm api python manage.py migrate --noinput
+
+# --- .env names the image being deployed, from now on ---
+
+# The copy holds secrets, so it lives in the git directory, never in the checkout; same filesystem, so mv is atomic
+env_tmp="$(mktemp "$git_dir/env.deploy.XXXXXX")"
+chmod 600 "$env_tmp"
+{ grep -v '^API_IMAGE=' .env || true; } >"$env_tmp"
+echo "API_IMAGE=$image" >>"$env_tmp"
+mv "$env_tmp" .env
+env_tmp=''
+settled=true
+log ".env now names $image"
+
+# --- Start ---
+
+log "starting"
+compose up -d --wait --wait-timeout 180 --no-build
+
+# nginx still reads the old configuration when it changed: recreate it (nginx -t accepted it above)
+if nginx_differs; then
+    log "nginx's configuration changed: recreating nginx"
+    compose up -d --wait --wait-timeout 60 --no-build --no-deps --force-recreate nginx
+fi
+
+# --- Verify ---
+
+container="$(compose ps --quiet api)"
+[ -n "$container" ] || fail "no api container is running"
+running="$(docker inspect --format '{{.Image}}' "$container")"
+expected="$(docker image inspect --format '{{.Id}}' "$image")"
+[ "$running" = "$expected" ] || fail "the api container runs $running, not $image"
+
+# Through nginx, with the name Cloudflare sends; -k because the origin certificate is not publicly trusted
+host='api.nestorbracho.com'
+status=''
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    status="$(curl --silent --insecure --max-time 10 --output /dev/null --write-out '%{http_code}' \
+        --resolve "$host:443:127.0.0.1" "https://$host/healthz" || true)"
+    [ "$status" = 200 ] && break
+    sleep 3
+done
+[ "$status" = 200 ] || fail "/healthz through nginx answered ${status:-nothing}, not 200"
+
+log "deployed $image"

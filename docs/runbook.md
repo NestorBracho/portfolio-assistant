@@ -16,7 +16,20 @@ no cost.
    included, switches her off. Leave `ANTHROPIC_API_KEY` set: the process still needs it to start, even switched
    off.
 
-2. From the repository root, recreate the `api` container so it reads the new value:
+2. Recreate the `api` container so it reads the new value. Use the form for where it runs.
+
+   **In production** (on the host: an SSM session, as root, in `/opt/portfolio-assistant`):
+
+   ```sh
+   docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml \
+     up -d --wait --force-recreate --no-deps --no-build api
+   ```
+
+   Both Compose files, always: the base file alone would build the image from the checkout and publish port 8000.
+   The image is the one the last deploy wrote to `.env` as `API_IMAGE` ([deploy runbook](runbook-deploy.md)), so the
+   container is recreated with the same version, only with the new setting.
+
+   **Locally** (from the repository root):
 
    ```sh
    docker compose --env-file .env -f deploy/docker-compose.yml up -d --wait --force-recreate --no-deps api
