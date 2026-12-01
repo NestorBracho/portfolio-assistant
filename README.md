@@ -3,11 +3,11 @@
 [![Checks](https://github.com/NestorBracho/portfolio-assistant/actions/workflows/checks.yml/badge.svg)](https://github.com/NestorBracho/portfolio-assistant/actions/workflows/checks.yml)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-![Status: planning](https://img.shields.io/badge/status-planning-lightgrey)
+![Status: phase 2 in progress](https://img.shields.io/badge/status-phase%202%20in%20progress-yellow)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-The backend of an AI assistant for my site, **[nestorbracho.com](https://nestorbracho.com)**: a chat on the home
-page that answers questions about my experience, my projects and the stack I work with. It has two audiences:
+The backend of Clio, the AI assistant on my site, **[nestorbracho.com](https://nestorbracho.com)**: a chat on the
+home page that answers questions about my experience, my projects and the stack I work with. It has two audiences:
 
 - **Recruiters**: "Has he worked with AWS?", "What did he do for the World Bank?", "Is he available?"
 - **Freelance clients**: "Can he build me a WMS?", "How does he work?", "How do I get in touch?"
@@ -20,17 +20,18 @@ before and after.
 
 ## Where to look
 
-| To see...                      | Look at                                                            |
-|--------------------------------|--------------------------------------------------------------------|
-| What is being built and why    | [`docs/brief.md`](docs/brief.md): goals, constraints, phases (in Spanish) |
-| What phase 1 delivers          | [`docs/prd-phase-1.md`](docs/prd-phase-1.md): the assistant's persona, requirements and lead criteria |
-| How it is built                | [`docs/architecture.md`](docs/architecture.md): the architecture explained, and the [spine](docs/architecture-spine.md) with its binding rules |
-| How phase 1 is broken down     | [`docs/epics-phase-1.md`](docs/epics-phase-1.md): epics and stories, mapped to every requirement and rule |
-| Why it is built this way       | [`docs/adr/`](docs/adr): architecture decision records             |
-| What the assistant knows       | [`knowledge/`](knowledge): the versioned knowledge base, in Markdown |
-| The settings it will need      | [`.env.example`](.env.example)                                     |
-| How production is hosted       | [`docs/runbook-production-host.md`](docs/runbook-production-host.md): the EC2 host, its security group, nginx and Cloudflare |
-| How it is deployed and rolled back | [`docs/runbook-deploy.md`](docs/runbook-deploy.md): every merge to `main` deployed by commit SHA, and a rollback by SHA |
+| To see...                        | Look at                                                                         |
+|----------------------------------|---------------------------------------------------------------------------------|
+| What is being built and why      | [`docs/brief.md`](docs/brief.md): goals, constraints, phases (in Spanish)       |
+| How it is built                  | [`docs/architecture.md`](docs/architecture.md): the architecture explained, and the [spine](docs/architecture-spine.md) with its binding rules |
+| Why it is built this way         | [`docs/adr/`](docs/adr): architecture decision records                          |
+| What each phase delivers         | The PRDs for [phase 1](docs/prd-phase-1.md), [phase 2](docs/prd-phase-2.md) and [phase 3](docs/prd-phase-3.md) |
+| How each phase is broken down    | The epics and stories for [phase 1](docs/epics-phase-1.md), [phase 2](docs/epics-phase-2.md) and [phase 3](docs/epics-phase-3.md) |
+| How phase 1 is measured          | [`docs/baseline-phase-1.md`](docs/baseline-phase-1.md): the baseline every later phase is compared with |
+| How it is run in production      | The [runbook](docs/runbook.md), and the ones for [deploys](docs/runbook-deploy.md), the [host](docs/runbook-production-host.md), [backups](docs/runbook-backups.md) and [restores](docs/runbook-restore.md) |
+| What the assistant knows         | [`knowledge/`](knowledge): the versioned knowledge base, in Markdown            |
+| What the assistant is told       | [`assistant/prompts/`](assistant/prompts): the system prompt, versioned          |
+| The settings it needs            | [`.env.example`](.env.example)                                                  |
 
 ## Principles
 
@@ -38,8 +39,8 @@ before and after.
 2. **Measure before optimizing.** No layer is added without a metric from before and after it.
 3. **No invented experience.** The assistant only states what is in the knowledge base. When it doesn't know, it
    says so and offers a way to get in touch.
-4. **Controlled cost.** There is a monthly spending cap of 10 EUR, and the assistant degrades gracefully when it
-   reaches it ([ADR 2](docs/adr/0002-a-monthly-spending-cap.md)).
+4. **Controlled cost.** There is a monthly spending cap of 10 EUR, enforced in the code before every call to the
+   model ([ADR 2](docs/adr/0002-a-monthly-spending-cap.md)).
 5. **Everything documented.** Every relevant decision is recorded as an ADR in [`docs/adr/`](docs/adr).
 
 ## Design decisions
@@ -50,82 +51,113 @@ before and after.
 4. [Answer in the language of the question](docs/adr/0004-answer-in-the-language-of-the-question.md)
 5. [The API behind Cloudflare, on a subdomain](docs/adr/0005-the-api-behind-cloudflare-on-a-subdomain.md)
 6. [A hexagonal core with a pipeline of stages](docs/adr/0006-a-hexagonal-core-with-a-pipeline-of-stages.md)
+7. [Claude Haiku and a versioned system prompt](docs/adr/0007-claude-haiku-and-the-system-prompt.md)
+8. [Retrieval with Voyage embeddings, Markdown sections and pgvector](docs/adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md)
+9. [An evaluation suite that blocks regressions](docs/adr/0009-an-evaluation-suite-that-blocks-regressions.md)
 
-## Planned architecture
+## Architecture
+
+The core is plain Python and knows nothing about Django, the database or any provider's SDK. A chat turn flows
+through an ordered pipeline of stages, and each phase adds its own; Django, PostgreSQL, Claude and Voyage are
+adapters behind ports. CI enforces those boundaries with `import-linter`. The full explanation is in
+[`docs/architecture.md`](docs/architecture.md).
 
 ```mermaid
 flowchart LR
-    widget(["Chat widget<br/>nestorbracho.com"]) -->|"HTTPS"| cloudflare["Cloudflare<br/>api.nestorbracho.com"]
-    cloudflare -->|"HTTPS, origin certificate"| api["Django + DRF API<br/>rate limits, input guardrails"]
-    api --> router{"Router"}
-    router -->|"simple questions"| cheap["Cheaper Claude model"]
-    router -->|"complex questions"| strong["Stronger Claude model"]
-    api --> rag[("PostgreSQL + pgvector<br/>CV, cases, stack, FAQs")]
-    api --> tools["Tools<br/>get_case_study, get_stack,<br/>create_contact_request"]
-    api --> cache[("Redis<br/>answers, embeddings")]
-    api -.->|"traces"| langfuse["Langfuse<br/>latency, cost, quality"]
-    evals[["Evals<br/>pytest + GitHub Actions"]] -.->|"block regressions"| api
+    q(["question"]) --> ks["kill switch"] --> b["spending cap"] --> gi["input guardrail"]
+    gi --> c["cache"] --> k["knowledge or retrieval"] --> ro["router"]
+    ro --> g["model and tools"] --> go["output guardrail"] --> a(["answer"])
 ```
 
-## Planned stack
+Phase 1 ships the kill switch, the spending cap, the knowledge stage and the model; phase 2 turns the knowledge stage
+into retrieval. Later phases add the rest.
 
-- **Backend:** Python 3.12, Django, Django REST Framework
-- **LLM:** the Claude API, routing between a cheaper model (Haiku family) and a stronger one (Sonnet family)
-- **Retrieval:** PostgreSQL with pgvector, so the vectors live in the same database as everything else
-- **Cache:** Redis
-- **Observability:** Langfuse, self-hosted with Docker
-- **CI:** GitHub Actions, running the evaluations on every pull request
-- **Infrastructure:** AWS and Docker, on a single EC2 instance with Docker Compose
-  ([ADR 3](docs/adr/0003-ec2-with-docker-compose.md)), behind Cloudflare at `api.nestorbracho.com`
-  ([ADR 5](docs/adr/0005-the-api-behind-cloudflare-on-a-subdomain.md))
-- **Tooling:** ruff, pre-commit, gitleaks
+```mermaid
+flowchart LR
+    widget(["Chat widget<br/>nestorbracho.com"]) --> cf["Cloudflare<br/>api.nestorbracho.com"]
+    subgraph ec2["One EC2 instance, Docker Compose"]
+        nginx["nginx"] --> app["Django API<br/>gunicorn"]
+        cron["Scheduled jobs<br/>purge, backups, restore check"]
+        app --> pg[("PostgreSQL + pgvector")]
+        app --> redis[("Redis<br/>rate limits")]
+    end
+    cf --> nginx
+    app --> claude["Claude API"]
+    app --> voyage["Voyage embeddings"]
+    cron --> s3[("Backups in S3")]
+    gha["GitHub Actions"] -->|"image per commit,<br/>deployed through SSM"| ec2
+```
+
+## Stack
+
+- **Backend:** Python 3.12, Django 6.1, Django REST framework
+- **LLM:** the Claude API, with Claude Haiku in phase 1 ([ADR 7](docs/adr/0007-claude-haiku-and-the-system-prompt.md));
+  a router between Haiku and Sonnet comes in phase 6
+- **Retrieval:** Voyage embeddings in PostgreSQL 18 with pgvector, so the vectors live in the same database as
+  everything else ([ADR 8](docs/adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md))
+- **Rate limits:** Redis
+- **Infrastructure:** Docker Compose on a single EC2 instance ([ADR 3](docs/adr/0003-ec2-with-docker-compose.md)),
+  behind Cloudflare at `api.nestorbracho.com` ([ADR 5](docs/adr/0005-the-api-behind-cloudflare-on-a-subdomain.md)),
+  deployed by GitHub Actions through AWS Systems Manager with OpenID Connect, with no SSH; nightly backups to S3
+- **Quality:** pytest, ruff, import-linter, pre-commit and gitleaks, all in CI
+- **Later phases:** a Redis cache (phase 6) and Langfuse for observability (phase 7)
+
+Exact versions are pinned in the [spine](docs/architecture-spine.md#stack).
 
 ## Phases
 
 Each phase is done only when it meets its definition of done and its metrics are recorded. The details are in
 [`docs/brief.md`](docs/brief.md#5-fases).
 
-| # | Phase                        | What it adds                                                                 | Status  |
-|---|------------------------------|------------------------------------------------------------------------------|---------|
-| 1 | Model, prompt and logging    | `POST /api/chat/`, a system prompt, every message logged with tokens, latency and cost | planned |
-| 2 | RAG                          | Knowledge base ingestion into pgvector, retrieval and citations              | planned |
-| 3 | Evaluations                  | A suite of at least 30 cases in CI that blocks deploys on regressions        | planned |
-| 4 | Tools and access control     | `get_case_study`, `get_stack`, `create_contact_request`, an admin panel       | planned |
-| 5 | Guardrails                   | Prompt injection and off-topic detection, checks on confidential data        | planned |
-| 6 | Cache and router             | Redis cache, a cheap/strong model router and the monthly spending cap         | planned |
-| 7 | Observability                | Langfuse traces, evaluation scores over time, user feedback and alerts       | planned |
+| # | Phase                        | What it adds                                                                 | Status      |
+|---|------------------------------|------------------------------------------------------------------------------|-------------|
+| 1 | Model, prompt and logging    | `POST /api/chat/`, a versioned system prompt, every message logged with tokens, latency and cost; rate limit, spending cap, kill switch, retention and backups | built; production checks and baseline pending |
+| 2 | RAG                          | Knowledge base ingestion into pgvector, retrieval and cited sources          | in progress |
+| 3 | Evaluations                  | A suite of evaluation cases in CI that blocks regressions                    | planned: PRD and epics ready |
+| 4 | Tools and access control     | `get_case_study`, `get_stack`, `create_contact_request`, an admin panel       | planned     |
+| 5 | Guardrails                   | Prompt injection and off-topic detection, checks on confidential data        | planned     |
+| 6 | Cache and router             | Redis cache and a cheap/strong model router                                  | planned     |
+| 7 | Observability                | Langfuse traces, evaluation scores over time, user feedback and alerts       | planned     |
 
 The evaluations come third on purpose, so every later layer is measured against them.
 
-## Run it locally
+## Running locally
 
-The API, PostgreSQL and Redis run with Docker Compose. Copy [`.env.example`](.env.example) to `.env` and set at least
-`DJANGO_SECRET_KEY` and `POSTGRES_PASSWORD`; the real `.env` is never committed. Then, from the repository root:
+You need Docker. Copy [`.env.example`](.env.example) to `.env` and fill in at least `DJANGO_SECRET_KEY`,
+`POSTGRES_PASSWORD` and `ANTHROPIC_API_KEY`; the real `.env` is never committed. Then, from the repository root:
 
 ```bash
 docker compose --env-file .env -f deploy/docker-compose.yml up -d --wait
-docker compose --env-file .env -f deploy/docker-compose.yml exec api python manage.py check
+docker compose --env-file .env -f deploy/docker-compose.yml exec api python manage.py migrate
+
+curl -s -X POST http://localhost:8000/api/chat/ \
+  -H 'Content-Type: application/json' \
+  -d '{"message": "Has he worked with AWS?", "page_language": "en"}'
 ```
 
-The API listens on port 8000. To run the checks CI runs, with Python 3.12:
+This starts the API, PostgreSQL with pgvector, Redis and the scheduled jobs. The production setup adds nginx on top
+of the same Compose file ([host runbook](docs/runbook-production-host.md)).
+
+To run the checks CI runs, against a throwaway PostgreSQL with pgvector:
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
+docker run -d --name pa-test-db -p 5432:5432 \
+  -e POSTGRES_USER=assistant -e POSTGRES_DB=assistant -e POSTGRES_PASSWORD=local-only \
+  pgvector/pgvector:0.8.7-pg18
+
+python3.12 -m venv venv
+source venv/bin/activate
 pip install -r requirements-dev.txt
 pre-commit install  # ruff and gitleaks before every commit
-pre-commit run --all-files
-lint-imports        # the core depends on nothing outside it (AD-1)
-pytest              # needs DJANGO_SECRET_KEY and DATABASE_URL, from .env or the environment
+
+export DJANGO_SECRET_KEY=local-only
+export DATABASE_URL=postgres://assistant:local-only@localhost:5432/assistant
+lint-imports                                      # the layers point inward
+python manage.py makemigrations --check --dry-run # every model change has its migration
+pytest
 ```
 
-The tests need a PostgreSQL where the `DATABASE_URL` user can create a test database. Compose does not publish its
-database port, so for the tests run one of your own, for example
-`docker run -d -p 5432:5432 -e POSTGRES_USER=assistant -e POSTGRES_PASSWORD=<any> pgvector/pgvector:0.8.7-pg18`
-with `DATABASE_URL=postgres://assistant:<any>@localhost:5432/assistant`.
-
-With `DJANGO_DEBUG=True`, conversations and messages can be browsed read-only in the Django admin at `/admin/`,
-after `python manage.py migrate` and `python manage.py createsuperuser`. The admin is not mounted otherwise.
+The tests use fakes for Claude and Voyage, so they make no paid calls.
 
 ## Content rules
 
@@ -136,6 +168,10 @@ gitleaks runs before every commit to keep keys out of the history, and CI
 ([`.github/workflows/checks.yml`](.github/workflows/checks.yml)) scans the whole history again on every push and pull
 request. The few values that are public on purpose, like certificate IDs on the CV, are listed in
 [`.gitleaks.toml`](.gitleaks.toml).
+
+Visitors' conversations are never in the repository. In production, the text of a message is erased after 90 days
+while its metrics are kept, backups expire after 14 days, and logs never hold what visitors wrote or their IP
+addresses.
 
 ## How this was built
 
