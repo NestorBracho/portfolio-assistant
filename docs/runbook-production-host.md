@@ -143,6 +143,7 @@ The production values that differ from the example:
 | `CORS_ALLOWED_ORIGINS` | `https://nestorbracho.com` (`www` redirects to it)                     |
 | `POSTGRES_PASSWORD`    | its own; changing it later needs the password changed in PostgreSQL too |
 | `ANTHROPIC_API_KEY`    | the production key                                                     |
+| `VOYAGE_API_KEY`       | the production Voyage AI key: every deploy embeds `knowledge/` with it and fails without it ([deploy runbook](runbook-deploy.md#the-first-deploy-of-phase-2-the-knowledge-index)) |
 | `API_IMAGE`            | written by every deploy ([deploy runbook](runbook-deploy.md)); unset, Compose builds from the checkout |
 | `ADMIN_ENABLED`        | `False`, or `True` while labelling ([runbook](runbook.md#labelling-conversations)) |
 

@@ -10,14 +10,24 @@
 #   3. pulls the image if it is not on the host yet;
 #   4. checks nginx's configuration with nginx -t, if it differs from what the running nginx reads;
 #   5. runs the migrations in a one-off container of the new image, while the running api keeps serving the old one;
+#  5b. runs ingest_knowledge in a one-off container of the new image, so the pgvector index matches the knowledge/ of
+#      <sha> (FR17, ADR 8). It writes in one transaction, so the running api keeps the previous index until it commits,
+#      and a failure leaves that index as it was. A commit from before story 5.2 (no assistant/persistence/ingestion.py,
+#      so its image has no real ingestion and its code ignores the index) skips this step and leaves the index as it is,
+#      so a rollback to phase 1 still works;
 #   6. writes API_IMAGE=<image> to .env, so later manual Compose commands (the kill switch) keep this image;
 #   7. starts what changed (the api and cron services, whose image is <image>) and waits for every healthcheck,
 #      removing services the checkout's Compose files no longer define (a rollback to before cron stops it), then
 #      recreates nginx if its configuration changed;
 #   8. checks that the api and cron containers run <image> and that /healthz answers 200 through nginx.
 # Any failure stops the script with a non-zero status. A failure before step 6 (a pull, the Compose files, nginx -t,
-# a migration) puts the checkout back at the commit it was at, so the host is as it was: the old image serving, .env
-# untouched. From step 6 on nothing is undone: a rollback is a deploy of an earlier SHA (docs/runbook-deploy.md).
+# a migration, the ingestion) puts the checkout back at the commit it was at, so the host is as it was: the old image
+# serving, .env untouched. Like a migration, a successful ingestion is not undone. From step 6 on nothing is undone: a
+# rollback is a deploy of an earlier SHA (docs/runbook-deploy.md).
+#
+# DEPLOY_INGESTION chooses step 5b: unset or empty, the real ingestion (it needs VOYAGE_API_KEY in .env); 'dry-run',
+# ingest_knowledge --dry-run, which reads only the files. Only CI's smoke deploy sets it, having no key; any other
+# value is refused before anything changes.
 #
 # GitHub Actions runs this script through AWS Systems Manager on the host, and in CI's smoke test, where the
 # checkout is already at <sha> and the image already loaded, so steps 2 and 3 do nothing. It never prints .env or an
@@ -46,6 +56,13 @@ sha="$2"
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "the SHA must be 40 lowercase hex characters"
 [[ "$image" =~ ^[a-z0-9][a-z0-9._/-]*:[0-9a-f]{40}$ ]] || fail "the image must be <registry>/<name>:<sha>"
 [ "${image##*:}" = "$sha" ] || fail "the image tag must be the SHA being deployed"
+
+# The deploy never skips the real ingestion silently: an unknown value is a mistake, not a way to turn it off
+ingestion="${DEPLOY_INGESTION:-}"
+case "$ingestion" in
+    '' | dry-run) ;;
+    *) fail "DEPLOY_INGESTION must be unset or 'dry-run'" ;;
+esac
 
 [ -f deploy/docker-compose.prod.yml ] || fail "run this from the repository root"
 [ -f .env ] || fail "no .env in the repository root (docs/runbook-production-host.md, section 6)"
@@ -110,6 +127,18 @@ fi
 
 log "migrating"
 compose run --rm api python manage.py migrate --noinput
+
+# --- The index, from the new image's knowledge/ (FR17); the running api keeps the previous one until it commits ---
+
+if [ ! -f assistant/persistence/ingestion.py ]; then
+    log "commit $sha predates the ingestion (story 5.2): the index is left as it is"
+elif [ "$ingestion" = dry-run ]; then
+    log "listing knowledge/ only (DEPLOY_INGESTION=dry-run): nothing is embedded"
+    compose run --rm api python manage.py ingest_knowledge --dry-run || fail "the ingestion's dry run failed"
+else
+    log "ingesting knowledge/"
+    compose run --rm api python manage.py ingest_knowledge || fail "the ingestion failed; the index is as it was"
+fi
 
 # --- .env names the image being deployed, from now on ---
 
