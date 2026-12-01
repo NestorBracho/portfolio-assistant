@@ -180,6 +180,16 @@ threshold before recording, never after.
 Paste the whole output of `baseline_report`, header included, as printed. It holds no text, no note and no id; if it
 ever does, leave that line out and note it as a bug.
 
+Since story 7.1 the report ends with a sixth section, **Retrieval, answered messages only**, so a phase 2 run of the
+same command can be compared with this record line by line. It counts the answered messages retrieval recorded, the
+share of them with a cited source and the share degraded (by kind), and the index and prompt versions that answered.
+Phase 1 answers never ran retrieval, so in a phase 1 range it prints `recorded by retrieval: 0` and `n/a` for the cited,
+degraded and index lines, and counts only the prompt versions. The section mixes two denominators: the `with a cited
+source` and `degraded` lines are shares of `recorded by retrieval`, while the `index` and `prompt` lines are shares of
+all answered messages (`none` means no index or prompt was recorded, which includes phase 1 answers and turns degraded
+before an index was read). Paste it as printed, like every other section: none of its lines is a blank in [The
+figures](#the-figures), and the five sections above it are unchanged.
+
 ```text
 
 ```
