@@ -37,7 +37,7 @@ as a pipeline of stages. Each phase of the brief adds stages, turn fields or ada
 | Core | `assistant/core/` | The turn, the stages, the runner, the ports, pricing, the static-message catalog, the confidential-term matcher (from phase 3). No Django, no provider SDKs |
 | Driven adapters | `assistant/adapters/` | Implementations of the ports: the Claude model, the Django-backed store, the knowledge source (the log in phase 1, retrieval over pgvector from phase 2), the clock |
 | Driving adapter | `assistant/api/` | DRF views, serializers, throttling |
-| Persistence | `assistant/persistence/` | The Django app: ORM models (the knowledge chunks among them), migrations, admin, management commands (ingestion and the retrieval measurement among them), and the clients of external services they use: S3 (`backup_storage`) and Voyage AI embeddings (`voyage_embeddings`, which the `pgvector_knowledge` adapter imports too) |
+| Persistence | `assistant/persistence/` | The Django app: ORM models (the knowledge chunks among them), migrations, admin, management commands (ingestion and the retrieval measurement among them), the clients of external services they use: S3 (`backup_storage`) and Voyage AI embeddings (`voyage_embeddings`), and the knowledge search (`knowledge_search`, an exact cosine scan over the chunks); the `pgvector_knowledge` adapter imports the last two |
 | Prompt | `assistant/prompts/` | Clio's system prompt template, with its manual version |
 | Knowledge | `knowledge/` | The knowledge base in Markdown: the log, which is the core from phase 2 (FR14), and the indexed files (FR13) |
 | Evaluations | `evals/` | A Django app outside `assistant`: the cases (FR26) and the retrieval set (FR24), the thresholds, the checkers, the scoring, the judge client and the `run_evals` command (from phase 3) |
@@ -225,7 +225,10 @@ flowchart LR
   with no Django and no network, so it is tested offline and the dry run uses it. A chunk's id is its file and the slug
   of its heading path; its content hash decides whether it is embedded again. A run is one transaction. The index
   version hashes every chunk id and content hash plus the embedding model, and the retrieval adapter reports it with
-  each `Knowledge`.
+  each `Knowledge`. One search reads the index: `persistence/knowledge_search.search(vector, k)`, an exact scan ordered
+  by cosine distance, beside the model it queries (not in the adapters, as story 5.3 of the phase 2 epics first
+  said). `evaluate_retrieval` measures it and the `pgvector_knowledge`
+  adapter (story 6.1) imports it, so what is measured is what answers.
 
 ### AD-19 — Retrieval degrades to the core, never to an error [ADOPTED]
 
@@ -437,6 +440,7 @@ assistant/
   adapters/      # anthropic_model, django_store, file_knowledge, pgvector_knowledge, system_clock
   api/           # views, serializers, throttling
   persistence/   # models, migrations, admin, backup_storage, voyage_embeddings, knowledge_files, ingestion,
+                 #   knowledge_search, retrieval_set, retrieval_scoring,
                  #   management/commands (purge_texts, backup, restore_check,
                  #   ingest_knowledge, evaluate_retrieval)
   prompts/       # clio.md, with its manual version

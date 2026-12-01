@@ -45,6 +45,24 @@ def index_version(chunks, model):
     return hashlib.sha256('\n'.join([*lines, model]).encode()).hexdigest()
 
 
+@dataclass(frozen=True)
+class _StoredChunk:
+    id: str
+    hash: str
+
+
+def stored_index_version():
+    """The index version of the rows in the table, computed by `index_version` as for the chunks that produced them;
+    None when the table is empty. Raises `ValueError` when the rows were embedded with more than one model."""
+    rows = list(KnowledgeChunk.objects.values_list('id', 'content_hash', 'embedding_model'))
+    if not rows:
+        return None
+    models = sorted({model for _, _, model in rows})
+    if len(models) > 1:
+        raise ValueError(f'the index holds rows embedded with several models: {", ".join(models)}')
+    return index_version([_StoredChunk(row_id, row_hash) for row_id, row_hash, _ in rows], models[0])
+
+
 def embedding_input(chunk):
     """What is embedded for a chunk: its title, a blank line and its text, as its token estimate counts them."""
     return f'{chunk.title}\n\n{chunk.text}'

@@ -1,0 +1,286 @@
+# The retrieval set (FR24, ADR 8): questions a visitor could ask, each labelled with the chunks of knowledge/ that
+# answer it. `manage.py evaluate_retrieval` scores search on it (recall@k and mean reciprocal rank for k = 3, 5, 8),
+# and phase 3's evaluation runner reuses it. Nestor writes or reviews every case. The repository is public: no visitor
+# text, names or personal data, and the brief's content rules apply to every question.
+#
+# Format: a top-level `cases` list. Each case has:
+#   id        unique kebab-case slug, prefixed with its language (es- or en-)
+#   question  the question as a visitor would type it
+#   language  es | en (the search does not filter by language)
+#   expected  ids of the chunks that answer it, as `ingest_knowledge --dry-run` lists them; a hit is any one of them
+#             in the top k. Empty ([]) for a question the knowledge base cannot answer: those cases are left out of
+#             recall and MRR, and their top similarity is printed instead.
+# Reserved for phase 3, accepted and ignored for now: `category`, `criteria`. Any other key fails the load.
+# A CI test fails when an expected id is not one the chunking produces from knowledge/, so renaming a heading cannot
+# silently break this file. A comment above each case says where its answer is.
+
+cases:
+
+  # ---------------------------------------------------------------- ES
+
+  # "Stack: Python, Django, ... PostgreSQL, CouchDB, Celery, Redis, HTMX, Mapbox"
+  - id: es-stack-portal-desarrollo-local
+    question: "¿Qué tecnologías usó en el portal de desarrollo local del Banco Mundial?"
+    language: es
+    expected:
+      - home-cases/caso-1-portal-de-desarrollo-local/es
+      - home-cases/caso-1-portal-de-desarrollo-local/en
+
+  # "La app funciona sin conexión: cada visita se guarda en el teléfono"
+  - id: es-app-monitoreo-sin-cobertura
+    question: "¿Cómo funciona la app de monitoreo cuando no hay cobertura?"
+    language: es
+    expected:
+      - home-cases/caso-2-app-movil-de-monitoreo-participativo/es
+      - home-cases/caso-2-app-movil-de-monitoreo-participativo/en
+
+  # "Las cinco primeras épicas, 19 historias, se implementaron en dos semanas."
+  - id: es-crm-cuanto-tardo
+    question: "¿Cuánto tardó en construir el CRM de media estancia?"
+    language: es
+    expected:
+      - home-cases/caso-4-crm-de-media-estancia/es
+      - home-cases/caso-4-crm-de-media-estancia/en
+
+  # "una única máquina virtual gratuita, detrás de Cloudflare"
+  - id: es-este-sitio-alojamiento
+    question: "¿Dónde está alojada esta web y cuánto cuesta mantenerla?"
+    language: es
+    expected:
+      - home-cases/caso-7-este-sitio/es
+      - home-cases/caso-7-este-sitio/en
+
+  # "También está abierto a puestos a jornada completa"
+  - id: es-jornada-completa
+    question: "¿Nestor aceptaría un puesto fijo a jornada completa?"
+    language: es
+    expected:
+      - profile/disponibilidad
+
+  # "No publica tarifas ni plazos fijos: ... se hablan directamente con Nestor"
+  - id: es-tarifas
+    question: "¿Cuánto cobra por un proyecto?"
+    language: es
+    expected:
+      - profile/disponibilidad
+
+  # "Clio es la asistente de IA de nestorbracho.com."
+  - id: es-que-es-clio
+    question: "¿Qué es Clio?"
+    language: es
+    expected:
+      - profile/sobre-clio
+
+  # "un agente planifica, otro implementa y otro revisa"
+  - id: es-como-trabaja-con-agentes
+    question: "¿Cómo trabajas con agentes de IA? ¿Revisas tú el código?"
+    language: es
+    expected:
+      - profile/como-trabaja
+      - cv-content/es/ia-generativa-y-agentes
+      - cv-content/en/generative-ai-and-agents
+
+  # "Master AI Spec-Driven Development with BMAD Method · Udemy · jun 2026"
+  - id: es-certificaciones
+    question: "¿Tiene alguna certificación?"
+    language: es
+    expected:
+      - cv-content/es/certificaciones
+      - cv-content/en/certifications
+
+  # "Estudios de Ingeniería de Sistemas · Universidad Metropolitana, Caracas"
+  - id: es-formacion
+    question: "¿Qué estudió Nestor y dónde?"
+    language: es
+    expected:
+      - cv-content/es/formacion
+      - cv-content/en/education
+
+  # "Integración con sensores y registradores de datos de terceros"
+  - id: es-filtracion-aire
+    question: "¿Qué hizo en la plataforma de análisis de filtración de aire industrial?"
+    language: es
+    expected:
+      - gitlab-experience/proyectos-destacados/plataforma-saas-de-analisis-de-filtracion-de-aire-industrial-20192024
+      - cv-content/es/experiencia-profesional-part-3
+      - cv-content/en/professional-experience-part-3
+
+  # "Git flow con merge requests ... promoción por entornos"
+  - id: es-gitlab-flujo-ci
+    question: "¿Qué flujo de ramas y de CI usaba en GitLab?"
+    language: es
+    expected:
+      - gitlab-experience/practicas-de-trabajo
+
+  # "API con Django REST Framework, login con Google, MySQL y app móvil en Flutter"
+  - id: es-flutter
+    question: "¿Ha hecho apps móviles con Flutter?"
+    language: es
+    expected:
+      - gitlab-experience/proyectos-destacados/sistema-de-credito-para-maquinas-de-cafe-2018
+      - gitlab-experience/tecnologias-que-aparecen-en-estos-repositorios
+
+  # "registro y perfiles de beneficiarios con generación de códigos QR"
+  - id: es-codigos-qr-banco-mundial
+    question: "Vi que hizo algo con códigos QR para el Banco Mundial, ¿de qué se trataba?"
+    language: es
+    expected:
+      - gitlab-experience/proyectos-destacados/plataforma-de-registro-de-beneficiarios-con-codigos-qr-freelance-para-el-banco-mundial-20222023
+
+  # "Gestión de operaciones, contratos, liquidaciones y movimientos de fondos"
+  - id: es-experiencia-fintech
+    question: "¿Tiene experiencia en proyectos financieros, tipo inversiones o cambio de divisas?"
+    language: es
+    expected:
+      - gitlab-experience/proyectos-destacados/plataforma-de-gestion-de-inversiones-proyecto-propio-20212022
+      - gitlab-experience/proyectos-destacados/plataforma-de-solicitudes-de-cambio-de-divisas-2020
+
+  # UNANSWERABLE. Kubernetes is in no file; the skills chunks (Docker, ECS) will rank close: a hard negative.
+  - id: es-kubernetes
+    question: "¿Tiene experiencia con Kubernetes?"
+    language: es
+    expected: []
+
+  # UNANSWERABLE. No working hours, time zone or reply time anywhere.
+  # Only "Contacto, línea: I reply in Spanish or English" exists, in the
+  # excluded home-texts section, and it is about language, not speed.
+  - id: es-horario-y-respuesta
+    question: "¿En qué horario trabaja y en cuánto tiempo suele responder?"
+    language: es
+    expected: []
+
+  # ---------------------------------------------------------------- EN
+
+  # "Title: e3-django-dynamic-forms" / "Published on PyPI under the MIT license"
+  - id: en-what-is-e3-django-dynamic-forms
+    question: "What is e3-django-dynamic-forms, and is it open source?"
+    language: en
+    expected:
+      - home-cases/caso-3-e3-django-dynamic-forms/en
+      - home-cases/caso-3-e3-django-dynamic-forms/es
+
+  # "Cuenta de GitLab activa desde junio de 2016. Unos 44 repositorios"
+  - id: en-gitlab-history
+    question: "How long has he been coding on GitLab, and how much is there?"
+    language: en
+    expected:
+      - gitlab-experience
+
+  # "WhatsApp conversation from the lead's record: templates, sending, inbound replies"
+  - id: en-crm-whatsapp
+    question: "Did the mid-term rental CRM also integrate with WhatsApp?"
+    language: en
+    expected:
+      - home-cases/caso-4-crm-de-media-estancia/en
+      - home-cases/caso-4-crm-de-media-estancia/es
+      - cv-content/en/professional-experience
+      - cv-content/es/experiencia-profesional
+
+  # "Spanish (native) · English (B2, upper intermediate)"
+  - id: en-languages
+    question: "Does Nestor speak English well enough for client calls?"
+    language: en
+    expected:
+      - cv-content/en/languages
+      - cv-content/es/idiomas
+
+  # "AWS (EC2, ECS, RDS, Lambda, Elastic Beanstalk, S3, SQS, CloudFront"
+  - id: en-aws-services
+    question: "Which AWS services has he used?"
+    language: en
+    expected:
+      - cv-content/en/technical-skills
+      - cv-content/es/habilidades-tecnicas
+
+  # "Senior software engineer with more than ... years building web platforms"
+  - id: en-who-is-nestor
+    question: "Who is Nestor, in a nutshell?"
+    language: en
+    expected:
+      - cv-content/en/summary
+      - cv-content/es/perfil
+
+  # "LLMs in production: model integration through APIs (OpenAI)"
+  - id: en-llms-in-production
+    question: "Has he actually shipped LLM features to production?"
+    language: en
+    expected:
+      - cv-content/en/generative-ai-and-agents
+      - cv-content/es/ia-generativa-y-agentes
+      - cv-content/en/professional-experience
+      - cv-content/es/experiencia-profesional
+
+  # "Arquitectura de backend ... Producto de principio a fin ... IA en productos"
+  - id: en-services-offered
+    question: "What can you help my startup with?"
+    language: en
+    expected:
+      - profile/que-ofrece
+
+  # "Modalidad: remoto o híbrido, desde Madrid."
+  - id: en-remote-or-onsite
+    question: "Where is he based, and does he work remotely?"
+    language: en
+    expected:
+      - profile/disponibilidad
+
+  # "CV: /es/cv/ (también en PDF desde esa página)"
+  - id: en-cv-pdf
+    question: "Where can I download his CV as a PDF?"
+    language: en
+    expected:
+      - profile/secciones-del-sitio
+
+  # "Built new features and maintained the Django codebase of Nokia's Zina"
+  - id: en-nokia
+    question: "What did he work on for Nokia?"
+    language: en
+    expected:
+      - cv-content/en/professional-experience-part-3
+      - cv-content/es/experiencia-profesional-part-3
+
+  # "Designed and built Selia's full payment platform and B2B platform"
+  # (Caso 5 Selia is excluded from the index; the CV covers it.)
+  - id: en-selia-payments
+    question: "What did he build at Selia?"
+    language: en
+    expected:
+      - cv-content/en/professional-experience-part-2
+      - cv-content/es/experiencia-profesional-part-2
+
+  # "goods receiving, per-client stock visibility, self-service delivery requests"
+  # (Caso 6 WMS is excluded from the index; the CV covers it. Client unnamed.)
+  - id: en-warehouse-system
+    question: "Tell me about the warehouse management system he built."
+    language: en
+    expected:
+      - cv-content/en/professional-experience
+      - cv-content/es/experiencia-profesional
+
+  # "platos, menús, pedidos y cola de cocina, con roles de administrador"
+  - id: en-point-of-sale
+    question: "Has he ever built an ordering or point-of-sale system?"
+    language: en
+    expected:
+      - gitlab-experience/proyectos-destacados/sistema-de-pedidos-y-punto-de-venta-para-food-trucks-2019
+
+  # "Formador en el programa interno de onboarding de desarrolladores"
+  - id: en-mentoring-juniors
+    question: "Has he mentored or trained junior developers?"
+    language: en
+    expected:
+      - gitlab-experience/proyectos-destacados/formacion-de-nuevos-programadores-en-turpial-development-20172018
+
+  # UNANSWERABLE. Searched for talk/conference/speaker/ponencia/charla:
+  # only "Africa's Talking" and "Let's talk" (excluded home texts) match.
+  - id: en-conference-talks
+    question: "Has Nestor spoken at conferences or given public talks?"
+    language: en
+    expected: []
+
+  # UNANSWERABLE. Searched for testimonial/reference/recomendación:
+  # no client testimonials or references in any file.
+  - id: en-client-testimonials
+    question: "Can you share testimonials or references from past clients?"
+    language: en
+    expected: []

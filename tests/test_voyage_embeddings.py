@@ -74,6 +74,16 @@ def test_a_query_is_embedded_as_a_query():
     assert stub.bodies()[0]['input_type'] == 'query'
 
 
+def test_several_queries_go_in_one_call_as_queries():
+    stub = Stub(tokens=9)
+
+    vectors, usage = client_for(stub).embed_queries(['¿Uno?', 'Two?', 'Three?'])
+
+    assert vectors == [[0.0] * DIMENSIONS, [1.0] * DIMENSIONS, [2.0] * DIMENSIONS]
+    assert usage.input_tokens == 9
+    assert [(body['input_type'], body['input']) for body in stub.bodies()] == [('query', ['¿Uno?', 'Two?', 'Three?'])]
+
+
 def test_more_than_128_texts_go_in_batches_with_one_usage():
     stub = Stub(tokens=10)
 

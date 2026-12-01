@@ -5,7 +5,7 @@ imports it from here as `backup_storage` is imported for S3. No `voyageai` SDK: 
 with `httpx2`, 5 seconds per attempt and a single retry on a timeout, a connection error, a 429 or a 5xx. Each call
 returns the vectors and one `Usage` (tokens as input, zero output, stop reason `embedding`), never a cost.
 
-`tests/fakes.py` has `FakeEmbeddings`, with the same two methods; no test reaches the network.
+`tests/fakes.py` has `FakeEmbeddings`, with the same methods; no test reaches the network.
 """
 
 import time
@@ -62,6 +62,11 @@ class VoyageEmbeddings:
         """The vector of one question, embedded as a query (story 6.1)."""
         vectors, usage = self._embed([text], 'query')
         return vectors[0], usage
+
+    def embed_queries(self, texts) -> tuple[list[list[float]], Usage]:
+        """The vectors of several questions, in order, embedded as queries in batches of up to 128 per call (story
+        5.3's evaluation); one `Usage` for every batch."""
+        return self._embed(list(texts), 'query')
 
     def _embed(self, texts, input_type):
         vectors, tokens = [], 0
