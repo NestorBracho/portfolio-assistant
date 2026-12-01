@@ -86,5 +86,25 @@ knowledge was degraded.
 
 ## *k*, as measured
 
-*To be filled from `evaluate_retrieval`: recall@3, recall@5, recall@8, the mean reciprocal rank for each, the date
-and the index version, and the chosen value with one line of why.*
+Measured on 2026-12-01 (UTC) with `evaluate_retrieval`, against index version
+`75a665401c121f7c6a50876d94f4824f51bb6f87f69322ebca8f42ca001e9b0d`: 40 chunks embedded with `voyage-4` by
+`ingest_knowledge` from commit `7ab508b`, locally, since phase 2 is not deployed yet. The core (`knowledge/log.md`)
+is in every prompt and not indexed, so the retrieval set leaves out the questions it answers: 24 answerable cases and
+4 unanswerable ones.
+
+| *k* | recall@*k* | MRR@*k* |
+|-----|------------|---------|
+| 3   | 1.000      | 1.000   |
+| 5   | 1.000      | 1.000   |
+| 8   | 1.000      | 1.000   |
+
+**Chosen: *k* = 5, unchanged.** Every answerable case finds an expected chunk at rank 1, so the set cannot separate
+the three values; five keeps a margin for questions phrased outside the set or answered by several sections, and five
+short sections cost little in the prompt. An earlier run on commit `0601aca`, before the core's copies left the index,
+had two cases at ranks 2 and 3 (recall 1.000 and MRR 0.961 at every *k*).
+
+**Known misses.** None: every answerable case has an expected chunk in the top 8.
+
+The similarities overlap: the four unanswerable cases have top similarities between 0.191 and 0.416, while answerable
+cases go as low as 0.157 (`en-who-is-nestor`) and 0.182 (`en-selia-payments`). A similarity threshold could not tell
+them apart, so whether Clio says "not in the log" stays with the model and is measured by phase 3's evaluation.
