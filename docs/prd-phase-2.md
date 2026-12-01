@@ -48,7 +48,7 @@ whatever it shows, including a result where retrieval does not beat the log.
 | Who generates the vectors | Voyage AI, `voyage-4` (multilingual), a new external provider with its own key | ADR 8 |
 | How the base is split | One chunk per Markdown section, Spanish and English as separate chunks, idempotent by content hash | FR15, FR16, ADR 8 |
 | How citations reach the visitor | A structured `sources` field in the API response, validated against what was retrieved; the widget shows it | FR21, FR22 |
-| How retrieval is measured | A hand-labelled retrieval set with recall@k, plus the ten bad answers of the phase 1 baseline, before and after | FR24, FR25 |
+| How retrieval is measured | A hand-labelled retrieval set with recall@k, plus one question set answered offline by phase 1 and phase 2 | FR24, FR25 |
 
 ## 4. Phase 2 scope
 
@@ -118,10 +118,11 @@ Requirements continue phase 1's numbering, so the spine can bind both phases wit
   every case. `manage.py evaluate_retrieval` prints recall@k and the mean reciprocal rank for *k* = 3, 5 and 8 against
   the current index, calling only the embedding provider. *k* is settled from its output and recorded in ADR 8. The
   file's format is chosen so phase 3 can take it over.
-- **FR25** `docs/results-phase-2.md` records the phase's before and after: the retrieval figures (FR24); each of the
-  ten bad answers from the phase 1 baseline asked again and judged by hand (correct, "not in the log" with the contact
-  link, or still wrong); and latency p50 and p95 and the average cost per conversation in production, from
-  `baseline_report` over a range after the deploy, beside the phase 1 figures.
+- **FR25** `docs/results-phase-2.md` records the phase's before and after: the retrieval figures (FR24); the ten bad
+  answers of phase 1's offline run, as phase 2 answered the same questions, judged by hand (correct, "not in the log"
+  with the contact link, or still wrong); latency p50 and p95, cost per conversation and the cut-off share of both
+  offline runs; and phase 2's first production range from `baseline_report`, recorded as the first real-traffic
+  baseline. Phase 1 was never deployed, so its side is measured offline (amended 2026-12-01).
 
 **Out of scope for phase 2**
 
@@ -134,8 +135,8 @@ Requirements continue phase 1's numbering, so the spine can bind both phases wit
 
 - Deployed, with retrieval answering in production and the ingestion run by the deploy.
 - The ingestion is idempotent: a test proves it, and a second run in production prints every chunk as unchanged.
-- The ten bad answers of the phase 1 baseline are answered correctly or with "not in the log" and the contact link.
-  If the baseline holds fewer than ten, those it holds.
+- The ten bad answers of phase 1's offline run are answered correctly or with "not in the log" and the contact link.
+  If the run holds fewer than ten, those it holds.
 - recall@k is recorded, *k* is chosen, and ADR 8 records the chunking, the embedding model and *k* (brief section 5).
 - `docs/results-phase-2.md` is recorded.
 
@@ -143,18 +144,18 @@ Requirements continue phase 1's numbering, so the spine can bind both phases wit
 
 | Metric | Before | After |
 | --- | --- | --- |
-| Bad answers of the baseline answered correctly or with "not in the log" | 0 of ten (phase 1 baseline) | *n* of ten |
+| Bad answers of phase 1's offline run answered correctly or with "not in the log" | 0 of ten (phase 1, offline) | *n* of ten (phase 2, same run) |
 | recall@k and mean reciprocal rank on the retrieval set | none | for *k* = 3, 5, 8 |
-| Latency p50 and p95 of answered messages | phase 1 baseline | phase 2 range |
-| Average cost per conversation | phase 1 baseline | phase 2 range |
+| Latency p50 and p95 of answered messages | phase 1, offline | phase 2, offline; and its first production range |
+| Average cost per conversation | phase 1, offline | phase 2, offline; and its first production range |
+| Share of recruiter and client conversations | none (phase 1 was never deployed) | phase 2's first production range |
 | Share of answers with at least one source, and of degraded turns | none | phase 2 range |
 
 ## 7. Dependencies and risks
 
-- **The phase 1 baseline is still a template.** Its production tasks are pending on Nestor, and FR25 and the
-  definition of done compare against it. Only the closing story waits for it; everything else can be built and
-  deployed before it is recorded. Recording it **before** phase 2 is deployed matters: once the new prompt answers,
-  phase 1 traffic cannot be measured again.
+- **Phase 1 was never deployed.** Its baseline is an offline run: one question set answered locally by phase 1's
+  last commit and by phase 2 (amended 2026-12-01). It needs no production, so it can be recorded before or after
+  phase 2's deploy; the visitor-type shares wait for phase 2's traffic.
 - **The widget** (FR22) is a change in the site's repository.
 - **Nestor's content work** comes before ingestion: shrinking the log to the core, the front matter of each file, the
   FAQ file, updating "Sobre Clio" (it says phase 1), and writing or reviewing the retrieval set.

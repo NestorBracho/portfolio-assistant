@@ -135,6 +135,11 @@ Baseline metrics to record:
   shows little evidence that recruiters use chats like this one, so this is the first check on the thesis.
 - Ten questions answered badly or with invented content, annotated by hand. They feed phase 2 and the evaluations.
 
+**Amended 2026-12-01.** Phase 1 was not deployed on its own: phase 2 is the first version in production. These
+metrics are measured offline instead, on a question set answered by phase 1's last commit and by phase 2 (phase 2,
+story 7.3), and the visitor-type shares wait for phase 2's traffic. The production items of the definition of done
+move to phase 2's deploy.
+
 ## 6. Lead criteria (recorded now, built in phase 4)
 
 When a visitor meets every **required** item, Clio offers a booking link with time slots that Nestor controls, and

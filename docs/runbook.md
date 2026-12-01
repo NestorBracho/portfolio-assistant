@@ -60,8 +60,9 @@ the command above does, gives the process the new value.
 
 ## Labelling conversations
 
-The phase 1 baseline needs to know who the visitors were and which answers were wrong (Epic 4, NFR7). Both are set
-by hand in the Django admin: each conversation gets a visitor type (`recruiter`, `client`, `curious`, `other`,
+The baselines need to know who the visitors were and which answers were wrong (Epic 4, NFR7): production's from
+phase 2 on, and phase 1's offline run, which flags answers in a local database the same way. Both are set by hand in
+the Django admin: each conversation gets a visitor type (`recruiter`, `client`, `curious`, `other`,
 `unlabelled` until set), and each message a bad-answer flag with a short note. Nothing else can be changed there, and
 nothing can be added or deleted.
 

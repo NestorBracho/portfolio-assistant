@@ -61,10 +61,10 @@ chunks that answer each, including questions the base cannot answer. Nestor writ
 `manage.py evaluate_retrieval` prints recall@k and mean reciprocal rank for *k* = 3, 5, 8 against the current index,
 calling only the embedding provider. *k* is settled from it and recorded in ADR 8. The format lets phase 3 take it
 over.
-FR25: `docs/results-phase-2.md` records the before and after: the retrieval figures; each of the ten bad answers of the
-phase 1 baseline asked again and judged by hand (correct, "not in the log" with the contact link, or still wrong);
-latency p50/p95 and average cost per conversation from `baseline_report` over a range after the deploy, beside the
-phase 1 figures.
+FR25: `docs/results-phase-2.md` records the before and after: the retrieval figures; the ten bad answers of phase 1's
+offline run as phase 2 answered the same questions, judged by hand (correct, "not in the log" with the contact link,
+or still wrong); latency p50/p95, cost per conversation and the cut-off share of both offline runs; and phase 2's
+first production range from `baseline_report`, recorded as the first real-traffic baseline.
 
 ### NonFunctional Requirements
 
@@ -84,8 +84,8 @@ added latency is measured, not assumed (FR25).
 NFR8 (reliability): a provider outage degrades answers to the core; it never turns a question into a 503 (AD-19).
 NFR9 (traceability): every message can be traced to its prompt version, its core (prompt hash), its index version and
 the chunks it retrieved and cited (AD-8).
-NFR10 (measurability): retrieval is measured offline on a labelled set and in production against the phase 1 baseline;
-results are recorded whatever they show.
+NFR10 (measurability): retrieval is measured offline on a labelled set, against phase 1 on one question set answered
+offline by both phases, and in production from the deploy on; results are recorded whatever they show.
 
 ### Additional Requirements
 
@@ -127,10 +127,10 @@ From the architecture spine (AD-1 to AD-20), ADR 8 and the PRD's dependencies:
 - Nestor's content work (preconditions, not code): the core carved from the log, front matter on each file, `faq.md`,
   "Sobre Clio" updated (it says phase 1), the retrieval set written or reviewed, and the `--dry-run` listing reviewed.
 - Dependencies outside the repository: a Voyage AI account and key (in `.env` on the instance and as a CI secret only
-  where retrieval is measured); the widget's sources (site repository); the phase 1 baseline recorded **before** phase
-  2 is deployed, since phase 1 traffic cannot be measured once the new prompt answers.
+  where retrieval is measured); the widget's sources (site repository). Phase 1 was
+  never deployed, so its baseline is an offline run (story 7.3), which needs no production.
 - Definition of done (not FRs): deployed with ingestion in the deploy; idempotency proven by a test and by a second run
-  in production; the ten baseline cases answered correctly or with "not in the log"; recall@k recorded, *k* chosen and
+  in production; the ten cases of phase 1's offline run answered correctly or with "not in the log"; recall@k recorded, *k* chosen and
   ADR 8 completed; `docs/results-phase-2.md` recorded.
 
 ### UX Design Requirements
@@ -200,16 +200,16 @@ FR25: Epic 7 - `docs/results-phase-2.md`, the before and after
 | --- | --- |
 | Deployed, with the ingestion in the deploy | 6.3, 6.5 |
 | Idempotency proven by a test and by a second run in production | 5.2, 6.3 |
-| The ten baseline cases answered correctly or with "not in the log" | 7.3 |
+| The ten cases of phase 1's offline run answered correctly or with "not in the log" | 7.3, 7.4 |
 | recall@k recorded, *k* chosen, ADR 8 completed | 5.3, 7.2 |
-| `docs/results-phase-2.md` recorded | 7.3 |
+| `docs/results-phase-2.md` recorded | 7.4 |
 | NFR1 persona under retrieval | 6.4 |
 | NFR2 content of everything indexed | 5.1, 6.4 |
 | NFR3 cost | 6.1 |
-| NFR4 latency | 5.2, 6.2, 7.3 |
+| NFR4 latency | 5.2, 6.2, 7.3, 7.4 |
 | NFR8 reliability | 6.2 |
 | NFR9 traceability | 6.1, 6.2, 6.5 |
-| NFR10 measurability | 5.3, 7.1, 7.2, 7.3 |
+| NFR10 measurability | 5.3, 7.1, 7.2, 7.3, 7.4 |
 
 ## Epic List
 
@@ -233,11 +233,12 @@ site's repository.
 
 ### Epic 7: Phase 2 closes with its before and after
 
-Nestor settles *k* from measurement, re-asks the ten bad answers of the phase 1 baseline, and records latency, cost
-and retrieval figures beside phase 1's, without visitor data entering the public repository.
+Nestor settles *k* from measurement, has phase 1 and phase 2 answer one question set offline (phase 1 was never
+deployed), and records latency, cost and quality for both, then phase 2's first production range, without visitor
+data entering the public repository.
 **FRs covered:** FR24 (closing), FR25
-**Depends on:** the phase 1 baseline recorded (`docs/baseline-phase-1.md`, pending on Nestor, ideally before Epic 6 is
-deployed) and real traffic after Epic 6.
+**Depends on:** Epic 6 merged for the offline run (story 7.3); story 7.4 also waits for phase 2's deploy and real
+traffic.
 
 ## Epic 5: Clio's knowledge base is indexed and measurable
 
@@ -441,8 +442,8 @@ index, and the failure is visible in the workflow's output
 **When** this story is done
 **Then** the deploy runbook says how to add `VOYAGE_API_KEY` to the instance's `.env` before the first phase 2 deploy,
 and what a degraded turn looks like in the admin
-**And** it reminds Nestor that the phase 1 baseline should be recorded before this deploy: from it on, retrieved
-sections reach the model, and phase 1's answers can no longer be measured
+**And** it notes that this deploy starts phase 2's first real-traffic range (phase 1 was never deployed; its
+baseline is measured offline, story 7.3)
 
 **Given** the first phase 2 deploy in production (Nestor's task, like phase 1's production tests)
 **When** Nestor runs `ingest_knowledge` again on the instance
@@ -521,8 +522,9 @@ cited ids, the index version and no degradation
 
 ## Epic 7: Phase 2 closes with its before and after
 
-Nestor settles *k* from measurement, re-asks the ten bad answers of the phase 1 baseline, and records latency, cost
-and retrieval figures beside phase 1's, without visitor data entering the public repository.
+Nestor settles *k* from measurement, has phase 1 and phase 2 answer one question set offline (phase 1 was never
+deployed), and records latency, cost and quality for both, then phase 2's first production range, without visitor
+data entering the public repository.
 
 ### Story 7.1: The report shows how retrieval behaves in production
 
@@ -561,7 +563,35 @@ noted in the ADR
 **Then** each such case is listed by its id in the ADR as a known miss, for phase 3 to turn into evaluation cases;
 retrieval is not tuned further in this phase
 
-### Story 7.3: The phase 2 results are recorded
+### Story 7.3: Phase 1 and phase 2 answer the same questions, offline
+
+As Nestor,
+I want phase 1 and phase 2 to answer one set of questions on my machine, measured the same way,
+So that phase 2 has a before to compare with, although phase 1 was never deployed.
+
+**Acceptance Criteria:**
+
+**Given** `evals/offline-questions.yaml`, about 30 questions Nestor writes or approves, in Spanish and English,
+covering phase 3's five categories (facts, off-topic, prompt injection, confidential data, contact), with no visitor
+text or personal data
+**When** the offline client sends each question, as a new one-turn conversation, to an API running locally
+**Then** it writes each answer, its reason and its message's prompt version to a file outside the repository, and
+never to the repository
+**And** it waits between requests so the local rate limit does not refuse them, or the procedure raises the limit for
+the run, and says which
+
+**Given** `docs/baseline-phase-1.md` rewritten as the record of an offline run
+**When** Nestor follows its procedure
+**Then** phase 1 runs from commit `7a58eea` (prompt `clio-v2`, the whole log) and phase 2 from `main` (`clio-v3`,
+retrieval over a fresh ingestion), each on an empty local database, with the same model and prices
+**And** `baseline_report` over each run's day prints the figures, copied as the template says
+**And** Nestor flags each bad or invented answer of the phase 1 run in the local admin; up to ten become the cases,
+paraphrased under the existing rules
+**And** the visitor-type shares are recorded as not measurable offline, and the streaming verdict is taken from the
+offline p95 with a note that the network is not production's
+**And** the file says it is an offline measurement, on which date, commits and index version
+
+### Story 7.4: The phase 2 results are recorded
 
 As Nestor,
 I want the before and after written down in the repository,
@@ -570,17 +600,19 @@ So that the case study and the CV entry quote only measured figures.
 **Acceptance Criteria:**
 
 **Given** `docs/results-phase-2.md`, written as a template with its procedure, as `docs/baseline-phase-1.md` was
-**When** Nestor records it (his task, after the phase 1 baseline is recorded and phase 2 has had enough traffic)
-**Then** it holds the range, the deployed image, the prompt and index versions, latency p50 and p95, the average cost
-per conversation, the retrieval figures of story 7.1, each copied from the report as printed, beside the phase 1
-figures from `docs/baseline-phase-1.md` (FR25)
+**When** Nestor records it (his task, after story 7.3's offline run and once phase 2 has had enough traffic)
+**Then** it holds the latency p50 and p95, cost per conversation and cut-off share of both offline runs of story 7.3
+side by side, copied from `docs/baseline-phase-1.md` as recorded (FR25)
+**And** phase 2's first production range: the range, the deployed image, the prompt and index versions, latency p50
+and p95, the average cost per conversation, the visitor-type shares and the retrieval figures of story 7.1, each
+copied from the report as printed, recorded as the first real-traffic baseline and not compared with the offline
+figures, since network and visitors differ
 **And** it links ADR 8's recall@k instead of copying it
 
-**Given** the ten bad answers recorded in the phase 1 baseline
-**When** Nestor asks each again against the deployed commit (locally with the same commit and index, so the test does
-not add to production's figures)
+**Given** the ten bad answers of phase 1's offline run (story 7.3)
+**When** Nestor reads how phase 2 answered the same questions in that run
 **Then** each is judged by hand as correct, "not in the log" with the contact link, or still wrong, with one line of
-why and the prompt and index versions; if the baseline holds fewer than ten, those it holds (definition of done)
+why and the prompt and index versions; if the run holds fewer than ten, those it holds (definition of done)
 **And** the cases keep the baseline's paraphrases and rules: no visitor text, names or personal data, brief section 3
 throughout
 
