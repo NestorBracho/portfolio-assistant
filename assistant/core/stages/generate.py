@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from string import Template
 
+from assistant.core import citations
 from assistant.core.ports import Clock, LanguageModel
 from assistant.core.turn import Continue, Turn
 
@@ -32,7 +33,8 @@ def render_datetime(now: datetime) -> str:
 
 class Generate:
     """Renders the system prompt for the turn, calls the model with the history and the question, and records the
-    answer, its usage, whether it was cut off, and the prompt that produced it."""
+    answer, its usage, whether it was cut off, and the prompt that produced it. The answer loses its citation
+    marker, and the retrieved sections it cites become `cited_source_ids` (story 6.5)."""
 
     def __init__(self, model: LanguageModel, clock: Clock, system_prompt: SystemPrompt):
         self._model = model
@@ -48,10 +50,13 @@ class Generate:
 
     def __call__(self, turn: Turn) -> Continue:
         completion = self._model.complete(self.render(turn), turn.history, turn.question)
+        answer, cited = citations.split(completion.text)
+        sections = () if turn.knowledge is None else turn.knowledge.sections
         return Continue(
             replace(
                 turn,
-                answer=completion.text,
+                answer=answer,
+                cited_source_ids=citations.cite(cited, sections),
                 usages=(*turn.usages, completion.usage),
                 cut_off=completion.usage.stop_reason == CUT_OFF_STOP_REASON,
                 prompt_version=self._system_prompt.version,

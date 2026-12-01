@@ -302,6 +302,37 @@ def test_a_turn_that_never_looked_for_knowledge_stores_null_degradation(store):
     assert (message.knowledge_degraded, message.knowledge_degraded_kind) == (None, None)
 
 
+def _answering_record(store, cited_source_ids):
+    turn = make_turn(store.open(None), answer='Backends.', cited_source_ids=cited_source_ids)
+    store.save(TurnRecord(turn=turn, reason=Reason.ANSWERED, answer=turn.answer, latency_ms=850, error_kind=None))
+    return Message.objects.get(pk=turn.message_id)
+
+
+def test_an_answer_stores_the_sections_it_cites_in_order(store):
+    assert _answering_record(store, ('case/b', 'cv/a')).cited_source_ids == ['case/b', 'cv/a']
+
+
+def test_an_answer_citing_nothing_stores_an_empty_list(store):
+    assert _answering_record(store, ()).cited_source_ids == []
+
+
+@pytest.mark.parametrize(
+    ('reason', 'answer', 'error_kind'),
+    [(Reason.DISABLED, 'Static.', None), (Reason.RATE_LIMITED, 'Static.', None), (Reason.ERROR, None, 'Boom')],
+)
+def test_a_turn_the_model_never_answered_stores_null_citations(store, reason, answer, error_kind):
+    message = save(store, store.open(None), reason=reason, answer=answer, error_kind=error_kind)
+
+    assert message.cited_source_ids is None
+
+
+def test_an_error_after_generate_wrote_an_answer_stores_null_citations(store):
+    turn = make_turn(store.open(None), answer=' ', cited_source_ids=('cv/a',))
+    store.save(TurnRecord(turn=turn, reason=Reason.ERROR, answer=None, latency_ms=850, error_kind='NoAnswerError'))
+
+    assert Message.objects.get(pk=turn.message_id).cited_source_ids is None
+
+
 class TestSpend:
     """`spend_eur` sums the messages of `[start, end)` (AD-7), counting unpriced tokens at the ceiling (story 2.2)."""
 

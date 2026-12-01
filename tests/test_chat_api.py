@@ -12,6 +12,7 @@ from django.test import Client
 from assistant.adapters.django_store import DjangoConversationStore
 from assistant.api.json_log import JsonFormatter
 from assistant.core.messages import message_for
+from assistant.core.ports import Section
 from assistant.core.runner import Runner, TurnResult
 from assistant.core.stages.generate import Generate, SystemPrompt
 from assistant.core.stages.kill_switch import KillSwitch
@@ -89,8 +90,28 @@ def _chat(client, **body):
 def test_a_first_message_gets_an_answer_and_a_conversation_id(client, runner):
     response = _chat(client, message='Who is Nestor?', page_language='es')
     assert response.status_code == 200
-    assert response.json() == {'conversation_id': str(CONVERSATION_ID), 'answer': 'An answer.', 'reason': 'answered'}
+    assert response.json() == {
+        'conversation_id': str(CONVERSATION_ID),
+        'answer': 'An answer.',
+        'reason': 'answered',
+        'sources': [],
+    }
     assert runner.calls == [('Who is Nestor?', 'es', None)]
+
+
+def test_the_sources_of_an_answer_are_its_cited_sections_in_order(client, use_runner):
+    sources = (Section('cv/a', 'CV › A', '/en/cv/'), Section('case/b', 'Cases › B', None))
+
+    class CitingRunner:
+        def run(self, question, page_language, conversation_id=None):
+            return TurnResult(CONVERSATION_ID, 'An answer.', Reason.ANSWERED, sources=sources)
+
+    use_runner(CitingRunner())
+    body = _chat(client, message='Who is Nestor?', page_language='en').json()
+    assert body['sources'] == [
+        {'id': 'cv/a', 'title': 'CV › A', 'url': '/en/cv/'},
+        {'id': 'case/b', 'title': 'Cases › B', 'url': None},
+    ]
 
 
 @pytest.mark.parametrize('conversation_id', [None, str(CONVERSATION_ID)])
@@ -258,14 +279,15 @@ def test_switched_off_the_api_answers_the_static_text_and_records_it_without_cos
     response = _chat(client, message='Who is Nestor?', page_language=language)
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {'conversation_id', 'answer', 'reason'}
+    assert set(body) == {'conversation_id', 'answer', 'reason', 'sources'}
     assert body['reason'] == 'disabled'
+    assert body['sources'] == []
     assert body['answer'] == message_for(Reason.DISABLED, language)
     assert model.calls == []
     assert knowledge.calls == []
     message = Message.objects.get(conversation_id=body['conversation_id'])
     assert (message.reason, message.answer, message.page_language) == ('disabled', body['answer'], language)
-    for name in ('model_id', 'input_tokens', 'output_tokens', 'cost_eur'):
+    for name in ('model_id', 'input_tokens', 'output_tokens', 'cost_eur', 'cited_source_ids'):
         assert getattr(message, name) is None, name
 
 

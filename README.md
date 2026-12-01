@@ -159,6 +159,58 @@ pytest
 
 The tests use fakes for Claude and Voyage, so they make no paid calls.
 
+## API
+
+The site's widget talks to one endpoint, `POST /api/chat/`, with a JSON body:
+
+```json
+{"message": "Has he worked with AWS?", "page_language": "en", "conversation_id": null}
+```
+
+- `message`: the visitor's question, trimmed, 1 to 1,000 characters.
+- `page_language`: `es` or `en`, the language of the page the widget sits on.
+- `conversation_id`: absent or null on a conversation's first message, then the id the previous answer returned. An
+  unknown id starts a new conversation.
+
+An answer is a `200`:
+
+```json
+{
+  "conversation_id": "6f1c2b8e-3a5d-4e7f-9b0a-1c2d3e4f5a6b",
+  "answer": "Yes. He ran the backend of ... on AWS.",
+  "reason": "answered",
+  "sources": [
+    {"id": "cv-content/experience/backend-lead", "title": "Experience › Backend lead", "url": "/en/cv/"}
+  ]
+}
+```
+
+- `reason` says why the turn ended: `answered` (the model wrote the answer), `disabled` (Clio is paused) or
+  `budget_reached` (the monthly spending cap is reached). The last two answer a fixed text that points to the contact
+  form.
+- `sources` lists the sections of the knowledge base the answer rests on, in the order Clio cited them: each one's
+  `id`, its `title` (the section's heading path) and, as `url`, the path of the site page it comes from, relative to
+  the site (such as `/en/cv/`, never an absolute URL), or `null` when it has none. It is built from the sections
+  retrieved for the question, never from the model's text, and it is empty when the answer cites nothing, comes from
+  the always-present core alone, or is a fixed text. A well-formed citation line at the end of the answer is removed
+  from `answer`; a malformed, cut-off or non-final one is left as written and gives no sources.
+
+Too many questions from one visitor get a `429` with the same shape, a fixed text and `reason` `rate_limited`, plus a
+`Retry-After` header when the wait is known:
+
+```json
+{"conversation_id": null, "answer": "You're faster than my archive. ...", "reason": "rate_limited", "sources": []}
+```
+
+An invalid body is a `400` with Django REST framework's field errors. When the turn fails (the model or the database
+is down), the response is a `503`:
+
+```json
+{"detail": "Clio is unavailable right now. Please try again later."}
+```
+
+Every response carries `Cache-Control: no-store`.
+
 ## Content rules
 
 The repository is public. It never holds secrets or client data, and the knowledge base only contains what is

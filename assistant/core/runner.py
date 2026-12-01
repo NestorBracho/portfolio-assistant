@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID
 
-from assistant.core.ports import Clock, ConversationStore, TurnRecord
+from assistant.core.ports import Clock, ConversationStore, Section, TurnRecord
 from assistant.core.turn import Continue, Reason, Reply, Stage, Turn
 
 HISTORY_LIMIT = 10
@@ -24,6 +24,8 @@ class TurnResult:
     conversation_id: UUID
     answer: str
     reason: Reason
+    # The retrieved sections the answer cites, in cited order; empty for a static reply (story 6.5)
+    sources: tuple[Section, ...] = ()
 
 
 class Runner:
@@ -54,19 +56,20 @@ class Runner:
                     raise TypeError(f'A stage must return Continue or Reply, not {type(outcome).__name__}')
                 turn = outcome.turn
                 if isinstance(outcome, Reply):
-                    answer, reason = outcome.answer, outcome.reason
+                    answer, reason, sources = outcome.answer, outcome.reason, ()
                     break
             else:
                 if turn.answer is None or not turn.answer.strip():
                     raise NoAnswerError('The stages ran out without an answer')
                 answer, reason = turn.answer, Reason.ANSWERED
+                sources = _sources(turn)
         except BaseException as error:
             # `turn` is the last turn a stage returned, so it holds the usage already billed
             self._record(turn, Reason.ERROR, None, type(error).__name__)
             raise
 
         self._record(turn, reason, answer, None)
-        return TurnResult(conversation_id=opened_id, answer=answer, reason=reason)
+        return TurnResult(conversation_id=opened_id, answer=answer, reason=reason, sources=sources)
 
     def _record(self, turn, reason, answer, error_kind):
         # A wall clock can step back; a latency is never negative
@@ -77,6 +80,14 @@ class Runner:
         except Exception as save_error:
             # No exc_info: a database error can quote the visitor's text
             logger.error(json.dumps(_loggable_fields(record, type(save_error).__name__)))
+
+
+def _sources(turn):
+    """The sections `generate` found cited, built only from the turn's retrieved chunks, never from model text."""
+    if turn.knowledge is None:
+        return ()
+    by_id = {section.id: section for section in turn.knowledge.sections}
+    return tuple(by_id[source_id] for source_id in turn.cited_source_ids if source_id in by_id)
 
 
 def _loggable_fields(record, save_error_kind):
@@ -101,6 +112,7 @@ def _loggable_fields(record, save_error_kind):
         'usages': [_loggable_usage(usage) for usage in turn.usages],
         'knowledge_usages': [] if knowledge is None else [_loggable_usage(usage) for usage in knowledge.usages],
         'cut_off': turn.cut_off,
+        'cited_source_ids': list(turn.cited_source_ids),
         'prompt_version': turn.prompt_version,
         'prompt_hash': turn.prompt_hash,
     }
