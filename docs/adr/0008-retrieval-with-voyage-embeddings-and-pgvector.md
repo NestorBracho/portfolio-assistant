@@ -82,7 +82,7 @@ knowledge was degraded.
   bump, as ADR 7 requires, since the core is part of the prompt.
 - Ingestion does not count against the spending cap. It is bounded and printed by the command, and at today's size it
   sits inside the free allowance.
-- Retrieval adds one network call per turn. Its latency is measured against the phase 1 baseline.
+- Retrieval adds one network call per turn. Its latency is measured against phase 1's offline run, on the same questions.
 
 ## *k*, as measured
 

@@ -148,9 +148,11 @@ From phase 2 on, every deploy runs `ingest_knowledge`, which needs `VOYAGE_API_K
 it the ingestion refuses to run (`VOYAGE_API_KEY is empty`) and the deploy stops before anything restarts, so the
 first deploy that carries the ingestion needs the key in place first:
 
-1. **Record the phase 1 baseline first** ([baseline-phase-1.md](baseline-phase-1.md), its procedure). From this
-   deploy on, retrieved sections reach the model, and phase 1's answers can no longer be measured.
-2. **Add the key to `.env`**, in an SSM session on the host ([host runbook](runbook-production-host.md), section 2),
+Phase 1 was never deployed, so this deploy starts the first real-traffic range, which `docs/results-phase-2.md`
+records (story 7.4). Phase 1's baseline is an offline run ([baseline-phase-1.md](baseline-phase-1.md)) and needs
+nothing from production.
+
+1. **Add the key to `.env`**, in an SSM session on the host ([host runbook](runbook-production-host.md), section 2),
    as root, in `/opt/portfolio-assistant`. Take the production Voyage AI key from the password manager and set it in
    its `VOYAGE_API_KEY=` line (add the line if this `.env` predates it) with an editor, never with `echo` or a
    command line that would keep it in the shell's history, and never print the file to check it:
@@ -162,10 +164,10 @@ first deploy that carries the ingestion needs the key in place first:
 
    Nothing needs restarting: the deploy reads `.env` for its one-off ingestion container and recreates the `api` and
    `cron` containers, which then read the key too.
-3. **Deploy** as usual (merge, or by hand as [section 4](#4-deploying-a-sha-by-hand-and-rolling-back) says). The
+2. **Deploy** as usual (merge, or by hand as [section 4](#4-deploying-a-sha-by-hand-and-rolling-back) says). The
    host's output shows `deploy: ingesting knowledge/`, one `added` line per chunk, the counts and an
    `Index version:` line.
-4. **Prove it is idempotent in production.** On the host, run the ingestion again with the deployed image:
+3. **Prove it is idempotent in production.** On the host, run the ingestion again with the deployed image:
 
    ```bash
    COMPOSE="docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml"
