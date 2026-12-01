@@ -8,7 +8,15 @@ from string import Template
 
 import pytest
 
-from assistant.prompts.versions import LOG_PATH, RECORD_PATH, TEMPLATE_PATH, prompt_hash, read_template, read_text
+from assistant.prompts.versions import (
+    LOG_PATH,
+    RECORD_PATH,
+    TEMPLATE_PATH,
+    prompt_hash,
+    read_log,
+    read_template,
+    read_text,
+)
 
 REPO = Path(__file__).resolve().parent.parent
 BASE_REF = 'origin/main'
@@ -65,7 +73,7 @@ def test_the_record_is_only_appended_to():
 def test_the_hash_of_the_template_and_log_is_recorded_for_the_version():
     template_text = read_text(TEMPLATE_PATH)
     version, _ = read_template(template_text)
-    actual = prompt_hash(template_text, read_text(LOG_PATH))
+    actual = prompt_hash(template_text, read_log(LOG_PATH))
     record = _record()
 
     assert version in record, (

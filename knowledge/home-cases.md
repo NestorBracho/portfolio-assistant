@@ -1,3 +1,26 @@
+---
+indexed: true
+language: es
+intro: false
+exclude:
+  - 0. Cómo usar este documento
+  - 1. Campos de un caso
+  - 2. Estado de publicación
+  - Caso 5 · Plataforma de pagos y producto B2B
+  - Caso 6 · Sistema de gestión de almacén
+  - Textos de la home que no son de casos
+urls:
+  Caso 1 · Portal de desarrollo local: /{lang}/cases/local-development-portal/
+  Caso 2 · App móvil de monitoreo participativo: /{lang}/cases/participatory-monitoring-app/
+  Caso 3 · e3-django-dynamic-forms: /{lang}/cases/e3-django-dynamic-forms/
+  Caso 4 · CRM de media estancia: /{lang}/cases/mid-term-rental-crm/
+  Caso 7 · Este sitio: /{lang}/cases/this-site/
+skip_text:
+  - '`slug`:'
+  - '`captura`:'
+  - El bloque "Cómo trabajo" de la home enlaza a la página de detalle de este caso.
+  - Antes de publicar, comprueba cada punto de la solución
+---
 # Contenido de los casos
 
 Estado: revisado por Nestor · actualizado el 24 nov 2026

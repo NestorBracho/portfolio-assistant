@@ -1,4 +1,6 @@
 ---
+indexed: true
+language: es
 source: gitlab.com/nestorbracho (perfil revisado el 2026-11-25)
 status: REVISADO — confirmaciones de Nestor aplicadas el 2026-11-25
 visibility: público (lo leerá el asistente de nestorbracho.com)
@@ -20,7 +22,7 @@ Cuenta de GitLab activa desde junio de 2016. Unos 44 repositorios entre proyecto
 ## Proyectos destacados
 
 ### Plataforma SaaS de análisis de filtración de aire industrial (2019–2024)
-- Cliente anónimo: no se nombra la empresa.
+- Cliente anónimo.
 - Backend del producto durante más de 4 años, en un equipo de unas 7 personas; unos 180 commits propios.
 - Stack: Python, Django, Django REST Framework, PostgreSQL, AWS (Elastic Beanstalk, S3), GitLab CI.
 - Integración con sensores y registradores de datos de terceros para monitorizar la calidad del aire, con tareas programadas (cron jobs) de monitorización e informes.
@@ -28,7 +30,6 @@ Cuenta de GitLab activa desde junio de 2016. Unos 44 repositorios entre proyecto
 - API documentada con OpenAPI (drf-spectacular), pagos con Stripe y backoffice con AdminLTE.
 
 ### Plataforma de registro de beneficiarios con códigos QR — freelance para el Banco Mundial (2022–2023)
-- Mismas reglas que el resto del trabajo con el Banco Mundial: sin métricas de escala ni datos internos no autorizados.
 - Django + DRF, registro y perfiles de beneficiarios con generación de códigos QR, flujo por pasos y permisos por rol.
 - Integración por webhook con KoboToolbox (recogida de datos en campo).
 - Cifrado de datos sensibles (pycryptodome) y despliegue en AWS Elastic Beanstalk.

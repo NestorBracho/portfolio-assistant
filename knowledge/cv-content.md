@@ -1,3 +1,11 @@
+---
+indexed: true
+language: es
+url: /{lang}/cv/
+intro: false
+exclude:
+  - 0. Cómo usar este documento
+---
 # Contenido del CV del sitio
 
 Estado: preparado para revisión de Nestor · 24 nov 2026
@@ -116,7 +124,7 @@ Stack: Django, MySQL, JavaScript, PhoneGap
 ### Certificaciones
 
 Master AI Spec-Driven Development with BMAD Method · Udemy · jun 2026
-ID de credencial: UC-5a8ad8a3-f861-4390-8fe0-b6b33e4dfea7 (mantener el enlace actual)
+ID de credencial: UC-5a8ad8a3-f861-4390-8fe0-b6b33e4dfea7
 
 ### Formación
 
@@ -230,7 +238,7 @@ Stack: Django, MySQL, JavaScript, PhoneGap
 ### Certifications
 
 Master AI Spec-Driven Development with BMAD Method · Udemy · Jun 2026
-Credential ID: UC-5a8ad8a3-f861-4390-8fe0-b6b33e4dfea7 (keep the current link)
+Credential ID: UC-5a8ad8a3-f861-4390-8fe0-b6b33e4dfea7
 
 ### Education
 

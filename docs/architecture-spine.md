@@ -250,7 +250,7 @@ flowchart LR
 | Language | Model answers follow the question (ADR 4), with the page language as the fallback in the prompt. Static texts follow the page language |
 | Logging | JSON lines to stdout with the conversation id. No visitor text and no IP addresses. Docker's `json-file` driver rotates them |
 | Knowledge size | The log in `knowledge/` stays under about 5,000 tokens in phase 1 and, as the core, about 1,500 from phase 2; a CI test checks it. An indexed section over about 800 tokens is split at paragraphs |
-| Knowledge files | Each file's front matter says whether it is indexed and which sections are left out; `[PENDIENTE]` lines are never indexed |
+| Knowledge files | Each file's YAML front matter (`assistant/persistence/knowledge_files.py`) requires `indexed` (and `language`, `es` or `en`, when indexed) and may set `url`/`urls` (with `{lang}`), `intro`, `exclude` (heading paths) and `skip_text` (line starts); an unknown key or a rule matching nothing fails the run. A chunk id is `stem/heading-slug/...` (`-part-N` for the pieces of a long section), a heading exactly `ES` or `EN` sets its subtree's language, and lines holding `[PENDIENTE` or `[PENDING` are never indexed |
 | Configuration | Environment variables listed in `.env.example`, read only by `config/settings` (AD-11) |
 | Environments | Local and production, both from the same Compose file. No staging |
 | ADRs | ADR 6 records the paradigm. ADR 7 records the initial model and the prompt's structure, required to finish phase 1. ADR 8 records chunking, the embedding model and *k*, required to finish phase 2 |
@@ -268,6 +268,7 @@ flowchart LR
 | django-cors-headers | 4.9.0 (declares Django up to 6.0; CORS tests in CI guard it) |
 | redis (Python client) | 8.2.0 |
 | django-environ | 0.14.0 (used only in `config/settings`, AD-11) |
+| PyYAML | 6.0.4 (the front matter of `knowledge/` files, read by `assistant/persistence/knowledge_files`) |
 | import-linter | 2.17 |
 | PostgreSQL with pgvector | `pgvector/pgvector:0.8.7-pg18` |
 | pgvector (Python, Django field) | pinned to the latest release by the story that adds it |

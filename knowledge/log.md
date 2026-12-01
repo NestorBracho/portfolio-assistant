@@ -1,3 +1,6 @@
+---
+indexed: false
+---
 # El log de Nestor
 
 Resumen de `knowledge/` que Clio recibe en su system prompt (FR3). Lo mantiene Nestor. Todo lo que no esté aquí,
