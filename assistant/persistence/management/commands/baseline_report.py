@@ -1,13 +1,15 @@
-"""Prints the phase 1 baseline numbers for a range of UTC days, as plain text (story 4.1, NFR7).
+"""Prints the baseline numbers for a range of UTC days, as plain text (story 4.1, NFR7).
 
     python manage.py baseline_report --start 2026-11-01 --end 2026-11-30
 
 Both days are UTC and both are inclusive: it reads the messages created from `--start` 00:00Z up to, not including,
 the day after `--end` 00:00Z. It prints the conversations and messages in the range, the messages by reason, latency
 p50/p95 over `answered` messages, the average cost per conversation, the share of cut-off answers, and (story 4.2)
-the share of conversations by visitor type and the number of flagged answers; the numbers are computed in
-`assistant.persistence.baseline`. Read-only: it selects only metric and label fields (no question, answer, error or
-bad-answer note), prints no id and changes no row.
+the share of conversations by visitor type and the number of flagged answers, and (story 7.1) over `answered`
+messages the share with a cited source, the share degraded by kind, and the index and prompt versions that answered;
+the numbers are computed in `assistant.persistence.baseline`. Read-only: it selects only metric and label fields (no
+question, answer, error, bad-answer note or `source_ids`; `cited_source_ids` is read only to count non-empty lists and
+is never printed), prints no id and changes no row.
 """
 
 from datetime import UTC, date, datetime, time, timedelta
@@ -31,8 +33,8 @@ def _midnight(day: date) -> datetime:
 
 class Command(BaseCommand):
     help = (
-        'Print the baseline numbers (latency, cost, volume, reasons, cut-off share, visitor types, flagged answers) '
-        'for a range of UTC days.'
+        'Print the baseline numbers (latency, cost, volume, reasons, cut-off share, visitor types, flagged answers, '
+        'cited sources, degraded retrieval, index and prompt versions) for a range of UTC days.'
     )
 
     def add_arguments(self, parser):

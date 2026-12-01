@@ -17,6 +17,8 @@ pytestmark = pytest.mark.django_db
 DAY = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
 QUESTION = 'Is Nestor available? Write to visitor@example.com'
 ANSWER = 'He is, from January.'
+CITED_ID = 'experience-wms-logistics-3'
+INDEX = '3f9a0c1d'
 
 
 def message(
@@ -28,6 +30,11 @@ def message(
     cut_off=False,
     input_tokens=None,
     output_tokens=None,
+    prompt_version='clio-v2',
+    index_version=None,
+    knowledge_degraded=None,
+    knowledge_degraded_kind=None,
+    cited_source_ids=None,
 ):
     return Message.objects.create(
         conversation=conversation,
@@ -43,6 +50,12 @@ def message(
         cut_off=cut_off,
         input_tokens=input_tokens,
         output_tokens=output_tokens,
+        prompt_version=prompt_version,
+        source_ids=[CITED_ID] if index_version else None,
+        index_version=index_version,
+        knowledge_degraded=knowledge_degraded,
+        knowledge_degraded_kind=knowledge_degraded_kind,
+        cited_source_ids=cited_source_ids,
     )
 
 
@@ -209,3 +222,165 @@ def test_prints_visitor_type_shares_and_flagged_answers_but_never_a_note(known_s
     assert 'visitor@example.com' not in output
     for query in queries.captured_queries:
         assert '"bad_answer_note"' not in query['sql'].lower()
+
+
+def section(output, title):
+    """The lines of the section with that title, title included, up to the blank line that ends it."""
+    blocks = output.rstrip('\n').split('\n\n')
+    for block in blocks:
+        if block.startswith(f'{title}\n'):
+            return block
+    raise AssertionError(f'{title} not in {output}')
+
+
+RETRIEVAL = 'Retrieval, answered messages only'
+
+
+@pytest.fixture
+def phase_2_set():
+    """12 answered with retrieval recorded (9 cited, 2 degraded: no_key and ReadTimeout), plus 1 disabled."""
+    conversation = Conversation.objects.create()
+    for i in range(12):
+        degraded_kind = {0: 'no_key', 1: 'ReadTimeout'}.get(i)
+        message(
+            conversation,
+            DAY + timedelta(minutes=i),
+            prompt_version='clio-v3',
+            index_version=INDEX,
+            knowledge_degraded=degraded_kind is not None,
+            knowledge_degraded_kind=degraded_kind,
+            cited_source_ids=[CITED_ID] if i >= 3 else [],
+        )
+    message(conversation, DAY + timedelta(hours=1), reason='disabled', cost_eur=None, prompt_version=None)
+    return conversation
+
+
+def test_prints_the_retrieval_section_for_a_phase_2_range(phase_2_set):
+    output = baseline_report('--start', '2026-11-10', '--end', '2026-11-10')
+    assert output.rstrip('\n').endswith(
+        'Retrieval, answered messages only\n'
+        '  recorded by retrieval: 12\n'
+        '  with a cited source:   9 (75.0 %)\n'
+        '  degraded:              2 (16.7 %)\n'
+        '  degraded no_key:       1 (8.3 %)\n'
+        '  degraded ReadTimeout:  1 (8.3 %)\n'
+        f'  index {INDEX}:        12 (100.0 %)\n'
+        '  prompt clio-v3:        12 (100.0 %)'
+    )
+
+
+def test_a_phase_1_range_prints_n_a_for_retrieval_but_counts_prompt_versions(known_set):
+    output = baseline_report('--start', '2026-11-01', '--end', '2026-11-30')
+    assert section(output, RETRIEVAL) == (
+        'Retrieval, answered messages only\n'
+        '  recorded by retrieval: 0\n'
+        '  with a cited source:   n/a\n'
+        '  degraded:              n/a\n'
+        '  index versions:        n/a\n'
+        '  prompt clio-v2:        20 (100.0 %)'
+    )
+
+
+def test_the_first_five_sections_of_a_phase_1_range_are_unchanged(known_set):
+    # As the report printed them before story 7.1, byte for byte; the retrieval section follows them
+    output = baseline_report('--start', '2026-11-01', '--end', '2026-11-30')
+    assert output.split('\n\n', 1)[1].rstrip('\n') == (
+        'Volume\n'
+        '  conversations:           3\n'
+        '  messages:                21\n'
+        '  messages answered:       20\n'
+        '  messages disabled:       1\n'
+        '  messages budget_reached: 0\n'
+        '  messages rate_limited:   0\n'
+        '  messages error:          0\n'
+        '\n'
+        'Latency, answered messages only (nearest rank)\n'
+        '  sample size: 20\n'
+        '  p50:         1000 ms\n'
+        '  p95:         1900 ms\n'
+        '\n'
+        'Cost, all reasons\n'
+        '  total:                    0.030000 EUR\n'
+        '  average per conversation: 0.010000 EUR\n'
+        '  unpriced messages:        0 (counted as 0)\n'
+        '\n'
+        'Cut-off answers\n'
+        '  cut off:  2\n'
+        '  answered: 20\n'
+        '  share:    10.0 %\n'
+        '\n'
+        'Labels, set by hand in the admin\n'
+        '  conversations recruiter:  0 (0.0 %)\n'
+        '  conversations client:     0 (0.0 %)\n'
+        '  conversations curious:    0 (0.0 %)\n'
+        '  conversations other:      0 (0.0 %)\n'
+        '  conversations unlabelled: 3 (100.0 %)\n'
+        '  flagged answers:          0\n'
+        '\n' + section(output, RETRIEVAL)
+    )
+
+
+def test_a_mixed_range_shares_over_the_answers_retrieval_recorded(known_set, phase_2_set):
+    output = baseline_report('--start', '2026-11-01', '--end', '2026-11-30')
+    assert value(output, 'recorded by retrieval') == '12'
+    assert value(output, 'with a cited source') == '9 (75.0 %)'
+    assert value(output, 'degraded') == '2 (16.7 %)'
+    assert value(output, f'index {INDEX}') == '12 (37.5 %)'
+    assert value(output, 'index none') == '20 (62.5 %)'
+    assert value(output, 'prompt clio-v2') == '20 (62.5 %)'
+    assert value(output, 'prompt clio-v3') == '12 (37.5 %)'
+    lines = section(output, RETRIEVAL).splitlines()
+    assert [line.split(':')[0].strip() for line in lines[-4:]] == [
+        f'index {INDEX}',
+        'index none',
+        'prompt clio-v2',
+        'prompt clio-v3',
+    ]
+
+
+def test_no_answered_message_prints_n_a_for_every_retrieval_line():
+    conversation = Conversation.objects.create()
+    message(conversation, DAY, reason='disabled', cost_eur=None)
+    output = baseline_report('--start', '2026-11-10', '--end', '2026-11-10')
+    assert section(output, RETRIEVAL) == (
+        'Retrieval, answered messages only\n'
+        '  recorded by retrieval: 0\n'
+        '  with a cited source:   n/a\n'
+        '  degraded:              n/a\n'
+        '  index versions:        n/a\n'
+        '  prompt versions:       n/a'
+    )
+
+
+def test_a_degraded_answer_without_a_kind_counts_as_unknown_and_listed_last():
+    conversation = Conversation.objects.create()
+    message(conversation, DAY, knowledge_degraded=True, knowledge_degraded_kind=None)
+    message(conversation, DAY, knowledge_degraded=True, knowledge_degraded_kind='empty_index')
+    message(conversation, DAY, knowledge_degraded=False, index_version=INDEX, cited_source_ids=[CITED_ID])
+    output = baseline_report('--start', '2026-11-10', '--end', '2026-11-10')
+    assert value(output, 'degraded') == '2 (66.7 %)'
+    assert value(output, 'degraded empty_index') == '1 (33.3 %)'
+    assert value(output, 'degraded unknown') == '1 (33.3 %)'
+    assert value(output, 'with a cited source') == '1 (33.3 %)'
+    labels = [line.split(':')[0].strip() for line in section(output, RETRIEVAL).splitlines()]
+    assert labels.index('degraded empty_index') < labels.index('degraded unknown')
+
+
+def test_the_retrieval_section_prints_no_cited_id_text_or_note(phase_2_set):
+    NOTE = 'Cited the wrong section for visitor@example.com'
+    Message.objects.filter(conversation=phase_2_set).update(bad_answer=True, bad_answer_note=NOTE)
+    before = list(Message.objects.order_by('id').values())
+    with CaptureQueriesContext(connection) as queries:
+        output = baseline_report('--start', '2026-11-10', '--end', '2026-11-10')
+    assert value(output, 'with a cited source') == '9 (75.0 %)'
+    for query in queries.captured_queries:
+        sql = query['sql'].lower()
+        assert sql.lstrip().startswith('select'), sql
+        for column in ('"question"', '"answer"', '"error_kind"', '"bad_answer_note"', '"source_ids"'):
+            assert column not in sql, sql
+    assert list(Message.objects.order_by('id').values()) == before
+    for text in (CITED_ID, NOTE, QUESTION, ANSWER, 'visitor@example.com'):
+        assert text not in output
+    for row in before:
+        assert str(row['id']) not in output
+        assert str(row['conversation_id']) not in output

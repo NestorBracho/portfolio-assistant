@@ -1,4 +1,8 @@
-"""The phase 1 baseline numbers, computed from message metric rows and rendered as plain text (story 4.1, NFR7).
+"""The baseline numbers, computed from message metric rows and rendered as plain text (story 4.1, NFR7).
+
+Phase 1's five sections come first; story 7.1 appends how retrieval behaved (cited sources, degradations, index and
+prompt versions). The command prints one range per run; whoever reads it compares a phase 1 run with a phase 2 run
+line by line.
 
 The `baseline_report` command reads `Message.objects.values(*METRIC_FIELDS)` for a UTC date range and hands the rows
 to `report()`, then prints `render()` of the result. This module imports no Django: a row is any mapping with the keys
@@ -30,6 +34,13 @@ METRIC_FIELDS = (
     # Story 4.2's labels: the conversation's visitor type (through the join) and the bad-answer flag, never its note
     'conversation__visitor_type',
     'bad_answer',
+    # Story 7.1: what retrieval recorded (stories 6.1, 6.2, 6.5) and the prompt that answered. `cited_source_ids` is
+    # read only to count non-empty lists, never printed
+    'prompt_version',
+    'index_version',
+    'knowledge_degraded',
+    'knowledge_degraded_kind',
+    'cited_source_ids',
 )
 
 # `persistence.models.VisitorType`'s values, in its order; this module imports no Django, and a test keeps them equal
@@ -136,8 +147,52 @@ def labels(rows: Sequence[Row]) -> Section:
     return Section('Labels, set by hand in the admin', tuple(lines))
 
 
+def _counted(part: int, whole: int) -> str:
+    return f'{part} ({_share(part, whole)})'
+
+
+def _by_name(values: Iterable[object], missing: str) -> list[tuple[str, int]]:
+    """Counts of each value, sorted by name ignoring case, with null counted as `missing` and listed last."""
+    counts = Counter(values)
+    named = sorted(
+        ((value, n) for value, n in counts.items() if value is not None), key=lambda item: str(item[0]).casefold()
+    )
+    return [(str(value), n) for value, n in named] + ([(missing, counts[None])] if None in counts else [])
+
+
+def retrieval(rows: Sequence[Row]) -> Section:
+    """Story 7.1: how often answers cite a source, how often retrieval degraded and why, and which index and prompt
+    answered. Shares are over the answered messages retrieval recorded (`knowledge_degraded` not null), so a range
+    that spans the phase 2 deploy is not diluted by phase 1 answers; the version lines are over every answered
+    message, null as `none`. Prints no cited id."""
+    answered = _answered(rows)
+    recorded = [row for row in answered if row['knowledge_degraded'] is not None]
+    lines = [('recorded by retrieval', str(len(recorded)))]
+    if recorded:
+        cited = sum(1 for row in recorded if row['cited_source_ids'])
+        degraded = [row for row in recorded if row['knowledge_degraded']]
+        lines.append(('with a cited source', _counted(cited, len(recorded))))
+        lines.append(('degraded', _counted(len(degraded), len(recorded))))
+        kinds = _by_name((row['knowledge_degraded_kind'] for row in degraded), 'unknown')
+        lines += [(f'degraded {kind}', _counted(n, len(recorded))) for kind, n in kinds]
+        indexes = _by_name((row['index_version'] for row in answered), 'none')
+        lines += [(f'index {version}', _counted(n, len(answered))) for version, n in indexes]
+    else:
+        lines += [
+            ('with a cited source', NOT_AVAILABLE),
+            ('degraded', NOT_AVAILABLE),
+            ('index versions', NOT_AVAILABLE),
+        ]
+    if answered:
+        prompts = _by_name((row['prompt_version'] for row in answered), 'none')
+        lines += [(f'prompt {version}', _counted(n, len(answered))) for version, n in prompts]
+    else:
+        lines.append(('prompt versions', NOT_AVAILABLE))
+    return Section('Retrieval, answered messages only', tuple(lines))
+
+
 # In print order
-SECTIONS: tuple[Callable[[Sequence[Row]], Section], ...] = (volume, latency, cost, cut_off, labels)
+SECTIONS: tuple[Callable[[Sequence[Row]], Section], ...] = (volume, latency, cost, cut_off, labels, retrieval)
 
 
 def report(rows: Iterable[Row]) -> list[Section]:
