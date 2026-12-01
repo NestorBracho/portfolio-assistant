@@ -9,7 +9,8 @@ import pytest
 from assistant.adapters.django_store import DjangoConversationStore
 from assistant.core import pricing
 from assistant.core.ports import ConversationStore, Exchange, Knowledge, TurnRecord, Usage
-from assistant.core.turn import Reason, Turn
+from assistant.core.stages.budget import Budget
+from assistant.core.turn import Continue, Reason, Reply, Turn
 from assistant.persistence.models import Conversation, Message
 
 pytestmark = pytest.mark.django_db
@@ -219,6 +220,60 @@ def test_save_with_an_unpriced_model_keeps_the_message_without_a_cost(caplog):
     assert 'Visitor text' not in caplog.text and 'Model text' not in caplog.text
 
 
+EMBEDDING = Usage(model_id='voyage-4', input_tokens=50_000, output_tokens=0, stop_reason='embedding')
+RETRIEVAL_PRICES = pricing.Prices(
+    per_model={
+        'claude-haiku-5-5': pricing.ModelPrice(input_usd_per_mtok=Decimal('1'), output_usd_per_mtok=Decimal('5')),
+        'voyage-4': pricing.ModelPrice(input_usd_per_mtok=Decimal('0.06'), output_usd_per_mtok=Decimal('0')),
+    },
+    usd_to_eur=Decimal('1.25'),
+)
+
+
+def _retrieved(usages=(EMBEDDING,), index_version='v' * 64):
+    return Knowledge(text='Core.', source_ids=('log', 'cv/a'), usages=usages, index_version=index_version)
+
+
+def test_save_prices_the_embedding_into_the_cost_and_keeps_tokens_the_models():
+    store = DjangoConversationStore(RETRIEVAL_PRICES)
+    usage = Usage(model_id='claude-haiku-5-5', input_tokens=1000, output_tokens=200, stop_reason='end_turn')
+
+    message = save(store, store.open(None), knowledge=_retrieved(), usages=(usage,))
+
+    # (1000 * 1 + 200 * 5 + 50000 * 0.06) / 1M dollars, at 1.25 euros per dollar
+    assert message.cost_eur == Decimal('0.006250')
+    assert (message.model_id, message.input_tokens, message.output_tokens) == ('claude-haiku-5-5', 1000, 200)
+    assert message.index_version == 'v' * 64
+    assert message.source_ids == ['log', 'cv/a']
+
+
+def test_save_prices_both_usage_tuples_through_the_one_cost_function(store, priced):
+    usage = Usage(model_id='claude-haiku-5-5', input_tokens=100, output_tokens=40, stop_reason='end_turn')
+
+    save(store, store.open(None), knowledge=_retrieved(), usages=(usage,))
+
+    assert priced == [(usage, PRICES), (EMBEDDING, PRICES)]
+
+
+def test_an_error_after_the_embedding_keeps_its_cost_without_model_or_tokens():
+    store = DjangoConversationStore(RETRIEVAL_PRICES)
+
+    message = save(
+        store, store.open(None), reason=Reason.ERROR, answer=None, error_kind='APIError', knowledge=_retrieved()
+    )
+
+    # 50000 * 0.06 / 1M dollars, at 1.25
+    assert message.cost_eur == Decimal('0.003750')
+    assert (message.model_id, message.input_tokens, message.output_tokens) == (None, None, None)
+
+
+def test_knowledge_without_an_index_stores_a_null_version(store):
+    message = save(store, store.open(None), knowledge=Knowledge(text='Core.', source_ids=('log',)))
+
+    assert message.index_version is None
+    assert message.cost_eur is None
+
+
 class TestSpend:
     """`spend_eur` sums the messages of `[start, end)` (AD-7), counting unpriced tokens at the ceiling (story 2.2)."""
 
@@ -284,3 +339,18 @@ class TestSpend:
         usage = Usage(model_id='claude-haiku-5-5', input_tokens=1000, output_tokens=200, stop_reason='end_turn')
         save(store, store.open(None), usages=(usage,))
         assert store.spend_eur(*self.NOV) == Decimal('0.002500')
+
+    def test_embedding_costs_alone_reach_the_cap(self):
+        # A turn that failed after its embedding: the cost is the embedding's alone
+        store = DjangoConversationStore(RETRIEVAL_PRICES)
+        cap = Decimal('0.007')
+        budget = Budget(store, cap)
+        turn = make_turn(store.open(None))
+        assert isinstance(budget(turn), Continue)
+
+        save(store, store.open(None), reason=Reason.ERROR, answer=None, error_kind='APIError', knowledge=_retrieved())
+        save(store, store.open(None), reason=Reason.ERROR, answer=None, error_kind='APIError', knowledge=_retrieved())
+
+        assert store.spend_eur(*self.NOV) == Decimal('0.007500')
+        outcome = budget(turn)
+        assert isinstance(outcome, Reply) and outcome.reason is Reason.BUDGET_REACHED

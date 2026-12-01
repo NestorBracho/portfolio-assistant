@@ -64,6 +64,9 @@ class Message(models.Model):
     prompt_version = models.CharField(max_length=64, null=True, blank=True)
     prompt_hash = models.CharField(max_length=128, null=True, blank=True)
     source_ids = models.JSONField(null=True, blank=True)
+    # The version of the knowledge index the turn searched (story 6.1); null when it searched none. Nullable, so an
+    # image that predates the column keeps inserting (AD-14)
+    index_version = models.CharField(max_length=64, null=True, blank=True)
     # A bad or invented answer, flagged by Nestor in the admin with a short note (story 4.2). Kept when the purge
     # empties the texts (AD-9). Database defaults too, so an image that predates the columns keeps inserting (AD-14)
     bad_answer = models.BooleanField(default=False, db_default=False)

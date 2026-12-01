@@ -82,6 +82,7 @@ class Runner:
 def _loggable_fields(record, save_error_kind):
     """The record's fields without any visitor or model text: no question, answer, history or knowledge text."""
     turn = record.turn
+    knowledge = turn.knowledge
     return {
         'event': 'turn_not_saved',
         'save_error_kind': save_error_kind,
@@ -93,17 +94,20 @@ def _loggable_fields(record, save_error_kind):
         'latency_ms': record.latency_ms,
         'error_kind': record.error_kind,
         'month_spend_eur': None if turn.month_spend_eur is None else str(turn.month_spend_eur),
-        'source_ids': None if turn.knowledge is None else list(turn.knowledge.source_ids),
-        'usages': [
-            {
-                'model_id': usage.model_id,
-                'input_tokens': usage.input_tokens,
-                'output_tokens': usage.output_tokens,
-                'stop_reason': usage.stop_reason,
-            }
-            for usage in turn.usages
-        ],
+        'source_ids': None if knowledge is None else list(knowledge.source_ids),
+        'index_version': None if knowledge is None else knowledge.index_version,
+        'usages': [_loggable_usage(usage) for usage in turn.usages],
+        'knowledge_usages': [] if knowledge is None else [_loggable_usage(usage) for usage in knowledge.usages],
         'cut_off': turn.cut_off,
         'prompt_version': turn.prompt_version,
         'prompt_hash': turn.prompt_hash,
+    }
+
+
+def _loggable_usage(usage):
+    return {
+        'model_id': usage.model_id,
+        'input_tokens': usage.input_tokens,
+        'output_tokens': usage.output_tokens,
+        'stop_reason': usage.stop_reason,
     }

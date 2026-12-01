@@ -171,24 +171,42 @@ _CHEAP_PRICE = _model_price('CHEAP', ANTHROPIC_MODEL_CHEAP)
 _STRONG_PRICE = _model_price('STRONG', ANTHROPIC_MODEL_STRONG)
 if ANTHROPIC_MODEL_CHEAP == ANTHROPIC_MODEL_STRONG and _CHEAP_PRICE != _STRONG_PRICE:
     raise ImproperlyConfigured('ANTHROPIC_MODEL_CHEAP and ANTHROPIC_MODEL_STRONG name the same model at two prices')
+
+
+def _positive_int(name, default):
+    raw = env.str(name, default=default).strip()
+    if not (raw.isascii() and raw.isdigit()) or int(raw) == 0:
+        raise ImproperlyConfigured(f'{name} must be a positive integer, such as {default}, not {raw!r}')
+    return int(raw)
+
+
+# Voyage AI embeddings (ADR 8): the key is needed by `ingest_knowledge` and by retrieval; empty, each turn gets the
+# core alone (story 6.1). The dimensions size the pgvector column, so changing them or the model needs a migration
+# and a full re-ingestion
+VOYAGE_API_KEY = env.str('VOYAGE_API_KEY', default='').strip()
+EMBEDDING_MODEL = env.str('EMBEDDING_MODEL', default='voyage-4').strip()
+if not EMBEDDING_MODEL:
+    raise ImproperlyConfigured('EMBEDDING_MODEL must name a Voyage model, such as voyage-4')
+EMBEDDING_DIMENSIONS = _positive_int('EMBEDDING_DIMENSIONS', '1024')
+if EMBEDDING_MODEL in (ANTHROPIC_MODEL_CHEAP, ANTHROPIC_MODEL_STRONG):
+    raise ImproperlyConfigured('EMBEDDING_MODEL names the same model as ANTHROPIC_MODEL_CHEAP or _STRONG')
+# The list price of a question's embedding, in US dollars per million input tokens (an embedding has no output),
+# counted by the spending cap like a model call; the free allowance is ignored, so the cap errs high (ADR 8, AD-15)
+EMBEDDING_PRICE_USD_PER_MTOK = _decimal('EMBEDDING_PRICE_USD_PER_MTOK', '0.06', positive=True)
+# How many sections of knowledge/ each question retrieves (ADR 8, "k, as measured")
+RETRIEVAL_K = _positive_int('RETRIEVAL_K', '5')
+
 MODEL_PRICES = Prices(
-    per_model={ANTHROPIC_MODEL_CHEAP: _CHEAP_PRICE, ANTHROPIC_MODEL_STRONG: _STRONG_PRICE},
+    per_model={
+        ANTHROPIC_MODEL_CHEAP: _CHEAP_PRICE,
+        ANTHROPIC_MODEL_STRONG: _STRONG_PRICE,
+        EMBEDDING_MODEL: ModelPrice(input_usd_per_mtok=EMBEDDING_PRICE_USD_PER_MTOK, output_usd_per_mtok=Decimal(0)),
+    },
     usd_to_eur=_decimal('ANTHROPIC_USD_TO_EUR', '1.00', positive=True),
 )
 # The spending cap (FR11, ADR 2): once the month's spend in UTC reaches it, every turn gets the static
 # `budget_reached` reply and the model is never called. 0 blocks every turn
 ANTHROPIC_MONTHLY_BUDGET_EUR = _decimal('ANTHROPIC_MONTHLY_BUDGET_EUR', '10', positive=False)
-
-# Voyage AI embeddings (ADR 8): the key is needed only by `ingest_knowledge` (and, from story 6.1, by retrieval).
-# The dimensions size the pgvector column, so changing them or the model needs a migration and a full re-ingestion
-VOYAGE_API_KEY = env.str('VOYAGE_API_KEY', default='').strip()
-EMBEDDING_MODEL = env.str('EMBEDDING_MODEL', default='voyage-4').strip()
-if not EMBEDDING_MODEL:
-    raise ImproperlyConfigured('EMBEDDING_MODEL must name a Voyage model, such as voyage-4')
-_dimensions = env.str('EMBEDDING_DIMENSIONS', default='1024').strip()
-if not (_dimensions.isascii() and _dimensions.isdigit()) or int(_dimensions) == 0:
-    raise ImproperlyConfigured(f'EMBEDDING_DIMENSIONS must be a positive integer, such as 1024, not {_dimensions!r}')
-EMBEDDING_DIMENSIONS = int(_dimensions)
 
 # The kill switch (FR12). False: every turn gets the static `disabled` reply and the model is never called. Read
 # once at startup; docs/runbook.md, "Switching Clio off", says how to make a new value take effect

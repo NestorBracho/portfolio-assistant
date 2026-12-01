@@ -1,12 +1,14 @@
 """Story 5.2: the Voyage client, against a stubbed transport; no test reaches the network."""
 
 import json
+from decimal import Decimal
 
 import httpx2
 import pytest
 from django.core.exceptions import ImproperlyConfigured
 
 from assistant.core.ports import Usage
+from assistant.core.pricing import ModelPrice
 from assistant.persistence import voyage_embeddings
 from assistant.persistence.voyage_embeddings import EmbeddingError, VoyageEmbeddings
 from tests.test_project import _load_settings
@@ -176,7 +178,13 @@ def test_a_malformed_answer_is_refused(body, error):
         client_for(answering(body)).embed_documents(['uno', 'dos'])
 
 
-EMBEDDING_VARIABLES = ('VOYAGE_API_KEY', 'EMBEDDING_MODEL', 'EMBEDDING_DIMENSIONS')
+EMBEDDING_VARIABLES = (
+    'VOYAGE_API_KEY',
+    'EMBEDDING_MODEL',
+    'EMBEDDING_DIMENSIONS',
+    'EMBEDDING_PRICE_USD_PER_MTOK',
+    'RETRIEVAL_K',
+)
 SETTINGS = {'DJANGO_SECRET_KEY': 'test-only', 'DATABASE_URL': 'postgres://assistant@localhost:5432/assistant'}
 
 
@@ -205,6 +213,40 @@ def test_a_blank_model_stops_startup(monkeypatch):
 
 def test_a_whitespace_key_is_empty(monkeypatch):
     assert _embedding_settings(monkeypatch, VOYAGE_API_KEY='  ').VOYAGE_API_KEY == ''
+
+
+def test_the_embedding_is_priced_at_its_list_price_with_no_output_and_k_defaults_to_five(monkeypatch):
+    module = _embedding_settings(monkeypatch)
+
+    assert module.EMBEDDING_PRICE_USD_PER_MTOK == Decimal('0.06')
+    assert module.MODEL_PRICES.price_for('voyage-4') == ModelPrice(Decimal('0.06'), Decimal('0'))
+    assert module.RETRIEVAL_K == 5
+
+
+def test_the_embedding_price_and_k_come_from_the_environment(monkeypatch):
+    module = _embedding_settings(
+        monkeypatch, EMBEDDING_MODEL='voyage-9', EMBEDDING_PRICE_USD_PER_MTOK='0.2', RETRIEVAL_K='8'
+    )
+
+    assert module.MODEL_PRICES.price_for('voyage-9') == ModelPrice(Decimal('0.2'), Decimal('0'))
+    assert module.RETRIEVAL_K == 8
+
+
+@pytest.mark.parametrize('value', ['0', '-1', 'abc', ''])
+def test_a_bad_embedding_price_stops_startup(monkeypatch, value):
+    with pytest.raises(ImproperlyConfigured, match='EMBEDDING_PRICE_USD_PER_MTOK'):
+        _embedding_settings(monkeypatch, EMBEDDING_PRICE_USD_PER_MTOK=value)
+
+
+@pytest.mark.parametrize('value', ['0', '-1', 'abc', '５', ' '])
+def test_a_bad_k_stops_startup(monkeypatch, value):
+    with pytest.raises(ImproperlyConfigured, match='RETRIEVAL_K'):
+        _embedding_settings(monkeypatch, RETRIEVAL_K=value)
+
+
+def test_an_embedding_model_named_like_a_claude_model_stops_startup(monkeypatch):
+    with pytest.raises(ImproperlyConfigured, match='EMBEDDING_MODEL'):
+        _embedding_settings(monkeypatch, EMBEDDING_MODEL='claude-haiku-5-5')
 
 
 def test_a_vector_of_the_wrong_size_is_refused():
