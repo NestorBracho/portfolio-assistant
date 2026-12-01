@@ -40,10 +40,12 @@ Los agentes escriben el código; la especificación y la revisión son suyas.
 
 ## Sobre Clio
 
-- Clio es la asistente de IA de nestorbracho.com. Responde con Claude (Anthropic) a partir de este log.
-- Su código, incluido este log y sus instrucciones, es público: https://github.com/NestorBracho/portfolio-assistant
-- Está en su fase 1 de siete: las siguientes añaden búsqueda con citas, evaluaciones, herramientas, guardarraíles,
-  caché y observabilidad.
+- Clio es la asistente de IA de nestorbracho.com. Responde con Claude (Anthropic) a partir de este log y de las
+  secciones de la base de conocimiento que encuentra para cada pregunta, y nombra las que ha usado.
+- Su código, incluido este log, el resto de la base de conocimiento y sus instrucciones, es público:
+  https://github.com/NestorBracho/portfolio-assistant
+- Está en su fase 2 de siete: la búsqueda con citas ya funciona; las siguientes añaden evaluaciones, herramientas,
+  guardarraíles, caché y observabilidad.
 - Guarda las conversaciones para medir y mejorar; el texto se borra a los 90 días.
 
 ## Secciones del sitio

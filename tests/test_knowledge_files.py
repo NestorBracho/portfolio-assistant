@@ -1,5 +1,7 @@
 """Story 5.1: knowledge files declare what is indexed in their front matter, and knowledge/ loads as Nestor decided."""
 
+import re
+
 import pytest
 
 from assistant.persistence.knowledge_files import (
@@ -198,11 +200,21 @@ def test_the_cv_points_at_its_page_in_each_language(chunks):
             assert chunk.url == f'/{chunk.language}/cv/', chunk.id
 
 
-def test_the_profile_copies_the_log_sections_verbatim(chunks):
+def test_the_profile_repeats_the_core_sections_verbatim(chunks):
+    """The core and the index never disagree; how he works moved out of the core and lives only in the profile."""
     log = read_log()
-    for title in ('Disponibilidad', 'Qué ofrece', 'Cómo trabaja', 'Sobre Clio', 'Secciones del sitio'):
+    for title in ('Disponibilidad', 'Qué ofrece', 'Sobre Clio', 'Secciones del sitio'):
         section = next(chunk for chunk in chunks if chunk.source == 'profile.md' and chunk.title == title)
         assert f'## {title}\n\n{section.text}\n' in log, title
+    assert '## Cómo trabaja' not in log
+    assert any(chunk.source == 'profile.md' and chunk.title == 'Cómo trabaja' for chunk in chunks)
+
+
+def test_every_chunk_id_is_quoted_verbatim_in_a_section_tag(chunks):
+    """Story 6.5 matches the ids of the sources line against `source_ids`: an id needing no attribute escaping is what
+    the model sees and copies."""
+    for chunk in chunks:
+        assert re.fullmatch(r'[a-z0-9]+(?:[/-][a-z0-9]+)*', chunk.id), chunk.id
 
 
 def test_the_faq_exists_is_indexed_and_loads():
@@ -218,7 +230,7 @@ def test_only_how_he_works_in_the_profile_has_a_page(chunks):
     assert set(urls.values()) == {None}
 
 
-# The log keeps answering as in phase 1
+# The log is the core: not indexed, and its body is what the model sees
 
 
 def test_the_log_says_it_is_not_indexed_and_its_body_is_what_the_model_sees():
@@ -228,12 +240,6 @@ def test_the_log_says_it_is_not_indexed_and_its_body_is_what_the_model_sees():
     assert body == raw.removeprefix('---\nindexed: false\n---\n')
     assert body.startswith('# El log de Nestor\n')
     assert load_current().hash == prompt_hash(read_text(TEMPLATE_PATH), body)
-
-
-def test_the_log_body_hashes_as_clio_v2_recorded():
-    """The record test checks this too; here it pins that the front matter left phase 1's prompt unchanged."""
-    assert load_current().hash == '22699ae8d173f91f010d0df1f79d909e0affd7e3b38bf8b42510c28d7e74f5e4'
-    assert load_current().version == 'clio-v2'
 
 
 def test_read_log_strips_front_matter_only_when_there_is_one(tmp_path):
