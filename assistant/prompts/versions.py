@@ -1,7 +1,8 @@
 """The version and hash of Clio's system prompt (AD-8).
 
-The template's front matter holds its manual version; the hash covers the template and the log, so a change to
-either one without a version bump is caught by CI against the committed record in versions.json.
+The template's front matter holds its manual version; the hash covers the template and the log's body, so a change to
+either one without a version bump is caught by CI against the committed record in versions.json. The log's own front
+matter only says it is not indexed (story 5.1); it never reaches the model and is not hashed.
 """
 
 import hashlib
@@ -22,15 +23,22 @@ def _to_lf(text):
     return text.removeprefix('﻿').replace('\r\n', '\n').replace('\r', '\n')
 
 
+def split_front_matter(text):
+    """The front matter and the body after it, with LF line endings and no BOM, or None when there is none."""
+    match = _FRONT_MATTER.match(_to_lf(text))
+    return None if match is None else (match['meta'], match['body'])
+
+
 def read_template(text):
     """Split the template into its manual version and the body that is rendered for the model."""
-    match = _FRONT_MATTER.match(_to_lf(text))
-    if match is None:
+    parts = split_front_matter(text)
+    if parts is None:
         raise ValueError('the prompt template has no front matter between two "---" lines')
-    version = _VERSION.search(match['meta'])
+    meta, body = parts
+    version = _VERSION.search(meta)
     if version is None:
         raise ValueError('the prompt template front matter has no "version:" line')
-    return version['version'], match['body']
+    return version['version'], body
 
 
 def prompt_hash(template_text, log_text):
@@ -53,12 +61,15 @@ def read_text(path):
 
 
 def read_log(path=LOG_PATH):
-    """The log's text normalised as the hash normalises it (no BOM, LF line endings), or None when it does not exist.
+    """The log's body normalised as the hash normalises it (no BOM, LF line endings), or None when it does not exist.
 
-    The model sees exactly the text that `prompt_hash` covers.
+    Front matter, when the log has one, is left out. The model sees exactly the text that `prompt_hash` covers.
     """
     text = read_text(path)
-    return None if text is None else _to_lf(text)
+    if text is None:
+        return None
+    parts = split_front_matter(text)
+    return _to_lf(text) if parts is None else parts[1]
 
 
 class CurrentPrompt(NamedTuple):
@@ -70,9 +81,9 @@ class CurrentPrompt(NamedTuple):
 
 
 def load_current(template_path=TEMPLATE_PATH, log_path=LOG_PATH):
-    """Read the committed template and log once, at wiring time, for the `generate` stage."""
+    """Read the committed template and the log's body once, at wiring time, for the `generate` stage."""
     template_text = read_text(template_path)
     if template_text is None:
         raise FileNotFoundError(f'the prompt template {template_path} does not exist')
     version, body = read_template(template_text)
-    return CurrentPrompt(version=version, hash=prompt_hash(template_text, read_text(log_path)), template=body)
+    return CurrentPrompt(version=version, hash=prompt_hash(template_text, read_log(log_path)), template=body)
