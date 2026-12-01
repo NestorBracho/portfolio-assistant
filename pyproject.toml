@@ -55,7 +55,7 @@ layers = [
 name = "The core and the prompts depend on no framework or provider SDK"
 type = "forbidden"
 source_modules = ["assistant.core", "assistant.prompts"]
-forbidden_modules = ["django", "rest_framework", "anthropic", "psycopg", "redis", "corsheaders", "environ"]
+forbidden_modules = ["django", "rest_framework", "anthropic", "psycopg", "redis", "corsheaders", "environ", "pgvector", "httpx2"]
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "config.settings"

@@ -9,3 +9,5 @@ redis==8.2.0
 django-environ==0.14.0
 boto3==1.44.15
 PyYAML==6.0.4
+pgvector==0.5.1
+httpx2==2.17.0  # already installed through anthropic; pinned because voyage_embeddings calls it directly

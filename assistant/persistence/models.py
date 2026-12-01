@@ -1,4 +1,5 @@
-"""Conversations and their messages, one message per chat turn (FR6, AD-8, AD-10).
+"""Conversations and their messages, one message per chat turn (FR6, AD-8, AD-10), and the knowledge chunks the
+retrieval index holds (FR15, ADR 8).
 
 Only the `django_store` adapter, the admin, migrations and management commands use these models; the core works with
 its own dataclasses.
@@ -6,8 +7,10 @@ its own dataclasses.
 
 import uuid
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+from pgvector.django import VectorField
 
 from assistant.core.turn import Reason
 
@@ -86,3 +89,31 @@ class Message(models.Model):
         # A flag without a note is fine; a note on an answer that is not flagged is a mistake
         if self.bad_answer_note and not self.bad_answer:
             raise ValidationError({'bad_answer_note': 'A note needs the bad answer flag.'})
+
+
+class KnowledgeChunk(models.Model):
+    """One section of `knowledge/` and its embedding (FR15, FR16, ADR 8). Only `ingest_knowledge` writes these rows."""
+
+    # The chunk's id from the chunking: file stem and heading-path slug, stable while the headings are. Messages cite
+    # it in `source_ids`, without a foreign key
+    id = models.CharField(primary_key=True, max_length=255)
+    # The knowledge file's name, such as cv-content.md
+    file = models.CharField(max_length=255)
+    # The heading path, joined by " › "
+    title = models.TextField()
+    language = models.CharField(max_length=8)
+    # The site page for the section; empty when the file names none
+    url = models.CharField(max_length=500, blank=True)
+    text = models.TextField()
+    # SHA-256 of the normalised title and text: a new hash, or a new model, re-embeds the chunk
+    content_hash = models.CharField(max_length=64)
+    embedding_model = models.CharField(max_length=128)
+    embedding = VectorField(dimensions=settings.EMBEDDING_DIMENSIONS)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['id']
+
+    def __str__(self):
+        return self.id

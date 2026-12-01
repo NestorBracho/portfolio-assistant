@@ -35,9 +35,9 @@ as a pipeline of stages. Each phase of the brief adds stages, turn fields or ada
 | Layer | Directory | Holds |
 | --- | --- | --- |
 | Core | `assistant/core/` | The turn, the stages, the runner, the ports, pricing, the static-message catalog, the confidential-term matcher (from phase 3). No Django, no provider SDKs |
-| Driven adapters | `assistant/adapters/` | Implementations of the ports: the Claude model, the Django-backed store, the knowledge source (the log in phase 1, retrieval over pgvector from phase 2), the Voyage embeddings client, the clock |
+| Driven adapters | `assistant/adapters/` | Implementations of the ports: the Claude model, the Django-backed store, the knowledge source (the log in phase 1, retrieval over pgvector from phase 2), the clock |
 | Driving adapter | `assistant/api/` | DRF views, serializers, throttling |
-| Persistence | `assistant/persistence/` | The Django app: ORM models (the knowledge chunks among them), migrations, admin, management commands (ingestion and the retrieval measurement among them) |
+| Persistence | `assistant/persistence/` | The Django app: ORM models (the knowledge chunks among them), migrations, admin, management commands (ingestion and the retrieval measurement among them), and the clients of external services they use: S3 (`backup_storage`) and Voyage AI embeddings (`voyage_embeddings`, which the `pgvector_knowledge` adapter imports too) |
 | Prompt | `assistant/prompts/` | Clio's system prompt template, with its manual version |
 | Knowledge | `knowledge/` | The knowledge base in Markdown: the log, which is the core from phase 2 (FR14), and the indexed files (FR13) |
 | Evaluations | `evals/` | A Django app outside `assistant`: the cases (FR26) and the retrieval set (FR24), the thresholds, the checkers, the scoring, the judge client and the `run_evals` command (from phase 3) |
@@ -334,7 +334,7 @@ flowchart LR
 
 | Concern | Convention |
 | --- | --- |
-| Naming | Stages are modules in `core/stages/` named after what they decide (`kill_switch`, `budget`, `knowledge`, `generate`). Adapters are named `<provider>_<port>` (`anthropic_model`, `django_store`, `file_knowledge`, `pgvector_knowledge`, `system_clock`); the Voyage client is `voyage_embeddings` |
+| Naming | Stages are modules in `core/stages/` named after what they decide (`kill_switch`, `budget`, `knowledge`, `generate`). Adapters are named `<provider>_<port>` (`anthropic_model`, `django_store`, `file_knowledge`, `pgvector_knowledge`, `system_clock`); the Voyage client is `persistence/voyage_embeddings`, beside `backup_storage`, so the ingestion command and the `pgvector_knowledge` adapter both import it without crossing a layer upward |
 | Turn fields (phase 1) | Runner: `conversation_id`, `message_id`, `started_at`, `question`, `page_language`, `history`. `budget`: `month_spend_eur`. `knowledge`: `knowledge`. `generate`: `answer`, `usages`, `cut_off` |
 | Turn fields (phase 2) | `generate`: `cited_source_ids`. Everything else retrieval adds lives inside `knowledge` (AD-17) |
 | Ids and dates | UUIDs for conversations and messages. Dates in UTC, ISO 8601 |
@@ -364,10 +364,9 @@ flowchart LR
 | django-environ | 0.14.0 (used only in `config/settings`, AD-11) |
 | PyYAML | 6.0.4 (the front matter of `knowledge/` files, read by `assistant/persistence/knowledge_files`) |
 | import-linter | 2.17 |
-| PyYAML | 6.0.4, in the development requirements; moved to the runtime ones by the first story that reads `evals/` outside the tests |
 | PostgreSQL with pgvector | `pgvector/pgvector:0.8.7-pg18` |
-| pgvector (Python, Django field) | pinned to the latest release by the story that adds it |
-| voyageai (Python SDK) | pinned to the latest release by the story that adds it |
+| pgvector (Python, Django field) | 0.5.1 (`VectorField` and the `vector` extension migration) |
+| httpx2 | 2.17.0, already installed through anthropic and pinned because `persistence/voyage_embeddings` calls the Voyage API with it directly; no `voyageai` SDK, which would add about 35 packages to the image |
 | Redis | `redis:8.12` |
 | nginx | `nginx:1.30` |
 | supercronic | 0.2.51 |
@@ -435,9 +434,10 @@ Source tree:
 ```text
 assistant/
   core/          # turn.py, runner.py, stages/, ports.py, pricing.py, messages.py (static texts)
-  adapters/      # anthropic_model, django_store, file_knowledge, pgvector_knowledge, voyage_embeddings, system_clock
+  adapters/      # anthropic_model, django_store, file_knowledge, pgvector_knowledge, system_clock
   api/           # views, serializers, throttling
-  persistence/   # models, migrations, admin, management/commands (purge_texts, backup, restore_check,
+  persistence/   # models, migrations, admin, backup_storage, voyage_embeddings, knowledge_files, ingestion,
+                 #   management/commands (purge_texts, backup, restore_check,
                  #   ingest_knowledge, evaluate_retrieval)
   prompts/       # clio.md, with its manual version
 knowledge/       # the knowledge base: the log (the core from phase 2) and the indexed files
@@ -466,10 +466,10 @@ tests/           # fakes for every port live here
 | FR12 kill switch | `core/stages/kill_switch` | AD-4, AD-11 |
 | FR13 indexed knowledge files | `knowledge/`, chunking | AD-18 |
 | FR14 the core | `knowledge/log.md`, `prompts/`, `adapters/pgvector_knowledge` | AD-8, AD-17 |
-| FR15–FR16 idempotent ingestion | `persistence` command, `adapters/voyage_embeddings`, chunking | AD-10, AD-18 |
+| FR15–FR16 idempotent ingestion | `persistence` command, `persistence/voyage_embeddings`, chunking | AD-10, AD-18 |
 | FR17 ingestion in the deploy | `deploy/scripts` | AD-14, AD-18 |
 | FR18 retrieval | `core/stages/knowledge`, `adapters/pgvector_knowledge` | AD-2, AD-17 |
-| FR19 query embedding priced | `core/pricing`, `adapters/voyage_embeddings` | AD-7, AD-15 |
+| FR19 query embedding priced | `core/pricing`, `persistence/voyage_embeddings` | AD-7, AD-15 |
 | FR20 degraded knowledge | `adapters/pgvector_knowledge` | AD-5, AD-19 |
 | FR21–FR22 citations and `sources` | `core/stages/generate`, `api` | AD-17, AD-20 |
 | FR23 new prompt version, index traceability | `prompts/`, `persistence` | AD-8, AD-18 |

@@ -1,4 +1,5 @@
-"""Story 5.1: `ingest_knowledge --dry-run` lists the chunks offline, with no database query and no provider call."""
+"""Stories 5.1 and 5.2: `ingest_knowledge --dry-run` lists the chunks offline, with no database query and no provider
+call; without it, the command embeds only what changed, with the fake embeddings client."""
 
 import io
 import socket
@@ -8,8 +9,12 @@ from django.core.management import CommandError, call_command
 from django.db import connections
 
 from assistant.persistence import knowledge_files
+from assistant.persistence.ingestion import index_version
 from assistant.persistence.knowledge_files import load_chunks
 from assistant.persistence.management.commands import ingest_knowledge
+from assistant.persistence.models import KnowledgeChunk
+from assistant.persistence.voyage_embeddings import EmbeddingError
+from tests.fakes import FakeEmbeddings
 
 
 def run(*args):
@@ -82,9 +87,106 @@ def test_a_problem_fails_the_run_naming_it(offline, tmp_path, monkeypatch, files
         run('--dry-run')
 
 
-def test_without_dry_run_it_says_the_ingestion_arrives_in_story_5_2(offline):
-    with pytest.raises(CommandError, match='story 5.2'):
+def test_the_dry_run_needs_no_key(offline, settings):
+    settings.VOYAGE_API_KEY = ''
+
+    assert run('--dry-run').startswith(load_chunks()[0].id)
+
+
+FIXTURE = '---\nindexed: true\nlanguage: es\nurl: /{lang}/a/\n---\n# A\n\n## One\n\nUno.\n\n## Two\n\nDos.\n'
+
+
+@pytest.fixture
+def knowledge(tmp_path, monkeypatch, settings):
+    """A one-file knowledge directory, a key and the fake client in place of Voyage."""
+    (tmp_path / 'a.md').write_text(FIXTURE, encoding='utf-8')
+    monkeypatch.setattr(ingest_knowledge, 'KNOWLEDGE_DIR', tmp_path)
+    settings.VOYAGE_API_KEY = 'test-key'
+    settings.EMBEDDING_MODEL = 'voyage-4'
+    fake = FakeEmbeddings()
+    monkeypatch.setattr(ingest_knowledge, 'build_embedder', lambda: fake)
+    fake.directory = tmp_path
+    return fake
+
+
+@pytest.mark.django_db
+def test_two_runs_embed_once_and_the_second_writes_nothing(knowledge):
+    version = index_version(load_chunks(knowledge.directory), 'voyage-4')
+
+    first = run()
+    stamps = dict(KnowledgeChunk.objects.values_list('id', 'updated_at'))
+    second = run()
+
+    assert first == (
+        'added\ta/one\n'
+        'added\ta/two\n'
+        'voyage-4: added 2, changed 0, removed 0, unchanged 0; 14 tokens embedded\n'
+        f'Index version: {version}\n'
+    )
+    assert len(knowledge.calls) == 1
+    assert dict(KnowledgeChunk.objects.values_list('id', 'updated_at')) == stamps
+    assert second == (
+        f'voyage-4: added 0, changed 0, removed 0, unchanged 2; 0 tokens embedded\nIndex version: {version}\n'
+    )
+    assert KnowledgeChunk.objects.get(id='a/two').url == '/es/a/'
+
+
+@pytest.mark.django_db
+def test_an_edit_and_a_removal_are_reported(knowledge):
+    run()
+    edited = FIXTURE.replace('## Two\n\nDos.\n', '').replace('Uno.', 'Uno!')
+    (knowledge.directory / 'a.md').write_text(edited, encoding='utf-8')
+
+    output = run()
+
+    assert output.startswith('changed\ta/one\nremoved\ta/two\nvoyage-4: added 0, changed 1, removed 1, unchanged 0;')
+    assert list(KnowledgeChunk.objects.values_list('id', 'text')) == [('a/one', 'Uno!')]
+
+
+def test_an_empty_key_refuses_before_reading_the_table(offline, knowledge, settings):
+    settings.VOYAGE_API_KEY = ''
+
+    with pytest.raises(CommandError, match='VOYAGE_API_KEY is empty'):
         run()
+    assert knowledge.calls == []
+
+
+@pytest.mark.django_db
+def test_a_failed_embedding_exits_naming_it_and_writes_nothing(knowledge):
+    run()
+    rows = list(KnowledgeChunk.objects.order_by('id').values())
+    (knowledge.directory / 'a.md').write_text(FIXTURE.replace('Uno.', 'Uno!'), encoding='utf-8')
+    knowledge.error = EmbeddingError('Voyage AI answered HTTP 401: Unauthorized')
+
+    with pytest.raises(CommandError, match='nothing was written: Voyage AI answered HTTP 401'):
+        run()
+    assert list(KnowledgeChunk.objects.order_by('id').values()) == rows
+
+
+def test_no_chunk_at_all_refuses_to_empty_the_index(offline, knowledge, monkeypatch):
+    (knowledge.directory / 'a.md').write_text('---\nindexed: false\n---\n# A\n\n## One\n\nUno.\n', encoding='utf-8')
+    monkeypatch.setattr(ingest_knowledge, 'build_embedder', lambda: pytest.fail('the embedder was built'))
+
+    with pytest.raises(CommandError, match='knowledge/ produced no chunk: refusing to empty the index'):
+        run()
+
+
+def test_bad_knowledge_exits_before_any_call(offline, knowledge):
+    (knowledge.directory / 'b.md').write_text('# B\n\n## X\n\nText.\n', encoding='utf-8')
+
+    with pytest.raises(CommandError, match='b.md has no front matter'):
+        run()
+    assert knowledge.calls == []
+
+
+def test_the_real_embedder_comes_from_the_settings(settings):
+    settings.VOYAGE_API_KEY = 'test-key'
+    settings.EMBEDDING_MODEL = 'voyage-4'
+    settings.EMBEDDING_DIMENSIONS = 1024
+
+    embedder = ingest_knowledge.build_embedder()
+
+    assert (embedder._model, embedder._dimensions, embedder._api_key) == ('voyage-4', 1024, 'test-key')
 
 
 def test_the_command_reads_the_repository_knowledge_directory():
