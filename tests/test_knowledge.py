@@ -1,4 +1,4 @@
-"""The `knowledge` stage and the `file_knowledge` adapter (FR3, AD-8, AD-17), and the log's size budget."""
+"""The `knowledge` stage and the `file_knowledge` adapter (FR3, AD-8, AD-17), and the core's size and content (FR14)."""
 
 import ast
 import dataclasses
@@ -21,8 +21,9 @@ REPO = Path(__file__).resolve().parent.parent
 LOG_SOURCE_ID = 'knowledge/log.md'
 HISTORY = (Exchange(question='Who is Nestor?', answer='A developer.'),)
 
-# FR3: the log stays under about 5,000 tokens.
-LOG_TOKEN_LIMIT = 5_000
+# FR14: the log is the core, always in the prompt, and stays under about 1,500 tokens (phase 1 allowed 5,000).
+LOG_TOKEN_LIMIT = 1_500
+CORE_SECTIONS = ['Quién es', 'Disponibilidad', 'Qué ofrece', 'Secciones del sitio', 'Sobre Clio']
 BYTES_PER_TOKEN = 3
 
 
@@ -167,7 +168,7 @@ def test_the_real_log_lands_inside_the_log_tags_of_the_prompt():
     assert turn.knowledge.source_ids == (LOG_SOURCE_ID,)
 
 
-# The size budget (FR3)
+# The core: its size budget and what it holds (FR14)
 
 
 def _budget_error(text):
@@ -176,8 +177,9 @@ def _budget_error(text):
     if estimate <= LOG_TOKEN_LIMIT:
         return None
     return (
-        f'the log is estimated at {estimate} tokens, over the limit of about {LOG_TOKEN_LIMIT} (FR3). '
-        f'Estimator: ceil(UTF-8 bytes / {BYTES_PER_TOKEN}), which errs high. Shorten {LOG_SOURCE_ID}.'
+        f'the log is estimated at {estimate} tokens, over the limit of about {LOG_TOKEN_LIMIT} (FR14). '
+        f'Estimator: ceil(UTF-8 bytes / {BYTES_PER_TOKEN}), which errs high. Move detail from {LOG_SOURCE_ID} to an '
+        'indexed file in knowledge/.'
     )
 
 
@@ -186,6 +188,23 @@ def test_the_log_stays_under_the_token_budget():
     assert text is not None, f'the log {LOG_PATH} does not exist'
     error = _budget_error(text)
     assert error is None, error
+
+
+def _core():
+    text = read_log()
+    assert text is not None, f'the log {LOG_PATH} does not exist'
+    return text
+
+
+def test_the_core_holds_who_nestor_is_his_availability_offer_the_site_and_clio():
+    headings = [line.removeprefix('## ') for line in _core().splitlines() if line.startswith('## ')]
+    assert headings == CORE_SECTIONS
+
+
+def test_the_core_says_clio_is_in_phase_2():
+    core = ' '.join(_core().split())
+    assert 'fase 2 de siete' in core
+    assert 'fase 1' not in core
 
 
 @pytest.mark.parametrize(('text', 'tokens'), [('', 0), ('abc', 1), ('abcd', 2), ('é', 1), ('ééé', 2)])
