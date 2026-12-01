@@ -13,14 +13,39 @@ nothing changed calls no provider and writes no row. An empty `VOYAGE_API_KEY` s
 
 Any problem in the files (no front matter, an unknown key, a rule that matches nothing, two chunks with one id) or a
 failed embedding stops it with exit 1 and writes nothing.
+
+Every deploy runs it (story 6.3, FR17), so two runs could overlap: one started by hand during a deploy, say. A run
+holds a PostgreSQL session advisory lock while it reads and writes the table; a second run that finds it held stops
+at once with exit 1, writing nothing, rather than colliding with the first.
 """
+
+from contextlib import contextmanager
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+from django.db import connection
 
 from assistant.persistence.ingestion import sync
 from assistant.persistence.knowledge_files import KNOWLEDGE_DIR, KnowledgeError, load_chunks
 from assistant.persistence.voyage_embeddings import EmbeddingError, VoyageEmbeddings
+
+# The advisory lock's key, one bigint for this command alone: the first eight bytes of SHA-256('ingest_knowledge')
+INGESTION_LOCK = 0x3E0AAEA6651B8EEC
+
+
+@contextmanager
+def ingestion_lock():
+    """Holds the ingestion's session advisory lock; raises `CommandError` at once if another session holds it."""
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT pg_try_advisory_lock(%s)', [INGESTION_LOCK])
+        (acquired,) = cursor.fetchone()
+    if not acquired:
+        raise CommandError('another ingestion is running: nothing was written; run it again once that one ends')
+    try:
+        yield
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT pg_advisory_unlock(%s)', [INGESTION_LOCK])
 
 
 def build_embedder():
@@ -51,10 +76,11 @@ class Command(BaseCommand):
             raise CommandError('knowledge/ produced no chunk: refusing to empty the index')
         embedder = build_embedder()
         model = settings.EMBEDDING_MODEL
-        try:
-            report = sync(chunks, embedder, model)
-        except EmbeddingError as error:
-            raise CommandError(f'The embedding failed, nothing was written: {error}') from None
+        with ingestion_lock():
+            try:
+                report = sync(chunks, embedder, model)
+            except EmbeddingError as error:
+                raise CommandError(f'The embedding failed, nothing was written: {error}') from None
         for group in ('added', 'changed', 'removed'):
             for chunk_id in getattr(report, group):
                 self.stdout.write(f'{group}\t{chunk_id}')

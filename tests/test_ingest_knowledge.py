@@ -163,6 +163,47 @@ def test_a_failed_embedding_exits_naming_it_and_writes_nothing(knowledge):
     assert list(KnowledgeChunk.objects.order_by('id').values()) == rows
 
 
+@pytest.mark.django_db
+def test_a_second_run_while_one_holds_the_lock_stops_writing_nothing(knowledge):
+    # Another session, as a second ingestion would be, holds the lock (story 6.3)
+    other = connections['default'].copy()
+    try:
+        with other.cursor() as cursor:
+            cursor.execute('SELECT pg_try_advisory_lock(%s)', [ingest_knowledge.INGESTION_LOCK])
+            assert cursor.fetchone() == (True,)
+
+        with pytest.raises(CommandError, match='another ingestion is running: nothing was written'):
+            run()
+        assert knowledge.calls == []
+        assert not KnowledgeChunk.objects.exists()
+
+        with other.cursor() as cursor:
+            cursor.execute('SELECT pg_advisory_unlock(%s)', [ingest_knowledge.INGESTION_LOCK])
+        assert run().startswith('added\ta/one\n')
+
+        # The run released the lock when it ended, so another session can take it
+        with other.cursor() as cursor:
+            cursor.execute('SELECT pg_try_advisory_lock(%s)', [ingest_knowledge.INGESTION_LOCK])
+            assert cursor.fetchone() == (True,)
+    finally:
+        other.close()
+
+
+@pytest.mark.django_db
+def test_a_failed_embedding_releases_the_lock(knowledge):
+    knowledge.error = EmbeddingError('Voyage AI answered HTTP 503')
+    with pytest.raises(CommandError, match='nothing was written'):
+        run()
+
+    other = connections['default'].copy()
+    try:
+        with other.cursor() as cursor:
+            cursor.execute('SELECT pg_try_advisory_lock(%s)', [ingest_knowledge.INGESTION_LOCK])
+            assert cursor.fetchone() == (True,)
+    finally:
+        other.close()
+
+
 def test_no_chunk_at_all_refuses_to_empty_the_index(offline, knowledge, monkeypatch):
     (knowledge.directory / 'a.md').write_text('---\nindexed: false\n---\n# A\n\n## One\n\nUno.\n', encoding='utf-8')
     monkeypatch.setattr(ingest_knowledge, 'build_embedder', lambda: pytest.fail('the embedder was built'))

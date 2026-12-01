@@ -31,6 +31,13 @@ This page holds no account ids, ARNs with real ids, instance ids or secrets. Whe
    - checks out the SHA, detached, and pulls its image;
    - checks nginx's configuration with `nginx -t` if it changed, so a configuration nginx rejects fails here;
    - runs `migrate` in a one-off container of the new image, while the running one keeps serving;
+   - runs `ingest_knowledge` in another one-off container of the new image, so the pgvector index matches the
+     `knowledge/` of the commit being deployed (FR17, [ADR 8](adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md)). It embeds only what changed, with the host's
+     `VOYAGE_API_KEY`, and prints each change, the counts and the index version, which reach the workflow's output.
+     It writes in one transaction, so the running API keeps the previous index until it commits, and a failed
+     ingestion leaves that index as it was. Like a migration, a finished ingestion is not undone by a later failure.
+     CI's smoke deploy, which has no Voyage key, sets `DEPLOY_INGESTION=dry-run` and only lists the chunks; the
+     Deploy workflow never sets it, and any other value makes the script refuse to start;
    - if anything so far failed, puts the checkout back at the commit it was at, so the host is as it was;
    - writes `API_IMAGE=<image>` to `.env`, so later manual Compose commands keep the deployed image;
    - runs `up -d --wait`, which recreates the `api` and `cron` containers (both run `API_IMAGE`, so the scheduled
@@ -135,6 +142,49 @@ the first deploy by hand works (section 3); delete it, or set it to anything els
 4. Deploy by hand (next section) with the SHA of `main`'s head.
 5. Once it works, set `DEPLOY_ENABLED` to `true` (section 2). Every later merge deploys on its own.
 
+### The first deploy of phase 2: the knowledge index
+
+From phase 2 on, every deploy runs `ingest_knowledge`, which needs `VOYAGE_API_KEY` in the host's `.env`. Without
+it the ingestion refuses to run (`VOYAGE_API_KEY is empty`) and the deploy stops before anything restarts, so the
+first deploy that carries the ingestion needs the key in place first:
+
+1. **Record the phase 1 baseline first** ([baseline-phase-1.md](baseline-phase-1.md), its procedure). From this
+   deploy on, retrieved sections reach the model, and phase 1's answers can no longer be measured.
+2. **Add the key to `.env`**, in an SSM session on the host ([host runbook](runbook-production-host.md), section 2),
+   as root, in `/opt/portfolio-assistant`. Take the production Voyage AI key from the password manager and set it in
+   its `VOYAGE_API_KEY=` line (add the line if this `.env` predates it) with an editor, never with `echo` or a
+   command line that would keep it in the shell's history, and never print the file to check it:
+
+   ```bash
+   sudo vi .env                              # VOYAGE_API_KEY=<the key>
+   grep -c '^VOYAGE_API_KEY=.' .env          # prints 1 when the line has a value, without showing it
+   ```
+
+   Nothing needs restarting: the deploy reads `.env` for its one-off ingestion container and recreates the `api` and
+   `cron` containers, which then read the key too.
+3. **Deploy** as usual (merge, or by hand as [section 4](#4-deploying-a-sha-by-hand-and-rolling-back) says). The
+   host's output shows `deploy: ingesting knowledge/`, one `added` line per chunk, the counts and an
+   `Index version:` line.
+4. **Prove it is idempotent in production.** On the host, run the ingestion again with the deployed image:
+
+   ```bash
+   COMPOSE="docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml"
+   $COMPOSE run --rm api python manage.py ingest_knowledge
+   ```
+
+   It must print no `added`, `changed` or `removed` line, `added 0, changed 0, removed 0` with every chunk
+   `unchanged`, `0 tokens embedded`, and the same `Index version:` as the deploy printed.
+5. **Check an answer.** Ask Clio a question through the site, then open its conversation in the admin
+   ([runbook](runbook.md#labelling-conversations)): Clio's message shows the index version the deploy printed, and
+   its knowledge is not degraded.
+
+**What a degraded turn looks like in the admin.** When retrieval fails (Voyage down or slow, the search raising, or
+no key), Clio still answers, from the core alone, and the message records it: `knowledge_degraded` is true and its
+kind names what failed, the error's class, or `no_key` when `VOYAGE_API_KEY` is empty (story 6.2). The messages list
+can be filtered by both, so a filter on degraded messages shows every turn answered without retrieval. A run of
+`no_key` turns means the key is missing from `.env` (the API also logs once at startup that retrieval is off); a run
+of another kind points at the provider, in the api's logs.
+
 ## 4. Deploying a SHA by hand, and rolling back
 
 A rollback is a deploy of an earlier commit on `main` whose image exists. In GitHub: **Actions**, **Deploy**, **Run
@@ -150,7 +200,10 @@ workflow refuses, before reaching AWS, a SHA that is short, not on `main` or wit
 
 The deploy runs today's `deploy.sh` against the old commit's Compose files and image. Its `up` runs with
 `--remove-orphans`, so a rollback to a commit from before the `cron` service stops the newer `cron` container rather
-than leaving it running. The schema is not rolled back: migrations only ever move forward, which is why the next rule
+than leaving it running. A rollback also runs `ingest_knowledge` with the older commit's `knowledge/`: every chunk
+that differs is embedded again, which costs Voyage tokens and needs the key and Voyage AI up, as any deploy that
+changes `knowledge/` does. A rollback to a commit from before story 5.2 (no `assistant/persistence/ingestion.py`)
+skips the ingestion and leaves the index as it is; that code never reads it. The schema is not rolled back: migrations only ever move forward, which is why the next rule
 matters.
 
 Things to know:
@@ -204,9 +257,15 @@ Never print the whole `.env`, or `$COMPOSE config` without `--quiet`: both show 
 | `another deploy is running on this host`     | A deploy is in progress, or one died holding the lock; the lock is released when its process ends. Wait and run it again |
 | `the checkout has edited tracked files`      | Someone edited a tracked file on the host. Put the change in a commit, then `git checkout -- <file>` on the host, and deploy again |
 | a failed `migrate`                           | The checkout is put back at the commit it was at, the old image is still serving and `.env` was not touched. Fix the migration and merge again |
+| `the ingestion failed; the index is as it was` | `ingest_knowledge` stopped before writing: the checkout is put back, the old image is still serving with the previous index and `.env` was not touched. The line above it says why; see the next rows. Fix the cause and deploy again |
+| `VOYAGE_API_KEY is empty`                    | The host's `.env` has no Voyage key. Add it ([section 3](#the-first-deploy-of-phase-2-the-knowledge-index)) and deploy again |
+| `The embedding failed, nothing was written`  | Voyage AI refused or didn't answer (a wrong or revoked key, an outage, a rate limit). Nothing was written. Check the key, or wait for the provider, and deploy again. A deploy whose `knowledge/` didn't change calls no provider, so only deploys that change `knowledge/` wait for Voyage |
+| a `knowledge/` problem (`has no front matter`, `unknown front matter key`, `names no heading`, `produced no chunk`) | The commit's knowledge base doesn't parse. Run `python manage.py ingest_knowledge --dry-run` locally, fix the file, and merge again |
+| `another ingestion is running`               | A run of `ingest_knowledge` started by hand still holds the ingestion's lock. Wait for it to end, then deploy again. To find the session holding it: `$COMPOSE exec postgres psql -U assistant -d assistant -c "select pid, state, query_start from pg_stat_activity where pid in (select pid from pg_locks where locktype = 'advisory')"`; if it is stuck, end it with `select pg_terminate_backend(<pid>)` in the same `psql` |
+| `DEPLOY_INGESTION must be unset or 'dry-run'` | Something set `DEPLOY_INGESTION` for a production deploy. Only CI's smoke deploy sets it; remove it |
 | a failed `nginx -t`                          | The new nginx configuration was rejected before migrating; the checkout is put back and nothing else changed. Fix `deploy/nginx/api.conf` and merge again |
 | `could not read the command's status`        | The deploy role can't read the command (its permission policy, section 1). The command may still be running on the host: check there before deploying again |
-| `answered 502` or the `up` step timing out   | The new image doesn't become healthy. `.env` already names it, so restarts keep it: roll back (section 4) to the previous SHA, then look at the api's logs |
+| `answered 502` or the `up` step timing out   | The new image doesn't become healthy. `.env` already names it, so restarts keep it: roll back (section 4) to the previous SHA, then look at the api's logs. The index already matches the new commit's `knowledge/`; the rollback re-runs the ingestion with the older one |
 | `the api container runs ..., not ...`        | Something else started the `api` container. Run the deploy again                    |
 | `the cron container runs ..., not ...`       | The `cron` container wasn't recreated with the new image, or something else started it. `.env` already names the new image: run the deploy again. If it fails the same way, look at `$COMPOSE ps cron` and `$COMPOSE logs --tail 100 cron` |
 | `no cron container is running`               | The `cron` service didn't start, or exited. Look at `$COMPOSE logs --tail 100 cron`, then run the deploy again |

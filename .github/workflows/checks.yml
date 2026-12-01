@@ -154,10 +154,13 @@ jobs:
           cache-to: type=gha,mode=max
 
       # Production's shape on the runner: a self-signed pair where the origin certificate goes, and a .env with
-      # CI-only values. The script finds the checkout at the SHA and the image loaded, so it neither fetches nor pulls
+      # CI-only values. The script finds the checkout at the SHA and the image loaded, so it neither fetches nor pulls.
+      # With no Voyage key here, the ingestion step lists knowledge/ with --dry-run instead of embedding it; only this
+      # step sets DEPLOY_INGESTION, never the Deploy workflow
       - name: Smoke deploy, through nginx
         env:
           IMAGE: ${{ steps.name.outputs.image }}
+          DEPLOY_INGESTION: dry-run
         run: |
           sudo mkdir -p /etc/ssl/cloudflare-origin
           sudo openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=api.nestorbracho.com" \

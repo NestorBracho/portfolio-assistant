@@ -1,4 +1,5 @@
-"""Story 2.5: the workflows that build and deploy the image, deploy/scripts/deploy.sh and gunicorn's logging.
+"""Stories 2.5 and 6.3: the workflows that build and deploy the image, deploy/scripts/deploy.sh (with the ingestion
+that refreshes the index on every deploy) and gunicorn's logging.
 
 The workflows are checked as YAML. The script runs with bash in a throwaway git repository, against stub `docker`,
 `curl`, `flock` and `sleep` that come first on PATH and log every call, so no test can reach Docker or the network.
@@ -83,6 +84,17 @@ def test_the_image_is_built_after_every_check_and_pushed_only_from_main():
     assert all(steps[index].get('if') == MAIN_PUSH for index in pushes)
     # The push comes after the smoke deploy, so a failed smoke never publishes
     assert min(pushes) > steps.index(smoke)
+
+
+def test_only_the_smoke_deploy_lists_knowledge_instead_of_embedding_it():
+    # CI has no Voyage key, so its smoke deploy runs the ingestion as a dry run (story 6.3)
+    steps = _workflow('checks.yml')['jobs']['image']['steps']
+    smoke = next(step for step in steps if 'deploy/scripts/deploy.sh' in step.get('run', ''))
+    assert smoke['env']['DEPLOY_INGESTION'] == 'dry-run'
+    others = [step for step in steps if step is not smoke]
+    assert not any('DEPLOY_INGESTION' in json.dumps(step) for step in others)
+    # Production always runs the real ingestion: the Deploy workflow never names the variable
+    assert 'DEPLOY_INGESTION' not in (WORKFLOWS / 'deploy.yml').read_text(encoding='utf-8')
 
 
 def test_main_calls_the_deploy_workflow_after_every_job():
@@ -261,6 +273,14 @@ case "$*" in
         cp .env "$STUB_DIR/env-at-migrate"
         [ -f "$STUB_DIR/migrate-fails" ] && exit 1
         exit 0 ;;
+    *' run --rm api python manage.py ingest_knowledge'*)
+        cp .env "$STUB_DIR/env-at-ingest"
+        if [ -f "$STUB_DIR/ingest-fails" ]; then
+            echo "CommandError: The embedding failed, nothing was written" >&2
+            exit 1
+        fi
+        echo "Index version: 0123abcd"
+        exit 0 ;;
     *' run --rm --no-deps nginx nginx -t'*)
         [ ! -f "$STUB_DIR/nginx-t-fails" ] ;;
     *' up '*)
@@ -293,8 +313,11 @@ echo "flock $*" >> "$STUB_DIR/calls.log"
 SLEEP_STUB = '#!/usr/bin/env bash\n'
 
 # Puts the stub directory first on PATH (as a path bash understands, on Windows too), then runs the script from the
-# checkout, as the workflow does
-RUNNER = 'export STUB_DIR="$(cd "$1" && pwd)"; export PATH="$STUB_DIR:$PATH"; cd "$2"; shift 2; exec bash "$@"'
+# checkout, as the workflow does, with DEPLOY_INGESTION unset as on the host unless a NAME=value argument sets it
+RUNNER = (
+    'export STUB_DIR="$(cd "$1" && pwd)"; export PATH="$STUB_DIR:$PATH"; cd "$2"; shift 2; '
+    'unset DEPLOY_INGESTION; exec env "$@"'
+)
 
 ENV_FILE = 'DJANGO_SECRET_KEY=test-only\nAPI_IMAGE=ghcr.io/owner/repo:' + '0' * 40 + '\nPOSTGRES_PASSWORD=test-only\n'
 NGINX_CONF = 'server { listen 443 ssl; }\n'
@@ -320,11 +343,13 @@ class Host:
 
     def __init__(self, tmp_path):
         self.stubs = tmp_path / 'stubs'
-        origin = tmp_path / 'origin'
+        origin = self.origin = tmp_path / 'origin'
         self.checkout = tmp_path / 'checkout'
 
         _git(tmp_path, 'init', '--quiet', '--initial-branch=main', str(origin))
         _write(origin / '.gitignore', '.env\n')
+        # Both commits come after story 5.2, so the deploy runs the ingestion
+        _write(origin / 'assistant' / 'persistence' / 'ingestion.py', '')
         _write(origin / 'deploy' / 'docker-compose.yml', 'services: {}\n')
         _write(origin / 'deploy' / 'docker-compose.prod.yml', 'services: {}\n')
         _write(origin / 'deploy' / 'nginx' / 'api.conf', NGINX_CONF)
@@ -348,9 +373,10 @@ class Host:
         _write(self.stubs / 'health-status', '200')
         _write(self.stubs / 'calls.log', '')
 
-    def deploy(self, image=None, sha=None):
+    def deploy(self, image=None, sha=None, ingestion=None):
+        settings = [] if ingestion is None else [f'DEPLOY_INGESTION={ingestion}']
         result = subprocess.run(
-            [BASH, '-c', RUNNER, 'runner', str(self.stubs), str(self.checkout), SCRIPT.as_posix()]
+            [BASH, '-c', RUNNER, 'runner', str(self.stubs), str(self.checkout), *settings, 'bash', SCRIPT.as_posix()]
             + [image or self.image, sha or self.sha],
             capture_output=True,
             text=True,
@@ -410,17 +436,24 @@ def test_a_deploy_fetches_pulls_migrates_records_the_image_and_starts(host):
     assert host.head() == host.sha
     docker = _docker(calls)
 
-    # In order: pull, migrate with the new image, start, verify
+    # In order: pull, migrate and ingest with the new image, start, verify
     pull = _index(docker, f'docker API_IMAGE= pull --quiet {host.image}')
     migrate = _index(docker, ' run --rm api python manage.py migrate --noinput')
+    ingest = _index(docker, ' run --rm api python manage.py ingest_knowledge')
     up = _index(docker, ' up -d --wait')
     check = _index(docker, 'inspect --format {{.Image}} cafe1234')
-    assert pull < migrate < up < check
-    assert docker[migrate].startswith(f'docker API_IMAGE={host.image} compose --env-file .env ')
-    assert '-f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml' in docker[migrate]
+    assert pull < migrate < ingest < up < check
+    for step in (migrate, ingest):
+        assert docker[step].startswith(f'docker API_IMAGE={host.image} compose --env-file .env ')
+        assert '-f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml' in docker[step]
+    # The real ingestion, not the dry run, and its report reaches the output
+    assert docker[ingest].endswith(' run --rm api python manage.py ingest_knowledge')
+    assert 'deploy: ingesting knowledge/' in result.stdout
+    assert 'Index version: 0123abcd' in result.stdout
 
-    # .env names the new image only after the migrations, and keeps every other line
+    # .env names the new image only after the migrations and the ingestion, and keeps every other line
     assert (host.stubs / 'env-at-migrate').read_text(encoding='utf-8') == ENV_FILE
+    assert (host.stubs / 'env-at-ingest').read_text(encoding='utf-8') == ENV_FILE
     expected = f'DJANGO_SECRET_KEY=test-only\nPOSTGRES_PASSWORD=test-only\nAPI_IMAGE={host.image}\n'
     assert (host.stubs / 'env-at-up').read_text(encoding='utf-8') == expected
     assert host.env() == expected
@@ -475,6 +508,79 @@ def test_a_failed_migration_puts_the_checkout_back_and_leaves_env_and_the_contai
     assert host.head() == host.old_sha
     assert 'putting the checkout back' in result.stderr
     assert not any(' up ' in call for call in _docker(calls))
+
+
+@needs_bash
+def test_a_failed_migration_never_ingests(host):
+    _write(host.stubs / 'migrate-fails', '')
+    _, calls = host.deploy()
+    assert not any('ingest_knowledge' in call for call in _docker(calls))
+
+
+@needs_bash
+def test_a_failed_ingestion_puts_the_checkout_back_and_leaves_env_and_the_containers_alone(host):
+    _write(host.stubs / 'ingest-fails', '')
+    result, calls = host.deploy()
+    assert result.returncode != 0
+    assert 'deploy: the ingestion failed; the index is as it was' in result.stderr
+    assert 'nothing was written' in result.stderr
+    assert host.env() == ENV_FILE
+    assert host.head() == host.old_sha
+    assert 'putting the checkout back' in result.stderr
+    docker = _docker(calls)
+    assert any('ingest_knowledge' in call for call in docker)
+    assert not any(' up ' in call for call in docker)
+    assert not list((host.checkout / '.git').glob('env.deploy.*'))
+
+
+@needs_bash
+def test_a_failed_dry_run_puts_the_checkout_back_and_leaves_env_and_the_containers_alone(host):
+    _write(host.stubs / 'ingest-fails', '')
+    result, calls = host.deploy(ingestion='dry-run')
+    assert result.returncode != 0
+    assert "deploy: the ingestion's dry run failed" in result.stderr
+    assert host.env() == ENV_FILE
+    assert host.head() == host.old_sha
+    assert 'putting the checkout back' in result.stderr
+    assert not any(' up ' in call for call in _docker(calls))
+
+
+@needs_bash
+def test_a_rollback_to_a_commit_before_the_ingestion_skips_it_and_starts(host):
+    # A phase 1 commit: no assistant/persistence/ingestion.py, so its image has no real ingest_knowledge
+    _git(host.origin, 'rm', '--quiet', 'assistant/persistence/ingestion.py')
+    _git(host.origin, 'commit', '--quiet', '-m', 'before story 5.2')
+    sha = _git(host.origin, 'rev-parse', 'HEAD')
+    image = f'ghcr.io/owner/repo:{sha}'
+    result, calls = host.deploy(image, sha)
+    assert result.returncode == 0, result.stderr
+    assert f'deploy: commit {sha} predates the ingestion (story 5.2): the index is left as it is' in result.stdout
+    docker = _docker(calls)
+    assert not any('ingest_knowledge' in call for call in docker)
+    assert _index(docker, 'manage.py migrate') < _index(docker, ' up -d --wait')
+    assert f'API_IMAGE={image}\n' in host.env()
+
+
+@needs_bash
+def test_the_smoke_deploy_runs_the_ingestion_as_a_dry_run(host):
+    result, calls = host.deploy(ingestion='dry-run')
+    assert result.returncode == 0, result.stderr
+    docker = _docker(calls)
+    ingest = _index(docker, 'ingest_knowledge')
+    assert docker[ingest].endswith(' run --rm api python manage.py ingest_knowledge --dry-run')
+    assert _index(docker, 'manage.py migrate') < ingest < _index(docker, ' up -d --wait')
+    assert 'DEPLOY_INGESTION=dry-run' in result.stdout
+
+
+@needs_bash
+@pytest.mark.parametrize('value', ['skip', 'off', 'dry_run', 'DRY-RUN'])
+def test_an_unknown_ingestion_mode_is_refused_before_anything_changes(host, value):
+    result, calls = host.deploy(ingestion=value)
+    assert result.returncode != 0
+    assert "DEPLOY_INGESTION must be unset or 'dry-run'" in result.stderr
+    assert calls == []
+    assert host.head() == host.old_sha
+    assert host.env() == ENV_FILE
 
 
 @needs_bash
