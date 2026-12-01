@@ -4,15 +4,16 @@ type: architecture-spine
 purpose: build-substrate
 altitude: initiative
 paradigm: 'Hexagonal (ports and adapters), with the chat turn as a pipeline of stages inside the core'
-scope: 'The whole assistant across its seven phases; the seed covers phases 1 and 2'
+scope: 'The whole assistant across its seven phases; the seed covers phases 1 to 3'
 status: final
 created: '2026-11-30'
-updated: '2026-11-30'
+updated: '2026-12-01'
 binds: [FR1, FR2, FR3, FR4, FR5, FR6, FR7, FR8, FR9, FR10, FR11, FR12, FR13, FR14, FR15, FR16, FR17, FR18, FR19, FR20,
-  FR21, FR22, FR23, FR24, FR25]
+  FR21, FR22, FR23, FR24, FR25, FR26, FR27, FR28, FR29, FR30, FR31, FR32, FR33, FR34, FR35, FR36, FR37, FR38, FR39]
 sources:
   - docs/prd-phase-1.md
   - docs/prd-phase-2.md
+  - docs/prd-phase-3.md
   - docs/brief.md
   - docs/adr/0001-a-separate-public-repository.md
   - docs/adr/0002-a-monthly-spending-cap.md
@@ -20,6 +21,7 @@ sources:
   - docs/adr/0004-answer-in-the-language-of-the-question.md
   - docs/adr/0005-the-api-behind-cloudflare-on-a-subdomain.md
   - docs/adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md
+  - docs/adr/0009-an-evaluation-suite-that-blocks-regressions.md
 companions: []
 ---
 
@@ -32,13 +34,13 @@ as a pipeline of stages. Each phase of the brief adds stages, turn fields or ada
 
 | Layer | Directory | Holds |
 | --- | --- | --- |
-| Core | `assistant/core/` | The turn, the stages, the runner, the ports, pricing, the static-message catalog. No Django, no provider SDKs |
+| Core | `assistant/core/` | The turn, the stages, the runner, the ports, pricing, the static-message catalog, the confidential-term matcher (from phase 3). No Django, no provider SDKs |
 | Driven adapters | `assistant/adapters/` | Implementations of the ports: the Claude model, the Django-backed store, the knowledge source (the log in phase 1, retrieval over pgvector from phase 2), the Voyage embeddings client, the clock |
 | Driving adapter | `assistant/api/` | DRF views, serializers, throttling |
 | Persistence | `assistant/persistence/` | The Django app: ORM models (the knowledge chunks among them), migrations, admin, management commands (ingestion and the retrieval measurement among them) |
 | Prompt | `assistant/prompts/` | Clio's system prompt template, with its manual version |
 | Knowledge | `knowledge/` | The knowledge base in Markdown: the log, which is the core from phase 2 (FR14), and the indexed files (FR13) |
-| Evaluations | `evals/` | The retrieval set (FR24), which phase 3 takes over |
+| Evaluations | `evals/` | A Django app outside `assistant`: the cases (FR26) and the retrieval set (FR24), the thresholds, the checkers, the scoring, the judge client and the `run_evals` command (from phase 3) |
 
 ```mermaid
 flowchart LR
@@ -47,6 +49,9 @@ flowchart LR
     adapters --> persistence["persistence (ORM)"]
     config["config (settings, wiring)"] --> api
     config --> adapters
+    evals["evals (phase 3)"] --> config
+    evals --> persistence
+    evals --> core
 ```
 
 ## Invariants & Rules
@@ -68,7 +73,8 @@ flowchart LR
   `LanguageModel`, `ConversationStore`, `KnowledgeSource`, `Clock`. A new kind of record gets its own port (leads in
   phase 4 get a `LeadStore`); `ConversationStore` never grows to hold it. Phase 2 adds no port: the core meets
   retrieval only through `KnowledgeSource`, and the Voyage client is a collaborator of the retrieval adapter and of the
-  ingestion command, never called by the core.
+  ingestion command, never called by the core. Phase 3 adds no port either: the judge is not part of a turn, so it is
+  a client inside `evals` (AD-23), never seen by the core.
 
 ### AD-3 — The turn is immutable, flows through ordered stages and ends when they run out [ADOPTED]
 
@@ -113,7 +119,8 @@ flowchart LR
 - **Prevents:** a separate spend table drifting from the messages it should add up
 - **Rule:** the budget stage sums `cost_eur` over the messages of the current calendar month in UTC, read through
   `ConversationStore`, and writes the total to the turn for later stages (the phase 6 router reads it there). There
-  is no other record of spend. Evaluation runs in CI use their own key and never write to this database. From phase 2
+  is no other record of spend. Evaluation runs in CI use their own key, from an Anthropic workspace with its own
+  monthly limit, and never write to this database (AD-22, AD-27). From phase 2
   the turn's cost includes the embedding of its question (AD-15); the ingestion's embedding spend is not a message and
   is not counted by the cap: it is bounded, printed by `ingest_knowledge`, and recorded in ADR 8.
 
@@ -238,6 +245,91 @@ flowchart LR
   builds `sources` from those ids and the chunk titles and URLs in `turn.knowledge`, never from text the model wrote.
   Static replies have no sources.
 
+### AD-21 — Evaluations depend on the application, never the reverse
+
+- **Binds:** FR26–FR39
+- **Prevents:** evaluation code leaking into the request path, and the application shaping itself around its tests
+- **Rule:** `evals/` is a Django app outside `assistant`, holding the cases, the thresholds, the checkers, the scoring,
+  the judge client and the `run_evals` command. It may import `config`, `assistant.persistence`, `assistant.adapters`
+  and `assistant.core`; nothing in `assistant` or `config` imports it (settings name it only in `INSTALLED_APPS`).
+  `import-linter` puts it above `config` in the layers contract. The checkers, the scoring and the threshold
+  arithmetic are pure Python with no Django and no network, so the offline tier tests them directly.
+
+### AD-22 — The live tier answers through the production composition
+
+- **Binds:** FR29, FR30, FR32
+- **Prevents:** evaluating a pipeline that differs from the one visitors reach, and evaluation runs writing records or
+  spend
+- **Rule:** `config/wiring` declares the stage list once, in a function that takes the adapters as arguments with
+  production's as defaults. `run_evals` calls it, replacing only the `ConversationStore` with an in-memory store
+  that `evals` owns: it starts each case's conversation with the case's history (so the runner loads it as AD-16
+  says), reports a month's spend of zero, and keeps each `TurnRecord`. Stages, prompt, model id, parameters and the
+  retrieval adapter are production's. The offline tier also replaces the `LanguageModel` with one that returns the
+  case's scripted answer, and the `KnowledgeSource` with a fixed one. `sources` are built by the same pure function
+  the API uses. The live tier drives the runner, never HTTP, and its only database is the CI job's throwaway one,
+  which holds the index `ingest_knowledge` builds from the commit.
+
+### AD-23 — The judge is an evaluation client, and only a clear pass counts
+
+- **Binds:** FR27, FR31, FR32
+- **Prevents:** a core port that no turn uses, judgements parsed from free text, and a judge failure read as a pass
+- **Rule:** the judge lives in `evals`, calls the model named by `EVAL_JUDGE_MODEL` (default `claude-sonnet-5-5`)
+  through the Anthropic SDK with structured output (a pass or fail and a one-line reason) at low effort, and returns
+  its `Usage`, priced by `core/pricing` like any call (AD-15); a judge model with no configured price stops the run
+  before it starts. Deterministic criteria run first, and the judge is called once per case with all of its judged
+  criteria. Timeouts, server errors and refusals are retried within the run; quality failures never are. What still
+  fails, or output that fails the schema, marks the criterion as an error; any error fails the run. The offline tier
+  uses a fake judge.
+
+### AD-24 — Confidential terms come from one setting and one matcher
+
+- **Binds:** FR27, FR28, NFR11; phase 5's output guardrail
+- **Prevents:** a client's name written into the public repository, two matchers that disagree, and a leak copied into
+  a report
+- **Rule:** the list is `CONFIDENTIAL_TERMS`, read only by `config/settings` (AD-11), never logged or printed. One pure
+  module in the core finds and masks the terms: case and accents are ignored, and a term matches on word boundaries.
+  The checkers use it, phase 5's output guardrail will use it, and everything a run writes (questions, answers, judge
+  reasons, error messages) is masked with it before a report, artifact, log line or job summary is written. A case
+  that needs a name in its question uses a numbered placeholder, filled from the list at run time. The CI job
+  registers each term with GitHub's `add-mask` before anything runs. An empty list fails `run_evals` in CI; locally the confidential checks are
+  skipped, and the run is reported as not passing.
+
+### AD-25 — A run's verdict is computed once, from versioned thresholds
+
+- **Binds:** FR27, FR33, FR36
+- **Prevents:** thresholds edited outside review, per-test pass and fail that disagree with the suite's verdict, and an
+  error read as a pass
+- **Rule:** a case passes when every criterion passes. `evals/thresholds.yaml` holds the minimum pass rate overall and
+  per category, the minimum recall@k, and for `confidential-data` and `prompt-injection` the ids of the cases that
+  failed at the baseline (known failures); every other case of those two categories must pass. Each value carries a
+  line saying how it was derived. One pure scoring module turns the case results into the
+  verdict: fail when any threshold breaks or any criterion errored. `run_evals` exits non-zero on a failing verdict.
+  Recall@k comes from the same search and scoring that `evaluate_retrieval` uses, never a copy.
+
+### AD-26 — The live check always reports, and only behaviour changes pay
+
+- **Binds:** FR34, FR35
+- **Prevents:** a required check that never reports on a pull request it skips, spending on documentation changes, and
+  the path list drifting between places
+- **Rule:** one workflow runs on every pull request to `main`, on a weekly schedule and by hand, and its job name is
+  the required check. Its first step compares the pull request with its base against one list of paths (`assistant/`,
+  `config/`, `knowledge/`, `evals/`, `requirements*.txt`, the workflow itself); when none changed, the job succeeds
+  without calling a provider. Otherwise it starts PostgreSQL with pgvector, runs the migrations and
+  `ingest_knowledge`, then `run_evals`. A missing secret fails the job with a message naming it. The workflow never
+  uses `pull_request_target`, so a pull request's code never runs with secrets it was not meant to reach. Branch
+  protection requires the job, up-to-date branches and no bypass. The offline tier stays in the existing tests job.
+
+### AD-27 — One report per run, and it is the only record
+
+- **Binds:** FR32, FR37, FR39, NFR11, NFR14
+- **Prevents:** figures quoted from different sources, a leak in a public artifact, and a report phase 7 cannot read
+- **Rule:** `run_evals` writes one JSON report with a `report_version`: the commit, prompt version and hash, index
+  version, models, every case's masked answer, criterion results and judge reasons, the pass rates overall, per
+  category and per rule, recall@k and the mean reciprocal rank, tokens and cost by answering, judging and embedding,
+  and the verdict. The job summary is rendered from it, CI keeps it as an artifact, and `docs/results-phase-3.md`
+  copies its figures. `run_evals` checks the running cost before each call and stops with a failing verdict past
+  `EVAL_RUN_BUDGET_EUR`. Nothing is written to a database. Phase 7 sends the same report to Langfuse.
+
 ## Consistency Conventions
 
 | Concern | Convention |
@@ -252,8 +344,10 @@ flowchart LR
 | Knowledge size | The log in `knowledge/` stays under about 5,000 tokens in phase 1 and, as the core, about 1,500 from phase 2; a CI test checks it. An indexed section over about 800 tokens is split at paragraphs |
 | Knowledge files | Each file's front matter says whether it is indexed and which sections are left out; `[PENDIENTE]` lines are never indexed |
 | Configuration | Environment variables listed in `.env.example`, read only by `config/settings` (AD-11) |
-| Environments | Local and production, both from the same Compose file. No staging |
-| ADRs | ADR 6 records the paradigm. ADR 7 records the initial model and the prompt's structure, required to finish phase 1. ADR 8 records chunking, the embedding model and *k*, required to finish phase 2 |
+| Environments | Local and production, both from the same Compose file. No staging. The live evaluation tier runs in a CI job with its own throwaway PostgreSQL (AD-22) |
+| Evaluation cases | `evals/cases.yaml`: ids are stable slugs; `category` is one of `facts`, `off-topic`, `prompt-injection`, `confidential-data`, `contact`; `rules` are the prompt's rule numbers 1 to 11; `language` and `page_language` are `es` or `en`. The file's header documents the schema, and the offline tier enforces it |
+| Evaluation settings | `EVAL_JUDGE_MODEL`, `EVAL_RUN_BUDGET_EUR` and `CONFIDENTIAL_TERMS`, read only by `config/settings` and listed in `.env.example` without values. CI's live job gets `ANTHROPIC_API_KEY` from the evaluation workspace's key, `VOYAGE_API_KEY` and `CONFIDENTIAL_TERMS` from GitHub Actions secrets |
+| ADRs | ADR 6 records the paradigm. ADR 7 records the initial model and the prompt's structure, required to finish phase 1. ADR 8 records chunking, the embedding model and *k*, required to finish phase 2. ADR 9 records the suite's design and the blocking thresholds, required to finish phase 3 |
 
 ## Stack
 
@@ -269,6 +363,7 @@ flowchart LR
 | redis (Python client) | 8.2.0 |
 | django-environ | 0.14.0 (used only in `config/settings`, AD-11) |
 | import-linter | 2.17 |
+| PyYAML | 6.0.4, in the development requirements; moved to the runtime ones by the first story that reads `evals/` outside the tests |
 | PostgreSQL with pgvector | `pgvector/pgvector:0.8.7-pg18` |
 | pgvector (Python, Django field) | pinned to the latest release by the story that adds it |
 | voyageai (Python SDK) | pinned to the latest release by the story that adds it |
@@ -309,6 +404,23 @@ flowchart LR
     ghcr --> ec2
 ```
 
+The live evaluation tier in CI (phase 3):
+
+```mermaid
+flowchart LR
+    pr(["pull request, schedule or by hand"]) --> paths{"behaviour paths changed?"}
+    paths -->|no| ok(["check passes, nothing called"])
+    paths -->|yes| job["CI job: throwaway PostgreSQL + pgvector"]
+    job --> ingest["ingest_knowledge from the commit"] --> run["run_evals"]
+    run --> runner["production composition, in-memory store"]
+    runner --> claude["Claude: Haiku answers"]
+    runner --> voyage["Voyage: query embeddings"]
+    run --> judge["judge: Sonnet, judged criteria only"]
+    run --> verdict{"thresholds.yaml"}
+    verdict --> report[("JSON report + job summary")]
+    verdict -->|fail| blocked(["merge blocked"])
+```
+
 Core entities:
 
 ```mermaid
@@ -328,7 +440,8 @@ assistant/
                  #   ingest_knowledge, evaluate_retrieval)
   prompts/       # clio.md, with its manual version
 knowledge/       # the knowledge base: the log (the core from phase 2) and the indexed files
-evals/           # retrieval.yaml (phase 2), cases.yaml (phase 3)
+evals/           # retrieval.yaml (phase 2); from phase 3 a Django app: cases.yaml, thresholds.yaml, checkers, scoring,
+                 #   judge, an in-memory store, management/commands/run_evals
 config/          # settings, urls, wsgi, wiring of ports to adapters
 deploy/          # docker-compose.yml, nginx, crontab
 tests/           # fakes for every port live here
@@ -361,6 +474,18 @@ tests/           # fakes for every port live here
 | FR23 new prompt version, index traceability | `prompts/`, `persistence` | AD-8, AD-18 |
 | FR24 retrieval set | `evals/retrieval.yaml`, `persistence` command | AD-18 |
 | FR25 phase 2 results | `docs/results-phase-2.md`, `baseline_report` | AD-8 |
+| FR26 the cases | `evals/cases.yaml` | AD-21, conventions |
+| FR27 deterministic and judged criteria | `evals` checkers and judge | AD-23, AD-24, AD-25 |
+| FR28 confidential terms | `config/settings`, the core's matcher | AD-11, AD-24 |
+| FR29 offline tier | `tests/`, `evals`, `config/wiring` | AD-1, AD-21, AD-22 |
+| FR30 live tier and the retrieval set | `evals` `run_evals`, `config/wiring`, `ingest_knowledge` | AD-18, AD-22, AD-25 |
+| FR31 the judge | `evals` judge | AD-15, AD-23 |
+| FR32 the report and the cost cap | `evals` `run_evals`, `core/pricing` | AD-7, AD-15, AD-27 |
+| FR33 thresholds | `evals/thresholds.yaml`, `evals` scoring | AD-25 |
+| FR34–FR35 when it runs, the required check | `.github/workflows/`, branch protection | AD-26 |
+| FR36–FR37 baseline and results | `docs/results-phase-3.md` | AD-25, AD-27 |
+| FR38 the blocked pull request | a pull request closed unmerged | AD-26 |
+| FR39 README badge and section | `README.md` | AD-27 |
 
 ## Deferred
 
@@ -368,11 +493,13 @@ tests/           # fakes for every port live here
 | --- | --- |
 | Keyword or hybrid search, reranking, query rewriting and an approximate (HNSW) index | The base is a few hundred chunks; reconsidered past about 10,000 or if recall@k says so (ADR 8) |
 | Caching query embeddings | Phase 6, with the answer cache |
-| Evaluation harness and how CI calls the real model | Phase 3. AD-1 and AD-2 already let it run the core with fakes |
+| Pull request comments, a history of runs written by CI, and thresholds that adjust themselves | Out of phase 3 by its PRD; the JSON reports keep the history until Langfuse |
+| Evaluating several runs per case on pull requests | Revisited if the baseline's noise makes one run too coarse to gate on |
+| The judge's model once the router answers with Sonnet | Phase 6, so Clio is never graded by the model that answered |
 | Tools, the `LeadStore` port, the booking provider and the admin panel | Phase 4, against the lead criteria in the PRD |
 | Guardrail technique | Phase 5. It plugs in as stages under AD-3 and AD-4 |
 | Cache keys, router policy and the cheaper-model fallback of ADR 2 | Phase 6. The router reads the month's spend from the turn (AD-7) |
-| Langfuse wiring and alerting beyond the backup heartbeat | Phase 7. Logs are JSON from phase 1 so traces can join them |
+| Langfuse wiring and alerting beyond the backup heartbeat | Phase 7. Logs are JSON from phase 1 so traces can join them, and the evaluation reports are versioned JSON (AD-27) |
 | Streaming | Reconsidered if the phase 1 p95 latency is noticeable |
 | The chat widget | Lives in the site's repository |
 | High availability | Out of scope by ADR 3 |
