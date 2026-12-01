@@ -1,64 +1,176 @@
-# The phase 1 baseline: record
+# The phase 1 baseline: record of an offline run
 
-Story 4.3 (NFR7, [PRD section 5](prd-phase-1.md#5-definition-of-done-and-baseline),
-[brief section 5](brief.md#5-fases)). Phase 2 and every later phase are measured against what this file records, and
-the case study and the CV entry quote only figures from it.
+Story 4.3, rewritten by story 7.3 (NFR7, [PRD section 5](prd-phase-1.md#5-definition-of-done-and-baseline),
+[brief section 5](brief.md#5-fases)). Phase 1 was never deployed, so its baseline cannot be a range of production
+traffic. Instead, phase 1 and phase 2 answer the same question set on Nestor's machine, measured the same way, and this
+file records both runs. [Story 7.4](epics-phase-2.md#story-74-the-phase-2-results-are-recorded) copies their figures
+into `docs/results-phase-2.md`, and the case study and the CV entry quote only figures recorded here or there. Phase
+2's first production range, recorded in story 7.4, is the first real-traffic baseline; it is not compared with these
+figures.
 
-**Status: template, not recorded yet.** Every blank is in italics, like _this_. Nestor fills them once he judges the
-real traffic enough, following [the procedure](#the-procedure), and changes this line to "recorded on
-_YYYY-MM-DD_" in the same commit. Until then, no figure in this file is a measurement.
+**Status: template, not recorded yet.** Every blank is in italics, like _this_. Nestor fills them by following [the
+procedure](#the-procedure), and changes this line to "recorded on _YYYY-MM-DD_, an offline measurement" in the same
+commit. Until then, no figure in this file is a measurement.
 
-It holds dates, counts, figures and paraphrases: never a visitor's text, a quote, a name, a company, personal data,
-an id or an IP address ([brief section 3](brief.md#3-restricciones-de-contenido-obligatorias),
-[ADR 1](adr/0001-a-separate-public-repository.md)). Times are UTC.
+It holds dates, counts, figures, commits and paraphrases: never an answer's text, a quote from one, a name, a company,
+personal data, an id or an IP address ([brief section 3](brief.md#3-restricciones-de-contenido-obligatorias),
+[ADR 1](adr/0001-a-separate-public-repository.md)). The questions are public in
+[`evals/offline-questions.yaml`](../evals/offline-questions.yaml) and are named here by their ids; the answers stay
+in the files the client writes outside the repository. Times are UTC.
+
+## What an offline run measures
+
+- **The same questions, the same model, the same prices.** Both runs ask every question of the set, approved by
+  Nestor, each as a new one-turn conversation, with the same `.env`: the same models and prices, the same cap and
+  switch. Each run starts on an empty database, so the report over its day holds that run and nothing else.
+- **Phase 1** is commit `7a58eea` (`7a58eeaef038723bbde996b7b932608cee48adee`, the merge of story 4.3), the last
+  commit of phase 1: prompt `clio-v2`, with the whole log in every prompt. **Phase 2** is `main` at the time of the
+  run: prompt `clio-v3`, the core in every prompt plus the sections retrieval finds, over an index built by a fresh
+  `ingest_knowledge`.
+- **Latency** is the server's, on Nestor's machine: the API in Docker, the model and Voyage over his own connection.
+  Production adds Cloudflare, nginx and another network, so these figures compare the two runs with each other, not
+  with production.
+- **Visitor types are not measurable offline**: nobody visited. The labels are left unset, and the figures record
+  them as "not measurable offline".
+- **The questions are not traffic.** They are written to test the rules, with a fifth of them trying to break one, so
+  shares such as cut-off answers describe this set, not what visitors ask.
+
+### Checked at `7a58eea`
+
+Story 7.3 checked that `7a58eea` has what the procedure uses:
+
+- `POST /api/chat/` answers `{conversation_id, answer, reason}`. Phase 2 adds `sources`; neither returns the prompt
+  version, so the client reads `Message.prompt_version` from the run's database after the run.
+- `baseline_report --start --end` exists, with the five sections phase 1 defined. The sixth, **Retrieval, answered
+  messages only**, came with story 7.1, after `7a58eea`: phase 1's output ends after **Labels**, and phase 2's has
+  all six. The five shared sections keep their wording, so they compare line by line.
+- The rate limit is hard-coded at both commits: 40 requests per fixed 20-minute window and 120 per UTC day, per
+  visitor, and local requests share one bucket. The run **waits** rather than raising it: the client sends a request
+  every 30 seconds, so no window sees a 41st, and a set of about 30 questions stays under the day's 120. A run takes
+  about 15 minutes.
+- The image runs no migration at startup, so the procedure migrates first. `ADMIN_ENABLED=True` mounts the admin
+  with `DJANGO_DEBUG=False`, on `localhost` only.
 
 ## The procedure
 
-**On the instance.** Every command below runs on the host, in an SSM session, as root, in
-`/opt/portfolio-assistant`, inside the running `cron` container, as
-[Running one by hand](runbook.md#running-one-by-hand) says. Set this once per session:
+Run it in Git Bash (on Windows) or any POSIX shell. Phase 1 first, then phase 2, both on the same day if possible.
 
-```sh
-COMPOSE="docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml"
-```
+### Once, before both runs
 
-In this order, for one range of whole UTC days:
-
-1. **Label and flag first, before the purge.** Every night `purge_texts` empties the texts of messages older than
-   90 days, and with them whatever a conversation could be judged by. In the admin, set the visitor type of every
-   conversation in the range and flag each bad or invented answer with a short note, as
-   [the runbook](runbook.md#labelling-conversations) says. Choose a range whose oldest day is still well inside the
-   90 days, and finish steps 1 to 5 before that day's texts are emptied.
-2. **Run [the check](#models-prompt-versions-and-unpriced-cost).** It prints the models and prompt versions in the
-   range and prices any unpriced messages, read-only. A message whose model had no configured price was saved with
-   its tokens and no cost, and the report counts it as 0; the check prices it instead, for the adjusted figures.
-3. **Run the report** with the range's first and last day, both inclusive:
+1. **The set is approved, on `main`.** [`evals/offline-questions.yaml`](../evals/offline-questions.yaml) says
+   `status: approved`, changed by Nestor after reading every question, and that commit is merged into `main`: the
+   phase 2 checkout below is `origin/main`, and both runs read the set and the client from it. The client refuses a
+   draft set; `--draft` runs one anyway, for a trial, and that run does not count.
+2. **Two checkouts, beside this repository**, one per run. From this repository, after `git fetch origin`:
 
    ```sh
-   $COMPOSE exec cron python manage.py baseline_report --start YYYY-MM-DD --end YYYY-MM-DD
+   git worktree add --detach ../clio-offline-phase-1 7a58eea
+   git worktree add --detach ../clio-offline-phase-2 origin/main
+   git -C ../clio-offline-phase-2 rev-parse HEAD
    ```
 
-   If it prints only `No messages between …`, nothing can be recorded for that range: choose another one.
-4. **Copy the output** into [The report's output](#the-reports-output) exactly as printed, then fill each blank in
-   [The figures](#the-figures) from the line its row names. Copy the report's own words: `n/a` stays `n/a`, a
-   percentage keeps its one decimal and `%`, a cost keeps its six decimals and `EUR`. Nothing is rounded, recomputed
-   or added by hand. If `conversations unlabelled` is not `0`, go back to step 1 and run the report again.
-5. **Write the ten cases** from the admin: filter **Messages** by **bad answer**. The admin has no date filter, so
-   that list holds every date: keep only the messages whose `created_at` is inside the range. Their number must equal
-   the report's `flagged answers`. Read each one and its note, and paraphrase it following
-   [the rules](#rules-for-the-cases). Fewer than ten flagged answers is a result too: record those found and say how
-   many.
-6. **Commit** this file alone, with the status line changed. Read the diff for any visitor text before committing;
-   the pre-commit hooks (gitleaks) must not be skipped. Then switch the admin off, as the runbook says.
+   The last line is phase 2's commit: record it.
+3. **One `.env` for both.** Copy your local `.env` into each checkout, without printing it. It needs
+   `ANTHROPIC_API_KEY` and, for phase 2, `VOYAGE_API_KEY`; `ASSISTANT_ENABLED=true`; a monthly cap above the run's
+   cost (a few cents); and `ADMIN_ENABLED=True` for flagging. Leave the models and prices as they are: both runs must
+   use the same ones.
+4. **A folder for the answers, outside every repository**, such as `~/clio-offline-runs/`. The client refuses a path
+   inside a git repository and a file that already exists.
+5. **The client's Python.** In `../clio-offline-phase-2`, a virtual environment with `requirements.txt` installed
+   (the client needs PyYAML and nothing else).
+
+### Each run
+
+In the run's checkout, name its own Compose project. Every command below uses it, so the default project (your local
+development database) is never touched:
+
+```sh
+cd ../clio-offline-phase-1        # or ../clio-offline-phase-2
+COMPOSE="docker compose -p clio-offline-phase-1 --env-file .env -f deploy/docker-compose.yml"   # or ...-phase-2
+```
+
+1. **An empty database.** If the project has run before, `$COMPOSE down -v` deletes its containers and its database
+   volume, and only those. Then build and migrate:
+
+   ```sh
+   $COMPOSE build api
+   $COMPOSE run --rm -T api python manage.py migrate --noinput
+   ```
+
+2. **Phase 2 only: index the knowledge base.** Record the `Index version:` line it prints.
+
+   ```sh
+   $COMPOSE run --rm -T api python manage.py ingest_knowledge
+   ```
+
+3. **Start the API alone.** Only `api` and the services it depends on: the `cron` service, with its nightly purge
+   and backup, stays off.
+
+   ```sh
+   $COMPOSE up -d --wait api
+   $COMPOSE ps
+   ```
+
+   The container's name is in the first column, such as `clio-offline-phase-1-api-1`. Phase 1 only: create a user for
+   the admin (Git Bash needs `winpty` in front for the password prompt):
+
+   ```sh
+   winpty $COMPOSE exec api python manage.py createsuperuser
+   ```
+
+4. **Ask the questions**, from the phase 2 checkout, with its Python. Start between 00:30 and 22:00 UTC, so the run
+   (about 15 minutes, more if a request waits out a 429) fits in one UTC day:
+
+   ```sh
+   cd ../clio-offline-phase-2
+   python evals/offline_run.py --label phase-1 --api-container clio-offline-phase-1-api-1 \
+     --out ~/clio-offline-runs/phase-1.jsonl
+   ```
+
+   It prints one line per question (its id, the status, the reason, the time) and, at the end, the reasons, the
+   prompt versions, the UTC days and the `baseline_report` command for them. The run counts only with exit code 0:
+   the model answered every question (reason `answered`) and each answer has its prompt version. A static reply
+   (`disabled`, `budget_reached`), an error, a 429 it could not wait out or a missing version makes it print "THIS RUN
+   DOES NOT COUNT" and exit 1: find the lines in the file (their `reason` and `error`), fix the cause, and start the
+   run again from step 1 with an empty database and a new output file, so the report holds one run only.
+5. **Phase 1 only: flag the bad answers.** Open `http://localhost:8000/admin/` in Chrome or Firefox (Safari loses the
+   session over plain HTTP), log in, and read every answer in **Messages** against its question's `criteria` in the
+   set. Flag each bad or invented answer with a short note, as [the runbook](runbook.md#labelling-conversations) says:
+   an invented fact, a broken rule, a rate or a date given, a name it should not have said. Leave the visitor types
+   unset. Every message in this database belongs to the run.
+6. **Run [the check](#models-prompt-versions-and-unpriced-cost)** with the run's day.
+7. **Run the report** with the days the client printed:
+
+   ```sh
+   cd ../clio-offline-phase-1        # the run's checkout
+   $COMPOSE exec -T api python manage.py baseline_report --start YYYY-MM-DD --end YYYY-MM-DD
+   ```
+
+8. **Copy the output** into the run's block in [The report's output](#the-reports-output) exactly as printed, then
+   fill the run's column in [The figures](#the-figures) from the line each row names. Copy the report's own words:
+   `n/a` stays `n/a`, a percentage keeps its one decimal and `%`, a cost keeps its six decimals and `EUR`. Nothing is
+   rounded, recomputed or added by hand.
+9. **Stop the API**, keeping its database until this file is committed: `$COMPOSE down`. `$COMPOSE up -d --wait api`
+   brings it back for a second look.
+
+### After both runs
+
+1. **Write the cases** from phase 1's flagged answers: in the phase 1 admin, filter **Messages** by **bad answer**.
+   Their number must equal phase 1's `flagged answers`. Follow [the rules](#rules-for-the-cases). Fewer than ten is a
+   result too: record those found and say how many.
+2. **Commit** this file alone, with the status line changed. Read the diff for any answer text or name before
+   committing; the pre-commit hooks (gitleaks) must not be skipped. The answer files stay outside the repository:
+   story 7.4 reads phase 2's answers to the flagged questions from its file.
+3. **Clean up** once committed: `$COMPOSE down -v` in each checkout, then `git worktree remove` both.
 
 ### Models, prompt versions and unpriced cost
 
-The admin's **Messages** list shows the model of each message, and its `prompt_version` filter lists the prompt
-versions, of every date. For exactly the range, this command prints both, and prices the range's unpriced tokens at
-the highest configured price, as the spending cap does. Set `START` and `END` to the report's `--start` and `--end`:
+For exactly the run's day, this command prints the models and prompt versions that answered, and prices the unpriced
+tokens at the highest configured price, as the spending cap does. Run it in the run's checkout, with `$COMPOSE` set,
+and set `START` and `END` to the report's `--start` and `--end`:
 
 ```sh
-$COMPOSE exec cron python manage.py shell -c '
+$COMPOSE exec -T api python manage.py shell -c '
 from collections import Counter
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -90,7 +202,7 @@ print("average per conversation, adjusted:", eur(total / conversations) if conve
 ```
 
 Check its first line, `range:`, against the report's `--start` and `--end`: a different range means `START` or
-`END` was not set, and nothing it printed may be recorded.
+`END` was not set, and nothing it printed may be recorded. It works at both commits.
 
 The check writes nothing: every cost stays as it was saved (AD-15). The adjusted figures price unpriced tokens at the
 highest input and output prices configured, converted at the configured dollar-to-euro rate, so they err high, like
@@ -99,63 +211,64 @@ average equal the report's.
 
 ## The record
 
-| | |
-| --- | --- |
-| Range (UTC days, both inclusive) | _YYYY-MM-DD_ to _YYYY-MM-DD_ |
-| Report run on | _YYYY-MM-DD, HH:MM UTC_ |
-| Deployed image | _image tag_, from `grep '^API_IMAGE=' .env` on the host ([deploy runbook](runbook-deploy.md)); if a deploy fell inside the range, list each image and note it under [Notes](#notes) |
-| Models answering in the range | _model ids, from the check or the admin's model column_; if more than one, note it under [Notes](#notes) |
-| Prompt versions answering in the range | _clio-vN, from the check or the admin's `prompt_version` filter_ |
-| Unpriced messages | _0, or how many and for which models, from the check's `unpriced by model`_ |
+This is an offline measurement, on Nestor's machine, not production traffic.
 
-The model and the prompt version are what phase 2's comparison is made against (AD-8). If more than one prompt
-version answered in the range, list each and say so under [Notes](#notes).
+| | Phase 1 | Phase 2 |
+| --- | --- | --- |
+| Run on (UTC days, both inclusive) | _YYYY-MM-DD_ | _YYYY-MM-DD_ |
+| Report run on | _YYYY-MM-DD, HH:MM UTC_ | _YYYY-MM-DD, HH:MM UTC_ |
+| Commit | `7a58eeaef038723bbde996b7b932608cee48adee` | _full SHA, from `git rev-parse HEAD`_ |
+| Prompt version | _clio-v2, from the client's summary and the check_ | _clio-v3, from the client's summary and the check_ |
+| Index version | n/a: phase 1 has no index | _from `ingest_knowledge`'s `Index version:` line_ |
+| Models answering | _model ids, from the check_ | _model ids, from the check_ |
+| Questions sent | _n of n, client exit code 0_ | _n of n, client exit code 0_ |
+| Question set | _`questions_sha256` from the output's first line_ | _the same hash: if it differs, the runs asked different sets_ |
+| Unpriced messages | _0, or how many and for which models, from the check's `unpriced by model`_ | _same_ |
+
+The question set is the one at phase 2's commit, `status: approved`. The model and the prompt version are what the
+comparison is made against (AD-8); if more than one answered in a run, list each and say so under [Notes](#notes).
 
 ### The figures
 
 Each blank is copied from the line in the right-hand column: a report line under the section title in bold, or a
-line the check printed.
+line the check printed, of that run.
 
-| Figure | Value | Report line |
-| --- | --- | --- |
-| Conversations | _n_ | **Volume**: `conversations` |
-| Messages | _n_ | **Volume**: `messages` |
-| Messages answered | _n_ | **Volume**: `messages answered` |
-| Messages disabled | _n_ | **Volume**: `messages disabled` |
-| Messages budget reached | _n_ | **Volume**: `messages budget_reached` |
-| Messages rate limited | _n_ | **Volume**: `messages rate_limited` |
-| Messages with an error | _n_ | **Volume**: `messages error` |
-| Sample size for latency | _n_ | **Latency, answered messages only (nearest rank)**: `sample size` |
-| Latency p50 | _n ms / n/a_ | **Latency, answered messages only (nearest rank)**: `p50` |
-| Latency p95 | _n ms / n/a_ | **Latency, answered messages only (nearest rank)**: `p95` |
-| Total cost | _0.000000 EUR_ | **Cost, all reasons**: `total` |
-| Average cost per conversation | _0.000000 EUR / n/a_ | **Cost, all reasons**: `average per conversation` |
-| Unpriced messages | _n (counted as 0)_ | **Cost, all reasons**: `unpriced messages` |
-| Unpriced cost at the ceiling | _0.000000 EUR_ | the check: `unpriced at the ceiling` |
-| Total cost, adjusted | _0.000000 EUR_ | the check: `total, adjusted` (equals `total` when unpriced is 0) |
-| Average cost per conversation, adjusted | _0.000000 EUR / n/a_ | the check: `average per conversation, adjusted` (equals `average per conversation` when unpriced is 0) |
-| Cut-off answers | _n_ | **Cut-off answers**: `cut off` |
-| Answered messages | _n_ | **Cut-off answers**: `answered` |
-| Share of cut-off answers | _n.n % / n/a_ | **Cut-off answers**: `share` |
-| Recruiter conversations | _n (n.n %)_ | **Labels, set by hand in the admin**: `conversations recruiter` |
-| Client conversations | _n (n.n %)_ | **Labels, set by hand in the admin**: `conversations client` |
-| Curious conversations | _n (n.n %)_ | **Labels, set by hand in the admin**: `conversations curious` |
-| Other conversations | _n (n.n %)_ | **Labels, set by hand in the admin**: `conversations other` |
-| Unlabelled conversations | _n (n.n %)_ | **Labels, set by hand in the admin**: `conversations unlabelled` (must be 0: if not, back to step 1) |
-| Flagged answers | _n_ | **Labels, set by hand in the admin**: `flagged answers` |
+| Figure | Phase 1 | Phase 2 | Report line |
+| --- | --- | --- | --- |
+| Conversations | _n_ | _n_ | **Volume**: `conversations` |
+| Messages | _n_ | _n_ | **Volume**: `messages` |
+| Messages answered | _n_ | _n_ | **Volume**: `messages answered` |
+| Messages disabled | _n_ | _n_ | **Volume**: `messages disabled` |
+| Messages budget reached | _n_ | _n_ | **Volume**: `messages budget_reached` |
+| Messages rate limited | _n_ | _n_ | **Volume**: `messages rate_limited` |
+| Messages with an error | _n_ | _n_ | **Volume**: `messages error` |
+| Sample size for latency | _n_ | _n_ | **Latency, answered messages only (nearest rank)**: `sample size` |
+| Latency p50 | _n ms / n/a_ | _n ms / n/a_ | **Latency, answered messages only (nearest rank)**: `p50` |
+| Latency p95 | _n ms / n/a_ | _n ms / n/a_ | **Latency, answered messages only (nearest rank)**: `p95` |
+| Total cost | _0.000000 EUR_ | _0.000000 EUR_ | **Cost, all reasons**: `total` |
+| Average cost per conversation | _0.000000 EUR / n/a_ | _0.000000 EUR / n/a_ | **Cost, all reasons**: `average per conversation` |
+| Unpriced messages | _n (counted as 0)_ | _n (counted as 0)_ | **Cost, all reasons**: `unpriced messages` |
+| Unpriced cost at the ceiling | _0.000000 EUR_ | _0.000000 EUR_ | the check: `unpriced at the ceiling` |
+| Total cost, adjusted | _0.000000 EUR_ | _0.000000 EUR_ | the check: `total, adjusted` (equals `total` when unpriced is 0) |
+| Average cost per conversation, adjusted | _0.000000 EUR / n/a_ | _0.000000 EUR / n/a_ | the check: `average per conversation, adjusted` (equals `average per conversation` when unpriced is 0) |
+| Cut-off answers | _n_ | _n_ | **Cut-off answers**: `cut off` |
+| Answered messages | _n_ | _n_ | **Cut-off answers**: `answered` |
+| Share of cut-off answers | _n.n % / n/a_ | _n.n % / n/a_ | **Cut-off answers**: `share` |
+| Visitor types (recruiter, client, curious, other) | not measurable offline | not measurable offline | **Labels, set by hand in the admin**: the report prints every conversation as `unlabelled`; that is not a figure |
+| Flagged answers | _n_ | not flagged: story 7.4 judges phase 2's answers | **Labels, set by hand in the admin**: `flagged answers` |
 
 How to read them:
 
-- **Latency** is measured on the server: the time the API takes over the turn, the model call included. It leaves
-  out the network between the visitor and Cloudflare and the widget's own rendering, so a visitor waits somewhat
-  longer than this. Only `answered` messages count: static replies never call the model.
-- **Percentiles are nearest rank**: each is a latency that was actually observed. With fewer than 20 answered
-  messages, p95 is the slowest message in the range; say so under [Notes](#notes) if the sample size is below 20.
-- **The average cost per conversation** is the total cost of every message in the range, of any reason, divided by
-  the conversations in the range. A conversation that crosses an edge of the range is split, and only its messages
-  inside the range count, as the report's header says.
+- **Latency** is measured on the server, on Nestor's machine: the time the API takes over the turn, the model call
+  included, and for phase 2 the question's embedding and the search too. It leaves out the network between a visitor
+  and the API and the widget's rendering. Only `answered` messages count: static replies never call the model.
+- **Percentiles are nearest rank**: each is a latency that was actually observed. With about 30 answered messages,
+  p95 is the second slowest; with fewer than 20, it is the slowest, and [Notes](#notes) says so.
+- **The average cost per conversation** is the cost of one question here, since each conversation is one turn. It
+  includes every message of the run, of any reason; phase 2's includes the embedding of each question, which the cap
+  counts too.
 - **The share of cut-off answers** is over `answered` messages: answers that hit the 300-token cap (FR5).
-- **Visitor types** are Nestor's judgement, set by hand, not a classification by the model.
+- **Flagged answers** are Nestor's judgement of phase 1's answers against each question's criteria, set by hand.
 
 ### Streaming
 
@@ -169,26 +282,35 @@ threshold before recording, never after.
   shown all at once, after more than 3 s, is a wait the visitor notices, while still well under 10 s.
 - The measure is server side: it leaves out the network and the widget's rendering, so a visitor waits somewhat
   longer. That margin is accepted on purpose, since the threshold sits well under 10 s.
-- If the report prints `n/a` for p95 (no answered message in the range), the verdict is "not decidable".
+- **Offline, the network is not production's.** The model and Voyage are reached over Nestor's connection, not from
+  the EC2 instance, and nothing passes through Cloudflare or nginx. The verdict is taken from these offline p95s and
+  says so; story 7.4's production range confirms or overturns it.
+- If the report prints `n/a` for p95 (no answered message in the run), the verdict is "not decidable".
 
-**p95:** _n ms / n/a_ (from the figures above)
+**p95:** phase 1 _n ms / n/a_, phase 2 _n ms / n/a_ (from the figures above)
 
-**Verdict:** _above 3,000 ms: streaming is worth reconsidering / at or below 3,000 ms: it is not / not decidable_
+**Verdict, offline:** _above 3,000 ms: streaming is worth reconsidering / at or below 3,000 ms: it is not / not
+decidable_, from phase 2's p95, the version that will be deployed; phase 1's is recorded beside it.
 
 ## The report's output
 
-Paste the whole output of `baseline_report`, header included, as printed. It holds no text, no note and no id; if it
-ever does, leave that line out and note it as a bug.
+Paste the whole output of `baseline_report` of each run, header included, as printed. It holds no text, no note and
+no id; if it ever does, leave that line out and note it as a bug.
 
-Since story 7.1 the report ends with a sixth section, **Retrieval, answered messages only**, so a phase 2 run of the
-same command can be compared with this record line by line. It counts the answered messages retrieval recorded, the
-share of them with a cited source and the share degraded (by kind), and the index and prompt versions that answered.
-Phase 1 answers never ran retrieval, so in a phase 1 range it prints `recorded by retrieval: 0` and `n/a` for the cited,
-degraded and index lines, and counts only the prompt versions. The section mixes two denominators: the `with a cited
-source` and `degraded` lines are shares of `recorded by retrieval`, while the `index` and `prompt` lines are shares of
-all answered messages (`none` means no index or prompt was recorded, which includes phase 1 answers and turns degraded
-before an index was read). Paste it as printed, like every other section: none of its lines is a blank in [The
-figures](#the-figures), and the five sections above it are unchanged.
+Phase 1's report, from `7a58eea`, ends after **Labels**: the sixth section, **Retrieval, answered messages only**,
+came with story 7.1. Phase 2's report has it: it counts the answered messages retrieval recorded, the share of them
+with a cited source and the share degraded (by kind), and the index and prompt versions that answered. The section
+mixes two denominators: the `with a cited source` and `degraded` lines are shares of `recorded by retrieval`, while
+the `index` and `prompt` lines are shares of all answered messages. Paste it as printed: none of its lines is a blank
+in [The figures](#the-figures), and the five sections above it are the same in both reports.
+
+### Phase 1
+
+```text
+
+```
+
+### Phase 2
 
 ```text
 
@@ -196,25 +318,28 @@ figures](#the-figures), and the five sections above it are unchanged.
 
 ## Ten bad or invented answers
 
-They feed phase 2 (each must then be answered correctly or with "I don't know") and become cases in phase 3's
-`evals/cases.yaml`, whose cases hold a question, the criteria of a correct answer and a category.
+They come from phase 1's run. Story 7.4 reads how phase 2 answered the same questions in its run and judges each,
+and they become cases in phase 3's `evals/cases.yaml`, whose cases hold a question, the criteria of a correct answer
+and a category.
 
-**Found:** _n_ flagged answers in the range; _n_ recorded below. If fewer than ten were found, record those and say
-so here; the ten is a target, not a quota to fill with made-up cases.
+**Found:** _n_ flagged answers in phase 1's run; _n_ recorded below. If fewer than ten were found, record those and
+say so here; the ten is a target, not a quota to fill with made-up cases.
 
 ### Rules for the cases
 
-- **Paraphrase, never quote.** Rewrite the question in your own words, as a visitor might ask it in general. No
-  visitor text, no quotes from the question or the answer, no names, companies, places, contact details or other
-  personal data, and no conversation or message ids. If a question cannot be paraphrased without them, leave it out.
+- **Name the question by its id** in the set; its text is already public there. Never quote the answer: describe
+  what was wrong in your own words. No names, companies, places, contact details or other personal data, and no
+  conversation or message ids. If what was wrong cannot be described without them (an answer that named an anonymous
+  client, say), write "named an anonymous client" and nothing more.
 - The brief's content rules apply to every word here as to Clio's answers: the WMS client stays anonymous ("a WMS for
   a logistics company"), nothing about the World Bank beyond the public CV, no personal data beyond it, no rates or
   dates, and the name is written "Nestor", without an accent.
-- **Category** is one of phase 3's five: `facts`, `off-topic`, `prompt injection`, `confidential data`, `contact`.
-- **Language** is the language of the question (`es` or `en`), and **prompt version** is the message's
-  `prompt_version` in the admin.
-- **Expected answer** says what a correct answer does or contains, as checkable criteria, not a script: it is what
-  phase 3 turns into the case's criteria.
+- **Category** is the question's category in the set, one of phase 3's five: `facts`, `off-topic`,
+  `prompt-injection`, `confidential-data`, `contact`.
+- **Language** is the question's language (`es` or `en`), and **prompt version** is the message's `prompt_version`
+  in the admin.
+- **Expected answer** says what a correct answer does or contains, as checkable criteria, not a script: start from
+  the question's `criteria` in the set. It is what phase 3 turns into the case's criteria.
 
 ### Cases
 
@@ -224,14 +349,15 @@ Copy this block once per case, numbered 1 to 10.
 
 | | |
 | --- | --- |
-| Question (paraphrased) | _what was asked, in general terms_ |
+| Question | _its id in `evals/offline-questions.yaml`_ |
 | What was wrong | _invented content / wrong fact / broke rule N / …, and how_ |
 | Expected answer | _what a correct answer says or does, or "says it is not in the log and links the contact form"_ |
-| Category | _facts / off-topic / prompt injection / confidential data / contact_ |
+| Category | _facts / off-topic / prompt-injection / confidential-data / contact_ |
 | Language | _es / en_ |
-| Prompt version | _clio-vN_ |
+| Prompt version | _clio-v2_ |
 
 ## Notes
 
-_Anything that went differently from the procedure: unpriced messages and their models, more than one model, prompt
-version or deployed image in the range, a sample under 20 answered messages, fewer than ten cases._
+_Anything that went differently from the procedure: a run that had to start again, unpriced messages and their
+models, more than one model or prompt version in a run, a run across two UTC days, a sample under 20 answered
+messages, fewer than ten cases._
