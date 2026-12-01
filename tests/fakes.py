@@ -149,3 +149,6 @@ class FakeEmbeddings:
     def embed_query(self, text):
         vectors, usage = self._embed([text], 'query')
         return vectors[0], usage
+
+    def embed_queries(self, texts):
+        return self._embed(texts, 'query')
