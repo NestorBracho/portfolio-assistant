@@ -1,6 +1,13 @@
 ---
 indexed: true
 language: es
+# The four sections the core (log.md) repeats word for word stay here, so the profile reads whole, but out of the
+# index: the core is in every prompt, and these copies only took retrieval slots from the rest.
+exclude:
+  - Disponibilidad
+  - Qué ofrece
+  - Sobre Clio
+  - Secciones del sitio
 urls:
   Cómo trabaja: /{lang}/how-i-work/
 ---
