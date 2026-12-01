@@ -43,6 +43,7 @@ class DjangoConversationStore:
         turn = record.turn
         usages = turn.usages
         knowledge = turn.knowledge
+        knowledge_usages = knowledge.usages if knowledge is not None else ()
         Message.objects.create(
             id=turn.message_id,
             conversation_id=turn.conversation_id,
@@ -57,12 +58,15 @@ class DjangoConversationStore:
             input_tokens=sum(usage.input_tokens for usage in usages) if usages else None,
             output_tokens=sum(usage.output_tokens for usage in usages) if usages else None,
             latency_ms=record.latency_ms,
-            # Fixed now, never recomputed: a later price change does not rewrite past spend (AD-15)
-            cost_eur=self._cost_eur(turn.conversation_id, usages),
+            # Fixed now, never recomputed: a later price change does not rewrite past spend (AD-15). It includes the
+            # calls spent finding the knowledge (a question's embedding); the model and tokens above stay the
+            # answering model's
+            cost_eur=self._cost_eur(turn.conversation_id, (*usages, *knowledge_usages)),
             cut_off=turn.cut_off,
             prompt_version=turn.prompt_version,
             prompt_hash=turn.prompt_hash,
             source_ids=list(knowledge.source_ids) if knowledge is not None else None,
+            index_version=knowledge.index_version if knowledge is not None else None,
         )
 
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:

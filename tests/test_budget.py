@@ -220,6 +220,8 @@ def test_the_cap_prices_and_rate_default_to_todays_values(monkeypatch):
         'ANTHROPIC_PRICE_STRONG_INPUT_USD_PER_MTOK',
         'ANTHROPIC_PRICE_STRONG_OUTPUT_USD_PER_MTOK',
         'ANTHROPIC_USD_TO_EUR',
+        'EMBEDDING_MODEL',
+        'EMBEDDING_PRICE_USD_PER_MTOK',
     ):
         monkeypatch.delenv(name, raising=False)
     module = _load_settings(monkeypatch, **SETTINGS)
@@ -229,6 +231,7 @@ def test_the_cap_prices_and_rate_default_to_todays_values(monkeypatch):
     assert dict(prices.per_model) == {
         'claude-haiku-5-5': prices.price_for('claude-haiku-5-5'),
         'claude-sonnet-5-5': prices.price_for('claude-sonnet-5-5'),
+        'voyage-4': ModelPrice(Decimal('0.06'), Decimal('0')),
     }
     assert prices.price_for('claude-haiku-5-5').input_usd_per_mtok == Decimal('0.10')
     assert prices.price_for('claude-haiku-5-5').output_usd_per_mtok == Decimal('0.50')
@@ -237,7 +240,13 @@ def test_the_cap_prices_and_rate_default_to_todays_values(monkeypatch):
     assert prices.usd_to_eur == Decimal('1.00')
 
 
+def _without_embedding_model(monkeypatch):
+    for name in ('EMBEDDING_MODEL', 'EMBEDDING_PRICE_USD_PER_MTOK'):
+        monkeypatch.delenv(name, raising=False)
+
+
 def test_the_cap_prices_and_rate_come_from_the_environment(monkeypatch):
+    _without_embedding_model(monkeypatch)
     module = _load_settings(
         monkeypatch,
         ANTHROPIC_MONTHLY_BUDGET_EUR='2.5',
@@ -252,7 +261,7 @@ def test_the_cap_prices_and_rate_come_from_the_environment(monkeypatch):
     )
     assert module.ANTHROPIC_MONTHLY_BUDGET_EUR == Decimal('2.5')
     prices = module.MODEL_PRICES
-    assert set(prices.per_model) == {'claude-small-1', 'claude-large-1'}
+    assert set(prices.per_model) == {'claude-small-1', 'claude-large-1', 'voyage-4'}
     assert prices.price_for('claude-small-1').input_usd_per_mtok == Decimal('0.2')
     assert prices.price_for('claude-small-1').output_usd_per_mtok == Decimal('1')
     assert prices.price_for('claude-large-1').input_usd_per_mtok == Decimal('3')
@@ -354,6 +363,7 @@ def test_one_model_at_two_prices_stops_startup(monkeypatch):
 
 
 def test_one_model_at_one_price_is_allowed(monkeypatch):
+    _without_embedding_model(monkeypatch)
     module = _load_settings(
         monkeypatch,
         ANTHROPIC_MODEL_CHEAP='claude-one',
@@ -361,4 +371,7 @@ def test_one_model_at_one_price_is_allowed(monkeypatch):
         **ONE_MODEL_PRICES,
         **SETTINGS,
     )
-    assert dict(module.MODEL_PRICES.per_model) == {'claude-one': ModelPrice(Decimal('1'), Decimal('5'))}
+    assert dict(module.MODEL_PRICES.per_model) == {
+        'claude-one': ModelPrice(Decimal('1'), Decimal('5')),
+        'voyage-4': ModelPrice(Decimal('0.06'), Decimal('0')),
+    }

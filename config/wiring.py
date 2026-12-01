@@ -10,14 +10,24 @@ from django.conf import settings
 
 from assistant.adapters.anthropic_model import AnthropicModel
 from assistant.adapters.django_store import DjangoConversationStore
-from assistant.adapters.file_knowledge import FileKnowledge
+from assistant.adapters.pgvector_knowledge import PgvectorKnowledge
 from assistant.adapters.system_clock import SystemClock
 from assistant.core.runner import Runner
 from assistant.core.stages.budget import Budget
 from assistant.core.stages.generate import Generate, SystemPrompt
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
+from assistant.persistence.voyage_embeddings import VoyageEmbeddings
 from assistant.prompts.versions import load_current
+
+
+def build_knowledge() -> PgvectorKnowledge:
+    """Retrieval over the index (story 6.1). Without a Voyage key there is no embedder, and every turn gets the core
+    alone instead of stopping startup."""
+    embedder = None
+    if settings.VOYAGE_API_KEY:
+        embedder = VoyageEmbeddings(settings.EMBEDDING_MODEL, settings.EMBEDDING_DIMENSIONS, settings.VOYAGE_API_KEY)
+    return PgvectorKnowledge(embedder, settings.RETRIEVAL_K)
 
 
 def build_runner() -> Runner:
@@ -27,12 +37,12 @@ def build_runner() -> Runner:
     # One store: the runner saves the messages whose costs `budget` adds up
     store = DjangoConversationStore(settings.MODEL_PRICES)
     # The pipeline composition: `kill_switch` first, so a disabled turn spends nothing, not even a query; `budget`
-    # next, so a turn over the cap reaches neither knowledge nor the model; `generate` renders the log that
-    # `knowledge` writes to the turn
+    # next, so a turn over the cap reaches neither knowledge nor the model; `generate` renders the core and
+    # sections that `knowledge` writes to the turn
     stages = (
         KillSwitch(settings.ASSISTANT_ENABLED),
         Budget(store, settings.ANTHROPIC_MONTHLY_BUDGET_EUR),
-        LookUpKnowledge(FileKnowledge()),
+        LookUpKnowledge(build_knowledge()),
         Generate(model, clock, SystemPrompt(prompt.version, prompt.hash, prompt.template)),
     )
     return Runner(store, clock, stages)

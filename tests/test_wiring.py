@@ -9,18 +9,24 @@ import pytest
 
 from assistant.adapters.anthropic_model import AnthropicModel
 from assistant.adapters.django_store import DjangoConversationStore
-from assistant.adapters.file_knowledge import SOURCE_ID, FileKnowledge
+from assistant.adapters.file_knowledge import SOURCE_ID
+from assistant.adapters.pgvector_knowledge import PgvectorKnowledge
 from assistant.adapters.system_clock import SystemClock
+from assistant.core.ports import Usage
+from assistant.core.pricing import cost_eur
 from assistant.core.runner import Runner
 from assistant.core.stages.budget import Budget
 from assistant.core.stages.generate import Generate
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
 from assistant.core.turn import Reason
-from assistant.persistence.models import Message
+from assistant.persistence import knowledge_search
+from assistant.persistence.ingestion import stored_index_version
+from assistant.persistence.models import KnowledgeChunk, Message
+from assistant.persistence.voyage_embeddings import VoyageEmbeddings
 from assistant.prompts.versions import load_current, read_log
 from config import wiring
-from tests.fakes import FakeLanguageModel
+from tests.fakes import FakeEmbeddings, FakeLanguageModel
 
 
 @pytest.fixture(autouse=True)
@@ -28,6 +34,8 @@ def fresh_runner(monkeypatch, settings):
     settings.ANTHROPIC_API_KEY = 'test-only-key'
     settings.ASSISTANT_ENABLED = True
     settings.ANTHROPIC_MONTHLY_BUDGET_EUR = Decimal('10')
+    # The core alone unless a test gives a key: a local .env must not reach Voyage
+    settings.VOYAGE_API_KEY = ''
     monkeypatch.setattr(wiring, '_runner', None)
 
 
@@ -47,7 +55,7 @@ def test_kill_switch_runs_first_then_budget_then_knowledge_then_generate():
     assert isinstance(kill_switch, KillSwitch)
     assert isinstance(budget, Budget)
     assert isinstance(knowledge, LookUpKnowledge)
-    assert isinstance(knowledge._source, FileKnowledge)
+    assert isinstance(knowledge._source, PgvectorKnowledge)
     assert isinstance(generate, Generate)
 
 
@@ -71,6 +79,66 @@ def test_a_wired_turn_gives_the_model_the_log_and_records_its_source(monkeypatch
     assert read_log().strip() in system_prompt
     message = Message.objects.get(conversation_id=result.conversation_id)
     assert message.source_ids == [SOURCE_ID]
+
+
+def test_knowledge_retrieves_k_sections_with_the_settings_model_and_dimensions(settings):
+    settings.VOYAGE_API_KEY = 'test-only-voyage-key'
+    settings.RETRIEVAL_K = 7
+    settings.EMBEDDING_MODEL = 'voyage-test'
+    settings.EMBEDDING_DIMENSIONS = 16
+    _, _, knowledge, _ = wiring.build_runner()._stages
+    source = knowledge._source
+    assert source._k == 7
+    assert isinstance(source._embedder, VoyageEmbeddings)
+    assert (source._embedder._model, source._embedder._dimensions) == ('voyage-test', 16)
+    assert source._search is knowledge_search.search
+
+
+def test_without_a_voyage_key_knowledge_has_no_embedder_and_startup_goes_on():
+    _, _, knowledge, _ = wiring.build_runner()._stages
+    assert knowledge._source._embedder is None
+
+
+@pytest.mark.django_db
+def test_a_wired_turn_retrieves_sections_after_the_core_and_records_them(monkeypatch, settings):
+    settings.VOYAGE_API_KEY = 'test-only-voyage-key'
+    settings.RETRIEVAL_K = 2
+    question = 'What did Nestor build at Acme?'
+    embedder = FakeEmbeddings(dimensions=settings.EMBEDDING_DIMENSIONS, model=settings.EMBEDDING_MODEL)
+    monkeypatch.setattr(wiring, 'VoyageEmbeddings', lambda *args: embedder)
+    answer_usage = Usage(settings.ANTHROPIC_MODEL_CHEAP, input_tokens=2000, output_tokens=100, stop_reason='end_turn')
+    model = FakeLanguageModel(text='He built a CRM.', usage=answer_usage)
+    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args: model)
+    vector = embedder.vector(question)
+    for chunk_id, sign in (('acme/first', 1), ('acme/second', 0.5), ('other/far', -1)):
+        KnowledgeChunk.objects.create(
+            id=chunk_id,
+            file='a.md',
+            title=f'Title {chunk_id}',
+            language='en',
+            url='',
+            text=f'Text of {chunk_id}.',
+            content_hash=chunk_id,
+            embedding_model=settings.EMBEDDING_MODEL,
+            embedding=[sign * value + (0.3 if i == 0 and sign == 0.5 else 0) for i, value in enumerate(vector)],
+        )
+
+    result = wiring.get_runner().run(question, 'en', None)
+
+    system_prompt, _, _ = model.calls[0]
+    core = system_prompt.index(read_log().strip())
+    first = system_prompt.index('<section id="acme/first"')
+    second = system_prompt.index('<section id="acme/second"')
+    assert core < first < second
+    assert 'other/far' not in system_prompt
+    message = Message.objects.get(conversation_id=result.conversation_id)
+    assert message.source_ids == [SOURCE_ID, 'acme/first', 'acme/second']
+    assert message.index_version == stored_index_version()
+    embedding_usage = embedder.embed_query(question)[1]
+    expected = cost_eur(answer_usage, settings.MODEL_PRICES) + cost_eur(embedding_usage, settings.MODEL_PRICES)
+    assert cost_eur(embedding_usage, settings.MODEL_PRICES) > 0
+    assert message.cost_eur == expected.quantize(Decimal('0.000001'))
+    assert (message.model_id, message.input_tokens) == (settings.ANTHROPIC_MODEL_CHEAP, 2000)
 
 
 @pytest.mark.parametrize('enabled', [True, False])

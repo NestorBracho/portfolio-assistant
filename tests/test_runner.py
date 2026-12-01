@@ -16,6 +16,7 @@ from tests.fakes import FakeClock, FakeConversationStore
 QUESTION = 'What did Nestor build last year?'
 ANSWER = 'He built a portfolio assistant.'
 USAGE = Usage(model_id='claude-test', input_tokens=120, output_tokens=40, stop_reason='end_turn')
+EMBEDDING = Usage(model_id='voyage-test', input_tokens=9, output_tokens=0, stop_reason='embedding')
 
 
 class StageFailedError(Exception):
@@ -218,11 +219,18 @@ def test_a_failed_save_after_a_failing_stage_is_logged_and_the_stage_error_re_ra
     assert fields['usages'] == [
         {'model_id': 'claude-test', 'input_tokens': 120, 'output_tokens': 40, 'stop_reason': 'end_turn'}
     ]
+    # No knowledge was looked up
+    assert (fields['source_ids'], fields['index_version'], fields['knowledge_usages']) == (None, None, [])
 
 
 def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, clock, caplog):
     def with_knowledge(turn):
-        knowledge = Knowledge(text='Secret knowledge text', source_ids=('log',))
+        knowledge = Knowledge(
+            text='Secret knowledge text',
+            source_ids=('log', 'cv/a'),
+            usages=(EMBEDDING,),
+            index_version='idx-1',
+        )
         return Continue(replace(turn, month_spend_eur=Decimal('12.34'), knowledge=knowledge))
 
     def generating(turn):
@@ -241,7 +249,11 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
     assert fields['conversation_id'] == str(conversation_id)
     assert fields['reason'] == 'answered'
     assert fields['error_kind'] is None
-    assert fields['source_ids'] == ['log']
+    assert fields['source_ids'] == ['log', 'cv/a']
+    assert fields['index_version'] == 'idx-1'
+    assert fields['knowledge_usages'] == [
+        {'model_id': 'voyage-test', 'input_tokens': 9, 'output_tokens': 0, 'stop_reason': 'embedding'}
+    ]
     assert fields['month_spend_eur'] == '12.34'
     assert (fields['cut_off'], fields['prompt_version'], fields['prompt_hash']) == (True, 'clio-v1', 'abc123')
     for text in (QUESTION, ANSWER, 'An earlier visitor question', 'An earlier answer', 'Secret knowledge text'):

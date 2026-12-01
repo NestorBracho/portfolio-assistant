@@ -25,14 +25,6 @@ class Exchange:
 
 
 @dataclass(frozen=True)
-class Knowledge:
-    """What the model may know for a turn, and the ids of the sources it came from (AD-17)."""
-
-    text: str
-    source_ids: tuple[str, ...]
-
-
-@dataclass(frozen=True)
 class Usage:
     """One model call as billed: never a cost, which only `pricing` computes (AD-15)."""
 
@@ -40,6 +32,31 @@ class Usage:
     input_tokens: int
     output_tokens: int
     stop_reason: str
+
+
+@dataclass(frozen=True)
+class Section:
+    """One retrieved section of `knowledge/`: its chunk id, its heading path and its site page (None when none)."""
+
+    id: str
+    title: str
+    url: str | None
+
+
+@dataclass(frozen=True)
+class Knowledge:
+    """What the model may know for a turn, and the ids of the sources it came from (AD-17).
+
+    `usages` are the calls spent finding it (a question's embedding), priced into the message's cost like a model
+    call; `index_version` names the index searched, None when none was; `sections` are the retrieved chunks, in rank
+    order, after the core.
+    """
+
+    text: str
+    source_ids: tuple[str, ...]
+    usages: tuple[Usage, ...] = ()
+    index_version: str | None = None
+    sections: tuple[Section, ...] = ()
 
 
 @dataclass(frozen=True)
