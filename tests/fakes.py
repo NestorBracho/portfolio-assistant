@@ -120,11 +120,11 @@ class FakeEmbeddings:
     """`VoyageEmbeddings` without the network: each text's vector derives from a SHA-256 of it, so equal texts get
     equal vectors. Records every call; `error`, when set, is raised instead of answering."""
 
-    def __init__(self, dimensions=1024, model='fake-embedding-model', tokens_per_text=7):
+    def __init__(self, dimensions=1024, model='fake-embedding-model', tokens_per_text=7, error=None):
         self.dimensions = dimensions
         self.model = model
         self.tokens_per_text = tokens_per_text
-        self.error = None
+        self.error = error
         self.calls = []
 
     def vector(self, text):

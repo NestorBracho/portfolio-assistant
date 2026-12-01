@@ -96,6 +96,8 @@ def _loggable_fields(record, save_error_kind):
         'month_spend_eur': None if turn.month_spend_eur is None else str(turn.month_spend_eur),
         'source_ids': None if knowledge is None else list(knowledge.source_ids),
         'index_version': None if knowledge is None else knowledge.index_version,
+        'knowledge_degraded': None if knowledge is None else knowledge.degraded,
+        'knowledge_degraded_kind': None if knowledge is None else knowledge.degraded_kind,
         'usages': [_loggable_usage(usage) for usage in turn.usages],
         'knowledge_usages': [] if knowledge is None else [_loggable_usage(usage) for usage in knowledge.usages],
         'cut_off': turn.cut_off,

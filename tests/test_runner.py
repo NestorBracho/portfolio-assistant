@@ -221,6 +221,7 @@ def test_a_failed_save_after_a_failing_stage_is_logged_and_the_stage_error_re_ra
     ]
     # No knowledge was looked up
     assert (fields['source_ids'], fields['index_version'], fields['knowledge_usages']) == (None, None, [])
+    assert (fields['knowledge_degraded'], fields['knowledge_degraded_kind']) == (None, None)
 
 
 def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, clock, caplog):
@@ -230,6 +231,8 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
             source_ids=('log', 'cv/a'),
             usages=(EMBEDDING,),
             index_version='idx-1',
+            degraded=True,
+            degraded_kind='RuntimeError',
         )
         return Continue(replace(turn, month_spend_eur=Decimal('12.34'), knowledge=knowledge))
 
@@ -251,6 +254,7 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
     assert fields['error_kind'] is None
     assert fields['source_ids'] == ['log', 'cv/a']
     assert fields['index_version'] == 'idx-1'
+    assert (fields['knowledge_degraded'], fields['knowledge_degraded_kind']) == (True, 'RuntimeError')
     assert fields['knowledge_usages'] == [
         {'model_id': 'voyage-test', 'input_tokens': 9, 'output_tokens': 0, 'stop_reason': 'embedding'}
     ]

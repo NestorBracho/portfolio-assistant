@@ -51,16 +51,33 @@ class _StoredChunk:
     hash: str
 
 
-def stored_index_version():
-    """The index version of the rows in the table, computed by `index_version` as for the chunks that produced them;
-    None when the table is empty. Raises `ValueError` when the rows were embedded with more than one model."""
+@dataclass(frozen=True)
+class StoredIndex:
+    """The index the table holds: its version, as `index_version` computes it, and the model its rows were embedded
+    with."""
+
+    version: str
+    model: str
+
+
+def stored_index():
+    """The index the rows in the table make up, in one query; None when the table is empty. Raises `ValueError` when
+    the rows were embedded with more than one model."""
     rows = list(KnowledgeChunk.objects.values_list('id', 'content_hash', 'embedding_model'))
     if not rows:
         return None
     models = sorted({model for _, _, model in rows})
     if len(models) > 1:
         raise ValueError(f'the index holds rows embedded with several models: {", ".join(models)}')
-    return index_version([_StoredChunk(row_id, row_hash) for row_id, row_hash, _ in rows], models[0])
+    version = index_version([_StoredChunk(row_id, row_hash) for row_id, row_hash, _ in rows], models[0])
+    return StoredIndex(version=version, model=models[0])
+
+
+def stored_index_version():
+    """The index version of the rows in the table, computed by `index_version` as for the chunks that produced them;
+    None when the table is empty. Raises `ValueError` when the rows were embedded with more than one model."""
+    stored = stored_index()
+    return None if stored is None else stored.version
 
 
 def embedding_input(chunk):

@@ -272,6 +272,34 @@ def test_knowledge_without_an_index_stores_a_null_version(store):
 
     assert message.index_version is None
     assert message.cost_eur is None
+    assert (message.knowledge_degraded, message.knowledge_degraded_kind) == (False, None)
+
+
+def test_a_degraded_turn_stores_the_flag_its_kind_and_the_kept_embeddings_cost():
+    store = DjangoConversationStore(RETRIEVAL_PRICES)
+    knowledge = Knowledge(
+        text='Core.',
+        source_ids=('log',),
+        usages=(EMBEDDING,),
+        index_version='v' * 64,
+        degraded=True,
+        degraded_kind='OperationalError',
+    )
+    usage = Usage(model_id='claude-haiku-5-5', input_tokens=1000, output_tokens=200, stop_reason='end_turn')
+
+    message = save(store, store.open(None), knowledge=knowledge, usages=(usage,))
+
+    assert (message.knowledge_degraded, message.knowledge_degraded_kind) == (True, 'OperationalError')
+    assert message.index_version == 'v' * 64
+    assert message.source_ids == ['log']
+    # (1000 * 1 + 200 * 5 + 50000 * 0.06) / 1M dollars, at 1.25 euros per dollar: the embedding is still billed
+    assert message.cost_eur == Decimal('0.006250')
+
+
+def test_a_turn_that_never_looked_for_knowledge_stores_null_degradation(store):
+    message = save(store, store.open(None), reason=Reason.BUDGET_REACHED, answer='Static.')
+
+    assert (message.knowledge_degraded, message.knowledge_degraded_kind) == (None, None)
 
 
 class TestSpend:

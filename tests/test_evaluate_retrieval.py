@@ -11,7 +11,7 @@ from django.conf import settings as django_settings
 from django.core.management import CommandError, call_command
 
 from assistant.adapters import anthropic_model
-from assistant.persistence.ingestion import index_version, stored_index_version
+from assistant.persistence.ingestion import StoredIndex, index_version, stored_index, stored_index_version
 from assistant.persistence.management.commands import evaluate_retrieval
 from assistant.persistence.models import Conversation, KnowledgeChunk, Message
 from assistant.persistence.retrieval_set import RETRIEVAL_SET
@@ -174,6 +174,21 @@ def test_the_stored_index_version_of_an_empty_or_mixed_index(fake):
 
     with pytest.raises(ValueError, match='several models: voyage-3, voyage-4'):
         stored_index_version()
+
+
+@pytest.mark.django_db
+def test_the_stored_index_names_its_version_and_model(fake, index):
+    assert stored_index() == StoredIndex(version=stored_index_version(), model=MODEL)
+
+
+@pytest.mark.django_db
+def test_the_stored_index_of_an_empty_or_mixed_index(fake):
+    assert stored_index() is None
+    add('a/one', fake.vector('x'))
+    add('a/two', fake.vector('y'), model='voyage-3')
+
+    with pytest.raises(ValueError, match='several models: voyage-3, voyage-4'):
+        stored_index()
 
 
 @pytest.mark.django_db

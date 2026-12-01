@@ -493,3 +493,46 @@ def test_conversations_list_oldest_first_by_date():
     model_admin = site._registry[Conversation]
     assert model_admin.ordering == ('created_at',)
     assert model_admin.date_hierarchy == 'created_at'
+
+
+# --- Degraded retrieval (story 6.2) ---
+
+
+def test_messages_filter_by_degradation_and_its_kind_read_only():
+    model_admin = site._registry[Message]
+    assert {'knowledge_degraded', 'knowledge_degraded_kind'} <= set(model_admin.list_filter)
+    assert {'knowledge_degraded', 'knowledge_degraded_kind'} <= set(model_admin.readonly_fields)
+
+
+def test_the_changelist_filters_degraded_messages_by_kind(mount, admin_client):
+    mount()
+    conversation = Conversation.objects.create()
+    degraded = make_message(conversation, knowledge_degraded=True, knowledge_degraded_kind='EmbeddingError')
+    healthy = make_message(conversation, knowledge_degraded=False)
+    make_message(conversation)
+
+    response = admin_client.get('/admin/persistence/message/', {'knowledge_degraded__exact': '1'})
+    assert response.status_code == 200
+    assert [message.pk for message in response.context['cl'].result_list] == [degraded.pk]
+
+    response = admin_client.get('/admin/persistence/message/', {'knowledge_degraded_kind': 'EmbeddingError'})
+    assert response.status_code == 200
+    assert [message.pk for message in response.context['cl'].result_list] == [degraded.pk]
+
+    response = admin_client.get('/admin/persistence/message/', {'knowledge_degraded__exact': '0'})
+    assert [message.pk for message in response.context['cl'].result_list] == [healthy.pk]
+
+
+def test_an_insert_without_the_degradation_columns_leaves_them_null():
+    """The image running when 0005 is applied knows nothing of the new columns (AD-14)."""
+    conversation = Conversation.objects.create()
+    message_id = uuid.uuid4()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'INSERT INTO persistence_message (id, conversation_id, created_at, question, page_language, reason, '
+            'latency_ms, cut_off) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)',
+            [message_id, conversation.pk, timezone.now(), QUESTION, 'en', 'answered', 850, False],
+        )
+
+    message = Message.objects.get(pk=message_id)
+    assert (message.knowledge_degraded, message.knowledge_degraded_kind) == (None, None)

@@ -2,10 +2,12 @@
 `generate`."""
 
 import importlib
+import logging
 import sys
 from decimal import Decimal
 
 import pytest
+from django.test import Client
 
 from assistant.adapters.anthropic_model import AnthropicModel
 from assistant.adapters.django_store import DjangoConversationStore
@@ -23,7 +25,7 @@ from assistant.core.turn import Reason
 from assistant.persistence import knowledge_search
 from assistant.persistence.ingestion import stored_index_version
 from assistant.persistence.models import KnowledgeChunk, Message
-from assistant.persistence.voyage_embeddings import VoyageEmbeddings
+from assistant.persistence.voyage_embeddings import EmbeddingError, VoyageEmbeddings
 from assistant.prompts.versions import load_current, read_log
 from config import wiring
 from tests.fakes import FakeEmbeddings, FakeLanguageModel
@@ -92,11 +94,100 @@ def test_knowledge_retrieves_k_sections_with_the_settings_model_and_dimensions(s
     assert isinstance(source._embedder, VoyageEmbeddings)
     assert (source._embedder._model, source._embedder._dimensions) == ('voyage-test', 16)
     assert source._search is knowledge_search.search
+    assert source._model == 'voyage-test'
 
 
-def test_without_a_voyage_key_knowledge_has_no_embedder_and_startup_goes_on():
-    _, _, knowledge, _ = wiring.build_runner()._stages
+def test_without_a_voyage_key_knowledge_has_no_embedder_and_startup_goes_on(caplog):
+    with caplog.at_level(logging.WARNING, logger='assistant.adapters.pgvector_knowledge'):
+        _, _, knowledge, _ = wiring.build_runner()._stages
     assert knowledge._source._embedder is None
+    [record] = [record for record in caplog.records if record.name == 'assistant.adapters.pgvector_knowledge']
+    assert (record.event, record.error_kind) == ('retrieval_off', 'no_key')
+
+
+@pytest.mark.django_db
+def test_a_wired_turn_without_a_voyage_key_answers_from_the_core_and_records_no_key(monkeypatch):
+    model = FakeLanguageModel(text='Nestor works on Clio.')
+    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args: model)
+
+    result = wiring.get_runner().run('Who is Nestor?', 'en', None)
+
+    assert result.reason is Reason.ANSWERED
+    message = Message.objects.get(conversation_id=result.conversation_id)
+    assert (message.knowledge_degraded, message.knowledge_degraded_kind) == (True, 'no_key')
+
+
+def _index_one_chunk(embedder, question, model):
+    KnowledgeChunk.objects.create(
+        id='acme/first',
+        file='a.md',
+        title='Title acme/first',
+        language='en',
+        url='',
+        text='Text of acme/first.',
+        content_hash='acme/first',
+        embedding_model=model,
+        embedding=embedder.vector(question),
+    )
+
+
+@pytest.mark.django_db
+def test_a_wired_turn_whose_embedding_fails_answers_through_the_api_from_the_core(monkeypatch, settings, caplog):
+    settings.VOYAGE_API_KEY = 'test-only-voyage-key'
+    question = 'What did Nestor build at Acme?'
+    embedder = FakeEmbeddings(
+        dimensions=settings.EMBEDDING_DIMENSIONS,
+        model=settings.EMBEDDING_MODEL,
+        error=EmbeddingError('Voyage timed out'),
+    )
+    monkeypatch.setattr(wiring, 'VoyageEmbeddings', lambda *args: embedder)
+    model = FakeLanguageModel(text='He built a CRM.')
+    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args: model)
+    _index_one_chunk(embedder, question, settings.EMBEDDING_MODEL)
+
+    with caplog.at_level(logging.DEBUG):
+        response = Client(raise_request_exception=False).post(
+            '/api/chat/', {'message': question, 'page_language': 'en'}, content_type='application/json'
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert (body['answer'], body['reason']) == ('He built a CRM.', 'answered')
+    system_prompt, _, _ = model.calls[0]
+    assert read_log().strip() in system_prompt
+    assert '<section ' not in system_prompt
+    message = Message.objects.get(conversation_id=body['conversation_id'])
+    assert message.reason == Reason.ANSWERED
+    assert (message.knowledge_degraded, message.knowledge_degraded_kind) == (True, 'EmbeddingError')
+    assert message.source_ids == [SOURCE_ID]
+    assert message.index_version == stored_index_version()
+    assert question not in caplog.text
+
+
+@pytest.mark.django_db
+def test_a_wired_turn_whose_search_fails_keeps_the_embedding_in_the_cost(monkeypatch, settings):
+    settings.VOYAGE_API_KEY = 'test-only-voyage-key'
+    question = 'What did Nestor build at Acme?'
+    embedder = FakeEmbeddings(dimensions=settings.EMBEDDING_DIMENSIONS, model=settings.EMBEDDING_MODEL)
+    monkeypatch.setattr(wiring, 'VoyageEmbeddings', lambda *args: embedder)
+    answer_usage = Usage(settings.ANTHROPIC_MODEL_CHEAP, input_tokens=2000, output_tokens=100, stop_reason='end_turn')
+    model = FakeLanguageModel(text='He built a CRM.', usage=answer_usage)
+    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args: model)
+    _index_one_chunk(embedder, question, settings.EMBEDDING_MODEL)
+
+    def broken_search(vector, k):
+        raise RuntimeError('the database is gone')
+
+    runner = wiring.build_runner()
+    runner._stages[2]._source._search = broken_search
+    result = runner.run(question, 'en', None)
+
+    assert result.reason is Reason.ANSWERED
+    message = Message.objects.get(conversation_id=result.conversation_id)
+    assert (message.knowledge_degraded, message.knowledge_degraded_kind) == (True, 'RuntimeError')
+    embedding_usage = embedder.embed_query(question)[1]
+    expected = cost_eur(answer_usage, settings.MODEL_PRICES) + cost_eur(embedding_usage, settings.MODEL_PRICES)
+    assert message.cost_eur == expected.quantize(Decimal('0.000001'))
 
 
 @pytest.mark.django_db
@@ -134,6 +225,7 @@ def test_a_wired_turn_retrieves_sections_after_the_core_and_records_them(monkeyp
     message = Message.objects.get(conversation_id=result.conversation_id)
     assert message.source_ids == [SOURCE_ID, 'acme/first', 'acme/second']
     assert message.index_version == stored_index_version()
+    assert (message.knowledge_degraded, message.knowledge_degraded_kind) == (False, None)
     embedding_usage = embedder.embed_query(question)[1]
     expected = cost_eur(answer_usage, settings.MODEL_PRICES) + cost_eur(embedding_usage, settings.MODEL_PRICES)
     assert cost_eur(embedding_usage, settings.MODEL_PRICES) > 0

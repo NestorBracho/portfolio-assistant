@@ -67,6 +67,9 @@ class DjangoConversationStore:
             prompt_hash=turn.prompt_hash,
             source_ids=list(knowledge.source_ids) if knowledge is not None else None,
             index_version=knowledge.index_version if knowledge is not None else None,
+            # Null when the turn never looked for knowledge (kill switch, budget)
+            knowledge_degraded=knowledge.degraded if knowledge is not None else None,
+            knowledge_degraded_kind=knowledge.degraded_kind if knowledge is not None else None,
         )
 
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:

@@ -78,7 +78,15 @@ class MessageAdmin(NoAddNoDeleteMixin, admin.ModelAdmin):
         'cut_off',
         'bad_answer',
     )
-    list_filter = ('bad_answer', 'reason', 'page_language', 'cut_off', 'prompt_version')
+    list_filter = (
+        'bad_answer',
+        'reason',
+        'page_language',
+        'cut_off',
+        'prompt_version',
+        'knowledge_degraded',
+        'knowledge_degraded_kind',
+    )
     list_select_related = ('conversation',)
     fields = (*_read_only(Message, MESSAGE_LABELS), *MESSAGE_LABELS)
     readonly_fields = _read_only(Message, MESSAGE_LABELS)
