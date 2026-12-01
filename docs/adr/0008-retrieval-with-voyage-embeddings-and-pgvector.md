@@ -87,23 +87,24 @@ knowledge was degraded.
 ## *k*, as measured
 
 Measured on 2026-12-01 (UTC) with `evaluate_retrieval`, against index version
-`53e743f308c987e8bc8cd64a638ba45bc74e640b5aa658f23c5bdbf822984f93`: 44 chunks embedded with `voyage-4` by
-`ingest_knowledge` from commit `0601aca`, locally, since phase 2 is not deployed yet. The retrieval set has 30
-answerable cases and 4 unanswerable ones.
+`75a665401c121f7c6a50876d94f4824f51bb6f87f69322ebca8f42ca001e9b0d`: 40 chunks embedded with `voyage-4` by
+`ingest_knowledge` from commit `7ab508b`, locally, since phase 2 is not deployed yet. The core (`knowledge/log.md`)
+is in every prompt and not indexed, so the retrieval set leaves out the questions it answers: 24 answerable cases and
+4 unanswerable ones.
 
 | *k* | recall@*k* | MRR@*k* |
 |-----|------------|---------|
-| 3   | 1.000      | 0.961   |
-| 5   | 1.000      | 0.961   |
-| 8   | 1.000      | 0.961   |
+| 3   | 1.000      | 1.000   |
+| 5   | 1.000      | 1.000   |
+| 8   | 1.000      | 1.000   |
 
-**Chosen: *k* = 5, unchanged.** The set cannot separate 3 from 5, and one case already sits at rank 3
-(`en-who-is-nestor`), so 3 leaves no margin for questions phrased outside the set, while five short sections cost
-little in the prompt.
+**Chosen: *k* = 5, unchanged.** Every answerable case finds an expected chunk at rank 1, so the set cannot separate
+the three values; five keeps a margin for questions phrased outside the set or answered by several sections, and five
+short sections cost little in the prompt. An earlier run on commit `0601aca`, before the core's copies left the index,
+had two cases at ranks 2 and 3 (recall 1.000 and MRR 0.961 at every *k*).
 
-**Known misses.** None: every answerable case has an expected chunk in the top 8 (28 at rank 1, `en-aws-services`
-at rank 2 and `en-who-is-nestor` at rank 3).
+**Known misses.** None: every answerable case has an expected chunk in the top 8.
 
-The similarities overlap: the four unanswerable cases have top similarities between 0.284 and 0.415, while answerable
-cases have top similarities as low as 0.181 (`en-selia-payments`). A similarity threshold could not tell them apart,
-so whether Clio says "not in the log" stays with the model and is measured by phase 3's evaluation.
+The similarities overlap: the four unanswerable cases have top similarities between 0.191 and 0.416, while answerable
+cases go as low as 0.157 (`en-who-is-nestor`) and 0.182 (`en-selia-payments`). A similarity threshold could not tell
+them apart, so whether Clio says "not in the log" stays with the model and is measured by phase 3's evaluation.
