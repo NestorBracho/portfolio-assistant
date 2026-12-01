@@ -1,5 +1,6 @@
-"""In-memory fakes for every port in `assistant.core.ports` (AD-2)."""
+"""In-memory fakes for every port in `assistant.core.ports` (AD-2), and for the Voyage embeddings client."""
 
+import hashlib
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -113,3 +114,38 @@ class FakeClock:
 
     def advance(self, **kwargs):
         self.current += timedelta(**kwargs)
+
+
+class FakeEmbeddings:
+    """`VoyageEmbeddings` without the network: each text's vector derives from a SHA-256 of it, so equal texts get
+    equal vectors. Records every call; `error`, when set, is raised instead of answering."""
+
+    def __init__(self, dimensions=1024, model='fake-embedding-model', tokens_per_text=7):
+        self.dimensions = dimensions
+        self.model = model
+        self.tokens_per_text = tokens_per_text
+        self.error = None
+        self.calls = []
+
+    def vector(self, text):
+        digest = hashlib.sha256(text.encode()).digest()
+        return [(digest[i % len(digest)] - 128) / 128 for i in range(self.dimensions)]
+
+    def _embed(self, texts, input_type):
+        self.calls.append((input_type, list(texts)))
+        if self.error is not None:
+            raise self.error
+        usage = Usage(
+            model_id=self.model,
+            input_tokens=self.tokens_per_text * len(texts),
+            output_tokens=0,
+            stop_reason='embedding',
+        )
+        return [self.vector(text) for text in texts], usage
+
+    def embed_documents(self, texts):
+        return self._embed(texts, 'document')
+
+    def embed_query(self, text):
+        vectors, usage = self._embed([text], 'query')
+        return vectors[0], usage

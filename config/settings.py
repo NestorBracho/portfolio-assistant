@@ -179,6 +179,17 @@ MODEL_PRICES = Prices(
 # `budget_reached` reply and the model is never called. 0 blocks every turn
 ANTHROPIC_MONTHLY_BUDGET_EUR = _decimal('ANTHROPIC_MONTHLY_BUDGET_EUR', '10', positive=False)
 
+# Voyage AI embeddings (ADR 8): the key is needed only by `ingest_knowledge` (and, from story 6.1, by retrieval).
+# The dimensions size the pgvector column, so changing them or the model needs a migration and a full re-ingestion
+VOYAGE_API_KEY = env.str('VOYAGE_API_KEY', default='').strip()
+EMBEDDING_MODEL = env.str('EMBEDDING_MODEL', default='voyage-4').strip()
+if not EMBEDDING_MODEL:
+    raise ImproperlyConfigured('EMBEDDING_MODEL must name a Voyage model, such as voyage-4')
+_dimensions = env.str('EMBEDDING_DIMENSIONS', default='1024').strip()
+if not (_dimensions.isascii() and _dimensions.isdigit()) or int(_dimensions) == 0:
+    raise ImproperlyConfigured(f'EMBEDDING_DIMENSIONS must be a positive integer, such as 1024, not {_dimensions!r}')
+EMBEDDING_DIMENSIONS = int(_dimensions)
+
 # The kill switch (FR12). False: every turn gets the static `disabled` reply and the model is never called. Read
 # once at startup; docs/runbook.md, "Switching Clio off", says how to make a new value take effect
 ASSISTANT_ENABLED = env.bool('ASSISTANT_ENABLED', default=True)
