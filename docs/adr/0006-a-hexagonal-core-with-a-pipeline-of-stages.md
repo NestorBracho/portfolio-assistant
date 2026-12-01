@@ -36,8 +36,10 @@ The full set of rules is in the [architecture spine](../architecture-spine.md).
 
 ## Consequences
 
-- Most evaluations run the core with a fake model and a fake store: fast, free and deterministic. Only the ones that
-  measure answer quality call Claude.
+- The evaluations run the core without a database: the harness, the checkers and cases with a scripted answer run
+  with a fake model and store, fast, free and deterministic. Measuring what Clio answers needs the real model, so
+  every case also runs against Claude in a separate tier ([ADR 9](0009-an-evaluation-suite-that-blocks-regressions.md)).
+  *Amended on 2026-12-01: this line first said that most evaluations would run with fakes.*
 - The router is a choice between two adapters of the same port, and a new model or provider is a new adapter.
 - Every layer can be switched off by leaving its stage out, which makes before-and-after measurements cheap.
 - The cost is a mapping between the ORM models and the core's data classes, and more files than a plain Django app.
