@@ -7,7 +7,7 @@ from decimal import Decimal
 import pytest
 
 from assistant.core.messages import message_for
-from assistant.core.ports import Exchange, Knowledge, Usage
+from assistant.core.ports import Exchange, Knowledge, Section, Usage
 from assistant.core.runner import HISTORY_LIMIT, NoAnswerError, Runner
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.turn import Continue, Reason, Reply
@@ -134,6 +134,32 @@ def test_an_early_reply_skips_the_remaining_stages(store, clock):
     assert record.turn.month_spend_eur == Decimal('5')
 
 
+SECTION_A = Section('cv/a', 'CV › A', '/en/cv/')
+SECTION_B = Section('case/b', 'Cases › B', None)
+
+
+def citing(turn):
+    knowledge = Knowledge(text='Core.', source_ids=('log', 'cv/a', 'case/b'), sections=(SECTION_A, SECTION_B))
+    return Continue(replace(turn, knowledge=knowledge, answer=ANSWER, cited_source_ids=('case/b', 'cv/a')))
+
+
+def test_an_answer_carries_the_sections_it_cites_in_cited_order(store, clock):
+    result = Runner(store, clock, (citing,)).run(QUESTION, 'en')
+
+    assert result.sources == (SECTION_B, SECTION_A)
+    assert store.saved[0].turn.cited_source_ids == ('case/b', 'cv/a')
+
+
+def test_an_answer_citing_nothing_has_no_sources(store, clock):
+    assert Runner(store, clock, (answering,)).run(QUESTION, 'en').sources == ()
+
+
+def test_a_static_reply_has_no_sources(store, clock):
+    result = Runner(store, clock, (KillSwitch(enabled=False), citing)).run(QUESTION, 'en')
+
+    assert (result.reason, result.sources) == (Reason.DISABLED, ())
+
+
 def test_the_kill_switch_reply_is_recorded_like_any_static_reply(store, clock):
     second = Spy(then=answering)
     result = Runner(store, clock, (KillSwitch(enabled=False), second)).run(QUESTION, 'es')
@@ -237,7 +263,9 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
         return Continue(replace(turn, month_spend_eur=Decimal('12.34'), knowledge=knowledge))
 
     def generating(turn):
-        return answering(replace(turn, cut_off=True, prompt_version='clio-v1', prompt_hash='abc123'))
+        return answering(
+            replace(turn, cut_off=True, prompt_version='clio-v1', prompt_hash='abc123', cited_source_ids=('cv/a',))
+        )
 
     conversation_id = store.add_conversation()
     store.add_message(conversation_id, 'An earlier visitor question', 'An earlier answer')
@@ -260,6 +288,7 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
     ]
     assert fields['month_spend_eur'] == '12.34'
     assert (fields['cut_off'], fields['prompt_version'], fields['prompt_hash']) == (True, 'clio-v1', 'abc123')
+    assert fields['cited_source_ids'] == ['cv/a']
     for text in (QUESTION, ANSWER, 'An earlier visitor question', 'An earlier answer', 'Secret knowledge text'):
         assert text not in message
     assert line.exc_info is None

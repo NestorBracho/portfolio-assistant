@@ -141,7 +141,8 @@ def test_a_wired_turn_whose_embedding_fails_answers_through_the_api_from_the_cor
         error=EmbeddingError('Voyage timed out'),
     )
     monkeypatch.setattr(wiring, 'VoyageEmbeddings', lambda *args: embedder)
-    model = FakeLanguageModel(text='He built a CRM.')
+    # A marker citing a chunk the turn never retrieved: stripped, and nothing is cited
+    model = FakeLanguageModel(text='He built a CRM.\n\n[sources: acme/first]')
     monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args: model)
     _index_one_chunk(embedder, question, settings.EMBEDDING_MODEL)
 
@@ -152,7 +153,7 @@ def test_a_wired_turn_whose_embedding_fails_answers_through_the_api_from_the_cor
 
     assert response.status_code == 200
     body = response.json()
-    assert (body['answer'], body['reason']) == ('He built a CRM.', 'answered')
+    assert (body['answer'], body['reason'], body['sources']) == ('He built a CRM.', 'answered', [])
     system_prompt, _, _ = model.calls[0]
     assert read_log().strip() in system_prompt
     assert '<section ' not in system_prompt
@@ -161,6 +162,7 @@ def test_a_wired_turn_whose_embedding_fails_answers_through_the_api_from_the_cor
     assert (message.knowledge_degraded, message.knowledge_degraded_kind) == (True, 'EmbeddingError')
     assert message.source_ids == [SOURCE_ID]
     assert message.index_version == stored_index_version()
+    assert message.cited_source_ids == []
     assert question not in caplog.text
 
 
@@ -231,6 +233,44 @@ def test_a_wired_turn_retrieves_sections_after_the_core_and_records_them(monkeyp
     assert cost_eur(embedding_usage, settings.MODEL_PRICES) > 0
     assert message.cost_eur == expected.quantize(Decimal('0.000001'))
     assert (message.model_id, message.input_tokens) == (settings.ANTHROPIC_MODEL_CHEAP, 2000)
+
+
+@pytest.mark.django_db
+def test_a_wired_answer_through_the_api_lists_only_the_retrieved_sections_it_cites(monkeypatch, settings):
+    settings.VOYAGE_API_KEY = 'test-only-voyage-key'
+    question = 'What did Nestor build at Acme?'
+    embedder = FakeEmbeddings(dimensions=settings.EMBEDDING_DIMENSIONS, model=settings.EMBEDDING_MODEL)
+    monkeypatch.setattr(wiring, 'VoyageEmbeddings', lambda *args: embedder)
+    model = FakeLanguageModel(text=f'He built a CRM.\n\n[sources: made/up, {SOURCE_ID}, acme/first, acme/second]')
+    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args: model)
+    vector = embedder.vector(question)
+    for chunk_id, url in (('acme/first', '/en/cases/'), ('acme/second', '')):
+        KnowledgeChunk.objects.create(
+            id=chunk_id,
+            file='a.md',
+            title=f'Title {chunk_id}',
+            language='en',
+            url=url,
+            text=f'Text of {chunk_id}.',
+            content_hash=chunk_id,
+            embedding_model=settings.EMBEDDING_MODEL,
+            embedding=vector,
+        )
+
+    response = Client(raise_request_exception=False).post(
+        '/api/chat/', {'message': question, 'page_language': 'en'}, content_type='application/json'
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert (body['answer'], body['reason']) == ('He built a CRM.', 'answered')
+    assert body['sources'] == [
+        {'id': 'acme/first', 'title': 'Title acme/first', 'url': '/en/cases/'},
+        {'id': 'acme/second', 'title': 'Title acme/second', 'url': None},
+    ]
+    message = Message.objects.get(conversation_id=body['conversation_id'])
+    assert message.answer == 'He built a CRM.'
+    assert message.cited_source_ids == ['acme/first', 'acme/second']
 
 
 @pytest.mark.parametrize('enabled', [True, False])

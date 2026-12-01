@@ -70,6 +70,8 @@ class DjangoConversationStore:
             # Null when the turn never looked for knowledge (kill switch, budget)
             knowledge_degraded=knowledge.degraded if knowledge is not None else None,
             knowledge_degraded_kind=knowledge.degraded_kind if knowledge is not None else None,
+            # Only an answered turn cites; an empty list when it cited nothing, null for any other reason
+            cited_source_ids=list(turn.cited_source_ids) if record.reason == Reason.ANSWERED else None,
         )
 
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:

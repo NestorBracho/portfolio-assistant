@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
-from assistant.core.ports import Exchange, Knowledge, Usage
+from assistant.core.ports import Exchange, Knowledge, Section, Usage
 from assistant.core.stages.generate import Generate, SystemPrompt, render_datetime
 from assistant.core.turn import Continue, Turn
 from assistant.prompts.versions import RECORD_PATH, load_current
@@ -75,6 +75,54 @@ def test_dollar_signs_in_the_log_are_not_read_as_slots():
     Generate(model, FakeClock(), PROMPT)(_turn(knowledge=knowledge))
 
     assert 'Costs $5 and ${page_language}.' in model.calls[0][0]
+
+
+RETRIEVED = Knowledge(
+    text='Nestor builds things.',
+    source_ids=('knowledge/log.md', 'cv/a', 'case/b'),
+    sections=(Section('cv/a', 'CV › A', '/en/cv/'), Section('case/b', 'Cases › B', None)),
+)
+DEGRADED = Knowledge(
+    text='Nestor builds things.', source_ids=('knowledge/log.md',), degraded=True, degraded_kind='no_key'
+)
+
+
+@pytest.mark.parametrize(
+    ('knowledge', 'text', 'answer', 'cited'),
+    [
+        (RETRIEVED, 'Text.\n\n[sources: cv/a, case/b]', 'Text.', ('cv/a', 'case/b')),
+        (RETRIEVED, 'Text.\n\n[sources: case/b, cv/a]', 'Text.', ('case/b', 'cv/a')),
+        (RETRIEVED, 'Text.\n\n[sources: cv/a, made/up, knowledge/log.md, cv/a]', 'Text.', ('cv/a',)),
+        (RETRIEVED, 'Text.', 'Text.', ()),
+        (RETRIEVED, 'Text.\n\n[sources:]', 'Text.\n\n[sources:]', ()),
+        (RETRIEVED, 'Text.\n\n[Sources: cv/a]', 'Text.\n\n[Sources: cv/a]', ()),
+        (RETRIEVED, 'Text.\n\n[sources: cv/a]\nMore.', 'Text.\n\n[sources: cv/a]\nMore.', ()),
+        (RETRIEVED, 'Text.\n\n[sources: cv/a', 'Text.\n\n[sources: cv/a', ()),
+        (RETRIEVED, '[sources: cv/a]', '[sources: cv/a]', ()),
+        (DEGRADED, 'Text.\n\n[sources: cv/a]', 'Text.', ()),
+        (KNOWLEDGE, 'Text.\n\n[sources: cv/a, log]', 'Text.', ()),
+        (None, 'Text.\n\n[sources: cv/a]', 'Text.', ()),
+    ],
+    ids=[
+        'cited',
+        'cited-order-kept',
+        'invented-core-and-duplicate-dropped',
+        'no-marker',
+        'empty-marker',
+        'capitalised-label',
+        'marker-not-last',
+        'unclosed',
+        'only-a-marker',
+        'degraded',
+        'no-sections',
+        'no-knowledge',
+    ],
+)
+def test_the_marker_is_taken_off_and_only_retrieved_sections_are_cited(knowledge, text, answer, cited):
+    turn = Generate(FakeLanguageModel(text=text), FakeClock(), PROMPT)(_turn(knowledge=knowledge)).turn
+
+    assert turn.answer == answer
+    assert turn.cited_source_ids == cited
 
 
 def test_a_naive_clock_raises_before_calling_the_model():

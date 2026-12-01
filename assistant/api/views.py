@@ -65,6 +65,7 @@ class ChatView(_PublicView):
             'conversation_id': _valid_conversation_id(data.get('conversation_id')),
             'answer': message_for(Reason.RATE_LIMITED, _valid_page_language(data.get('page_language'))),
             'reason': str(Reason.RATE_LIMITED),
+            'sources': [],
         }
         raise RateLimited(reply, wait)
 
@@ -94,7 +95,13 @@ class ChatView(_PublicView):
             response.conversation_id = data['conversation_id']
             return response
         return Response(
-            {'conversation_id': str(result.conversation_id), 'answer': result.answer, 'reason': str(result.reason)}
+            {
+                'conversation_id': str(result.conversation_id),
+                'answer': result.answer,
+                'reason': str(result.reason),
+                # Built from the retrieved chunks the answer cites, never from model text (story 6.5, AD-20)
+                'sources': [{'id': source.id, 'title': source.title, 'url': source.url} for source in result.sources],
+            }
         )
 
 

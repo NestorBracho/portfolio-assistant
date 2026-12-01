@@ -44,8 +44,14 @@ def test_stage_written_fields_start_empty():
     assert turn.answer is None
     assert turn.usages == ()
     assert turn.cut_off is False
+    assert turn.cited_source_ids == ()
     assert turn.prompt_version is None
     assert turn.prompt_hash is None
+
+
+def test_only_generate_writes_the_cited_source_ids():
+    [field] = [field for field in dataclasses.fields(Turn) if field.name == 'cited_source_ids']
+    assert field.metadata['writer'] == 'generate'
 
 
 def test_the_turn_is_frozen():

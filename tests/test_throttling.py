@@ -116,6 +116,7 @@ def test_the_41st_message_in_20_minutes_is_a_static_429_reply_in_the_page_langua
         'conversation_id': None,
         'answer': message_for(Reason.RATE_LIMITED, 'es'),
         'reason': 'rate_limited',
+        'sources': [],
     }
     assert response['Retry-After'] == str(1200 - 100)
     assert response['Cache-Control'] == 'no-store'
@@ -328,6 +329,7 @@ def test_without_a_valid_page_language_the_429_is_in_english(client, runner, lim
         'conversation_id': None,
         'answer': message_for(Reason.RATE_LIMITED, 'en'),
         'reason': 'rate_limited',
+        'sources': [],
     }
 
 
@@ -424,6 +426,7 @@ def test_an_oversized_body_still_gets_the_429_reply(client, runner, limits, sett
         'conversation_id': None,
         'answer': message_for(Reason.RATE_LIMITED, 'en'),
         'reason': 'rate_limited',
+        'sources': [],
     }
 
 

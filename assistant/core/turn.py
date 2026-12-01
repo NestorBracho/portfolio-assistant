@@ -46,6 +46,8 @@ class Turn:
     answer: str | None = _written_by('generate', default=None)
     usages: tuple[Usage, ...] = _written_by('generate', default=())
     cut_off: bool = _written_by('generate', default=False)
+    # The retrieved sections the answer cites, from its marker, in cited order (story 6.5)
+    cited_source_ids: tuple[str, ...] = _written_by('generate', default=())
     prompt_version: str | None = _written_by('generate', default=None)
     prompt_hash: str | None = _written_by('generate', default=None)
 
