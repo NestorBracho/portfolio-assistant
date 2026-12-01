@@ -200,14 +200,22 @@ def test_the_cv_points_at_its_page_in_each_language(chunks):
             assert chunk.url == f'/{chunk.language}/cv/', chunk.id
 
 
-def test_the_profile_repeats_the_core_sections_verbatim(chunks):
-    """The core and the index never disagree; how he works moved out of the core and lives only in the profile."""
+CORE_SECTIONS = ('Disponibilidad', 'Qué ofrece', 'Sobre Clio', 'Secciones del sitio')
+
+
+def test_the_profile_repeats_the_core_sections_verbatim_and_leaves_them_out_of_the_index():
+    """The profile reads whole, but the core is in every prompt: its copies would only take retrieval slots."""
+    meta, body = parse_front_matter('profile.md', read_text(KNOWLEDGE_DIR / 'profile.md'))
+    assert tuple(meta['exclude']) == CORE_SECTIONS
     log = read_log()
-    for title in ('Disponibilidad', 'Qué ofrece', 'Sobre Clio', 'Secciones del sitio'):
-        section = next(chunk for chunk in chunks if chunk.source == 'profile.md' and chunk.title == title)
-        assert f'## {title}\n\n{section.text}\n' in log, title
+    sections = {part.split('\n', 1)[0]: part for part in body.split('\n## ')[1:]}
+    for title in CORE_SECTIONS:
+        assert f'## {sections[title].rstrip()}\n' in log, title
     assert '## Cómo trabaja' not in log
-    assert any(chunk.source == 'profile.md' and chunk.title == 'Cómo trabaja' for chunk in chunks)
+
+
+def test_how_he_works_is_the_only_profile_chunk(chunks):
+    assert [chunk.id for chunk in chunks if chunk.source == 'profile.md'] == ['profile/como-trabaja']
 
 
 def test_every_chunk_id_is_quoted_verbatim_in_a_section_tag(chunks):
@@ -224,10 +232,9 @@ def test_the_faq_exists_is_indexed_and_loads():
     chunks_of('faq.md', text)
 
 
-def test_only_how_he_works_in_the_profile_has_a_page(chunks):
+def test_how_he_works_points_at_its_page(chunks):
     urls = {chunk.title: chunk.url for chunk in chunks if chunk.source == 'profile.md'}
-    assert urls.pop('Cómo trabaja') == '/es/how-i-work/'
-    assert set(urls.values()) == {None}
+    assert urls == {'Cómo trabaja': '/es/how-i-work/'}
 
 
 # The log is the core: not indexed, and its body is what the model sees
