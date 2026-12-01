@@ -26,6 +26,11 @@ def row(
     output_tokens=None,
     visitor_type='unlabelled',
     bad_answer=False,
+    prompt_version='clio-v2',
+    index_version=None,
+    knowledge_degraded=None,
+    knowledge_degraded_kind=None,
+    cited_source_ids=None,
 ):
     return {
         'conversation_id': conversation,
@@ -37,6 +42,11 @@ def row(
         'output_tokens': output_tokens,
         'conversation__visitor_type': visitor_type,
         'bad_answer': bad_answer,
+        'prompt_version': prompt_version,
+        'index_version': index_version,
+        'knowledge_degraded': knowledge_degraded,
+        'knowledge_degraded_kind': knowledge_degraded_kind,
+        'cited_source_ids': cited_source_ids,
     }
 
 
@@ -199,8 +209,50 @@ def test_labels_with_no_rows_print_n_a():
     }
 
 
-def test_labels_print_last():
-    assert report([row(CONVERSATIONS[0])])[-1].title == 'Labels, set by hand in the admin'
+def test_retrieval_prints_last_right_after_labels():
+    titles = [section.title for section in report([row(CONVERSATIONS[0])])]
+    assert titles[-2:] == ['Labels, set by hand in the admin', 'Retrieval, answered messages only']
+
+
+def test_retrieval_shares_over_the_answers_it_recorded():
+    rows = [
+        row(CONVERSATIONS[0], index_version='abc', knowledge_degraded=False, cited_source_ids=['s-1']),
+        row(CONVERSATIONS[0], index_version='abc', knowledge_degraded=False, cited_source_ids=[]),
+        row(CONVERSATIONS[1], knowledge_degraded=True, knowledge_degraded_kind='no_key', prompt_version='clio-v3'),
+        row(CONVERSATIONS[1], knowledge_degraded=True, knowledge_degraded_kind='empty_index'),
+        # Phase 1: retrieval recorded nothing, so it is left out of the shares but counted in the versions
+        row(CONVERSATIONS[2]),
+        # A static reply is not an answer
+        row(CONVERSATIONS[2], reason='disabled', cost_eur=None, knowledge_degraded=False),
+    ]
+    assert baseline.retrieval(rows).lines == (
+        ('recorded by retrieval', '4'),
+        ('with a cited source', '1 (25.0 %)'),
+        ('degraded', '2 (50.0 %)'),
+        ('degraded empty_index', '1 (25.0 %)'),
+        ('degraded no_key', '1 (25.0 %)'),
+        ('index abc', '2 (40.0 %)'),
+        ('index none', '3 (60.0 %)'),
+        ('prompt clio-v2', '4 (80.0 %)'),
+        ('prompt clio-v3', '1 (20.0 %)'),
+    )
+
+
+def test_retrieval_with_nothing_recorded_prints_n_a():
+    assert baseline.retrieval([row(CONVERSATIONS[0], prompt_version=None)]).lines == (
+        ('recorded by retrieval', '0'),
+        ('with a cited source', 'n/a'),
+        ('degraded', 'n/a'),
+        ('index versions', 'n/a'),
+        ('prompt none', '1 (100.0 %)'),
+    )
+    assert baseline.retrieval([]).lines == (
+        ('recorded by retrieval', '0'),
+        ('with a cited source', 'n/a'),
+        ('degraded', 'n/a'),
+        ('index versions', 'n/a'),
+        ('prompt versions', 'n/a'),
+    )
 
 
 def test_render_is_plain_aligned_text():
@@ -220,6 +272,11 @@ def test_the_fields_hold_no_text():
         'output_tokens',
         'conversation__visitor_type',
         'bad_answer',
+        'prompt_version',
+        'index_version',
+        'knowledge_degraded',
+        'knowledge_degraded_kind',
+        'cited_source_ids',
     )
     for text_field in ('question', 'answer', 'error_kind', 'bad_answer_note', 'source_ids'):
         assert text_field not in baseline.METRIC_FIELDS
