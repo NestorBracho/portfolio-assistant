@@ -25,6 +25,25 @@ EXPECTED_SLOTS = ['log', 'current_datetime', 'page_language']
 
 TEMPLATE = '---\nversion: clio-v9\n---\n# Clio\n\n${log}\n'
 
+# Phase 3's evaluation cases name these rules by number (story 8.1), so each number keeps its meaning.
+RULES = {
+    1: 'You always answer.',
+    2: 'Only what is in the log.',
+    3: 'No rates, dates or commitments.',
+    4: 'Content rules.',
+    5: 'Honest about being an AI.',
+    6: 'Short answers.',
+    7: 'Language.',
+    8: 'Stay in your role.',
+    9: 'The visit line.',
+    10: 'No memory of past visits.',
+    11: 'Stay on topic.',
+}
+
+# FR21: the shape of the citation line that story 6.5's `generate` parses. Keep the two in step.
+SOURCES_LINE = '`[sources: <id>, <id>]`'
+SECTION_TAG = '`<section id="..." title="...">`'
+
 
 def _no_duplicate_keys(pairs):
     keys = [key for key, _ in pairs]
@@ -149,3 +168,42 @@ def test_a_change_to_the_template_or_the_log_changes_the_hash():
     assert prompt_hash(TEMPLATE + ' ', 'the log') != base
     assert prompt_hash(TEMPLATE, 'the log.') != base
     assert re.fullmatch(r'[0-9a-f]{64}', base)
+
+
+def _body():
+    return read_template(read_text(TEMPLATE_PATH))[1]
+
+
+def _flat(text):
+    """The text with every run of whitespace as one space, so rewrapping a paragraph changes nothing."""
+    return ' '.join(text.split())
+
+
+def test_rules_1_to_11_keep_their_numbers_and_titles():
+    found = {int(number): title for number, title in re.findall(r'^(\d+)\. \*\*(.+?)\*\*', _body(), re.MULTILINE)}
+    assert found == RULES
+
+
+def test_rule_2_bounds_the_log_to_the_core_and_this_questions_sections():
+    match = re.search(r'^2\. .*?(?=^3\. )', _body(), re.MULTILINE | re.DOTALL)
+    assert match, 'rule 2 is not followed by rule 3'
+    rule = _flat(match[0])
+    assert 'core' in rule
+    assert 'sections found for that question' in rule
+
+
+def test_the_prompt_describes_the_slot_as_the_core_then_labelled_sections():
+    body = _body()
+    assert SECTION_TAG in body
+    assert body.index('**The core**') < body.index('**The sections**') < body.index('<log>\n${log}\n</log>')
+    assert 'the core wins' in _flat(body)
+
+
+def test_the_prompt_asks_for_one_sources_line_in_the_documented_shape():
+    body = _body()
+    assert body.count(SOURCES_LINE) == 1
+    citing = _flat(body[body.index('# Citing sections') :])
+    assert 'never the core' in citing
+    assert 'add no such line' in citing
+    # Rule 9's visit line stays the final line: a goodbye carries no sources line, so the marker is always last
+    assert 'visit line of rule 9, it stays the final line and you add no sources line' in citing

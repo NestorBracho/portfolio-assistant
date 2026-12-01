@@ -156,7 +156,9 @@ def test_a_wired_turn_whose_embedding_fails_answers_through_the_api_from_the_cor
     assert (body['answer'], body['reason'], body['sources']) == ('He built a CRM.', 'answered', [])
     system_prompt, _, _ = model.calls[0]
     assert read_log().strip() in system_prompt
-    assert '<section ' not in system_prompt
+    # The template describes the section tags since clio-v3; the slot itself holds the core alone
+    slot = system_prompt.split('<log>\n', 1)[1].split('\n</log>', 1)[0]
+    assert '<section ' not in slot
     message = Message.objects.get(conversation_id=body['conversation_id'])
     assert message.reason == Reason.ANSWERED
     assert (message.knowledge_degraded, message.knowledge_degraded_kind) == (True, 'EmbeddingError')
