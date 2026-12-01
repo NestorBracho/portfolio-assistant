@@ -22,12 +22,12 @@ from assistant.prompts.versions import load_current
 
 
 def build_knowledge() -> PgvectorKnowledge:
-    """Retrieval over the index (story 6.1). Without a Voyage key there is no embedder, and every turn gets the core
-    alone instead of stopping startup."""
+    """Retrieval over the index (stories 6.1 and 6.2). Without a Voyage key there is no embedder: startup logs it once
+    and every turn gets the core alone, degraded as `no_key`, instead of stopping startup."""
     embedder = None
     if settings.VOYAGE_API_KEY:
         embedder = VoyageEmbeddings(settings.EMBEDDING_MODEL, settings.EMBEDDING_DIMENSIONS, settings.VOYAGE_API_KEY)
-    return PgvectorKnowledge(embedder, settings.RETRIEVAL_K)
+    return PgvectorKnowledge(embedder, settings.RETRIEVAL_K, model=settings.EMBEDDING_MODEL)
 
 
 def build_runner() -> Runner:

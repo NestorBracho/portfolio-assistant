@@ -48,8 +48,10 @@ class Knowledge:
     """What the model may know for a turn, and the ids of the sources it came from (AD-17).
 
     `usages` are the calls spent finding it (a question's embedding), priced into the message's cost like a model
-    call; `index_version` names the index searched, None when none was; `sections` are the retrieved chunks, in rank
-    order, after the core.
+    call; `index_version` names the index the turn found (searched unless degraded), None when none was read;
+    `sections` are the retrieved chunks, in rank order, after the core. `degraded` is set when retrieval failed and
+    the turn got the core alone, with `degraded_kind` naming why (`no_key`, `empty_index`, `model_mismatch` or an
+    exception's class name).
     """
 
     text: str
@@ -57,6 +59,8 @@ class Knowledge:
     usages: tuple[Usage, ...] = ()
     index_version: str | None = None
     sections: tuple[Section, ...] = ()
+    degraded: bool = False
+    degraded_kind: str | None = None
 
 
 @dataclass(frozen=True)

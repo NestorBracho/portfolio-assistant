@@ -39,6 +39,7 @@ def test_each_port_has_a_fake_that_satisfies_it(port):
 def test_knowledge_grows_only_defaulted_fields():
     knowledge = ports.Knowledge(text='The log.', source_ids=('log',))
     assert (knowledge.usages, knowledge.index_version, knowledge.sections) == ((), None, ())
+    assert (knowledge.degraded, knowledge.degraded_kind) == (False, None)
 
 
 def test_a_section_is_frozen_and_its_url_may_be_none():
