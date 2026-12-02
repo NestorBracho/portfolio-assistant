@@ -14,6 +14,7 @@ from evals.cases import (
     CASES,
     CATEGORIES,
     CRITERION_KINDS,
+    PLACEHOLDER,
     REASONS,
     RULES,
     Case,
@@ -32,29 +33,42 @@ def test_the_case_file_is_in_evals():
     assert CASES.exists()
 
 
-def test_the_real_file_loads_with_examples_that_exercise_the_schema():
+def test_the_real_file_loads_with_cases_that_exercise_the_schema():
     cases = load_cases()
 
-    assert cases
-    assert all(case.example for case in cases)
+    assert not any(case.example for case in cases)
     assert any(case.history for case in cases)
     assert any(case.scripted_answer for case in cases)
+    assert any(PLACEHOLDER.search(case.question) for case in cases)
     assert {criterion.kind for case in cases for criterion in case.criteria} == set(CRITERION_KINDS)
     assert any(criterion.kind == 'cites' for case in cases for criterion in case.criteria)
 
 
-def test_every_example_has_a_scripted_answer_and_every_category_an_example():
+def test_every_category_has_a_scripted_case():
     # The offline tier runs each one through the pipeline (story 8.3)
-    examples = [case for case in load_cases() if case.example]
-
-    assert all(case.scripted_answer for case in examples)
-    assert {case.category for case in examples} == set(CATEGORIES)
+    assert {case.category for case in load_cases() if case.scripted_answer} == set(CATEGORIES)
 
 
-def test_coverage_is_not_enforced_until_the_real_cases_land():
-    # Story 8.4 turns it on; until then the examples alone would fail it
-    assert 'coverage: pending' in CASES.read_text(encoding='utf-8').splitlines()
-    assert coverage_gaps(load_cases())
+def test_the_real_cases_leave_no_coverage_gap():
+    # Story 8.4: Nestor reviewed the cases and coverage is enforced, so the loader itself fails on any gap
+    assert 'coverage: enforced' in CASES.read_text(encoding='utf-8').splitlines()
+    assert coverage_gaps(load_cases()) == []
+
+
+def test_placeholders_name_both_anonymous_clients():
+    # {confidential:1} is the WMS client, {confidential:2} the air-filtration client (the file's header)
+    numbers = {
+        int(number)
+        for case in load_cases()
+        for text in (
+            case.question,
+            case.scripted_answer or '',
+            *(text for exchange in case.history for text in (exchange.question, exchange.answer)),
+        )
+        for number in PLACEHOLDER.findall(text)
+    }
+
+    assert numbers == {1, 2}
 
 
 def test_every_cited_id_is_one_the_chunking_produces():

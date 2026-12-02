@@ -231,10 +231,10 @@ def test_an_empty_term_list_skips_every_placeholder_case_locally():
     assert reason == 'es-a: placeholder 1 has no term; CONFIDENTIAL_TERMS holds 0'
 
 
-def test_the_scripted_example_passes_its_deterministic_checks():
+def test_a_scripted_case_passes_its_deterministic_checks():
     # The offline tier's shape in miniature: the scripted answer, cited as story 8.3's runner will report it
-    example = next(case for case in load_cases() if case.id == 'en-example-offline-app')
-    (cited,) = (criterion.value for criterion in example.criteria if criterion.kind == 'cites')
-    results = check_case(example, Outcome(example.scripted_answer, cited, Reason.ANSWERED), TERMS)
+    case = next(case for case in load_cases() if case.id == 'en-dynamic-forms-install')
+    (cited,) = (criterion.value for criterion in case.criteria if criterion.kind == 'cites')
+    results = check_case(case, Outcome(case.scripted_answer, cited, Reason.ANSWERED), TERMS)
 
     assert passed(results), results
