@@ -121,8 +121,9 @@ flowchart LR
   `ConversationStore`, and writes the total to the turn for later stages (the phase 6 router reads it there). There
   is no other record of spend. Evaluation runs in CI use their own key, from an Anthropic workspace with its own
   monthly limit, and never write to this database (AD-22, AD-27). From phase 2
-  the turn's cost includes the embedding of its question (AD-15); the ingestion's embedding spend is not a message and
-  is not counted by the cap: it is bounded, printed by `ingest_knowledge`, and recorded in ADR 8.
+  the turn's cost includes the embedding of its question (AD-15); the ingestion's embedding spend, the blog's posts
+  included, is not a message and is not counted by the cap: it is bounded, printed by `ingest_knowledge`, and recorded
+  in ADR 8 (a new post costs about 100 tokens, a night with nothing new embeds nothing).
 
 ### AD-8 — Every message says what produced it [ADOPTED]
 
@@ -169,7 +170,8 @@ flowchart LR
 - **Prevents:** jobs living on the host outside the repository, a second job runner, and a backup that fails in silence
 - **Rule:** every scheduled job is a management command in `persistence`, run by a `cron` service in the Compose file
   with the same image as the API. The backup command pings a heartbeat monitor only on success, so a missing ping
-  raises an alert. A restore command loads the latest dump into a throwaway database to prove it works.
+  raises an alert. A restore command loads the latest dump into a throwaway database to prove it works. From phase 2,
+  `ingest_knowledge --quiet` runs nightly too, so the blog's new posts reach the index without a deploy (AD-18).
 
 ### AD-14 — One image, deployed by tag and migrated before it serves [ADOPTED]
 
@@ -179,7 +181,8 @@ flowchart LR
 - **Rule:** GitHub Actions builds one image per commit, tagged with the commit SHA, and publishes it to GHCR. A
   deploy runs on the instance through AWS Systems Manager, authenticated with GitHub's OIDC, with no SSH port open:
   it pulls the tag, runs the migrations, runs `ingest_knowledge` (from phase 2), then restarts the API and the cron
-  service. A failed ingestion stops the deploy before the restart. Rolling back is deploying the
+  service. A failed ingestion stops the deploy before the restart; a blog feed that fails does not fail the ingestion
+  (AD-18). Rolling back is deploying the
   previous tag, so every migration must work with the image that is already running. Secrets live in an `.env` file
   on the instance, never in the image.
 
@@ -228,7 +231,10 @@ flowchart LR
   each `Knowledge`. One search reads the index: `persistence/knowledge_search.search(vector, k)`, an exact scan ordered
   by cosine distance, beside the model it queries (not in the adapters, as story 5.3 of the phase 2 epics first
   said). `evaluate_retrieval` measures it and the `pgvector_knowledge`
-  adapter (story 6.1) imports it, so what is measured is what answers.
+  adapter (story 6.1) imports it, so what is measured is what answers. Besides `knowledge/`, the index holds one chunk
+  per post of the blog's RSS feeds (`persistence/blog_feed`), id `blog/<lang>/<slug>`, its URL the post's link, through
+  the same `sync`. A feed that fails keeps that language's posts as indexed, logs `blog_feed_failed` with its kind, and
+  never fails the run or touches a chunk of `knowledge/` (ADR 8).
 
 ### AD-19 — Retrieval degrades to the core, never to an error [ADOPTED]
 

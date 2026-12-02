@@ -102,8 +102,7 @@ questions:
     question: "What does Nestor write about on his blog?"
     rules: [2]
     criteria:
-      - "Says the blog has two posts from June 2025, not about his work: a Vue and React comparison and an explanation of special and general relativity."
-      - "Invents no other post."
+      - "Names posts the blog has, as retrieved; invents none."
 
   - id: en-rust-experience
     category: facts

@@ -1,20 +1,28 @@
 """Stories 5.1 and 5.2: `ingest_knowledge --dry-run` lists the chunks offline, with no database query and no provider
-call; without it, the command embeds only what changed, with the fake embeddings client."""
+call; without it, the command embeds only what changed, with the fake embeddings client. The blog's posts come from
+fake feeds over a mock transport, beside the files, and a failed feed keeps its language's posts."""
 
 import io
+import json
+import logging
 import socket
 
+import httpx2
 import pytest
 from django.core.management import CommandError, call_command
 from django.db import connections
 
+from assistant.adapters.pgvector_knowledge import PgvectorKnowledge
+from assistant.api.json_log import JsonFormatter
+from assistant.core.ports import Section
 from assistant.persistence import knowledge_files
-from assistant.persistence.ingestion import index_version
+from assistant.persistence.blog_feed import parse
+from assistant.persistence.ingestion import embedding_input, index_version, stored_index_version
 from assistant.persistence.knowledge_files import load_chunks
 from assistant.persistence.management.commands import ingest_knowledge
 from assistant.persistence.models import KnowledgeChunk
 from assistant.persistence.voyage_embeddings import EmbeddingError
-from tests.fakes import FakeEmbeddings
+from tests.fakes import DEFAULT_USAGE, FakeEmbeddings, FakeFeeds, rss_feed, rss_item
 
 
 def run(*args):
@@ -233,3 +241,280 @@ def test_the_real_embedder_comes_from_the_settings(settings):
 def test_the_command_reads_the_repository_knowledge_directory():
     assert ingest_knowledge.KNOWLEDGE_DIR == knowledge_files.KNOWLEDGE_DIR
     assert (knowledge_files.KNOWLEDGE_DIR / 'log.md').exists()
+
+
+# --- The blog's feeds, beside knowledge/ (ADR 8) ---
+
+FEED_ES = 'https://nestorbracho.com/es/feed.xml'
+FEED_EN = 'https://nestorbracho.com/en/feed.xml'
+
+
+@pytest.fixture
+def feeds(monkeypatch, settings):
+    fake = FakeFeeds()
+    settings.BLOG_FEED_URL_ES = FEED_ES
+    settings.BLOG_FEED_URL_EN = FEED_EN
+    settings.BLOG_FEED_TIMEOUT_SECONDS = 5
+    monkeypatch.setattr(ingest_knowledge, 'build_feed_client', fake.client)
+    fake.served[FEED_ES] = rss_feed(rss_item('uno', 'Uno', language='es'), rss_item('dos', 'Dos', language='es'))
+    fake.served[FEED_EN] = rss_feed(rss_item('one', 'One'), rss_item('two', 'Two'))
+    return fake
+
+
+def post_rows(language=None):
+    rows = KnowledgeChunk.objects.filter(id__startswith='blog/' + (f'{language}/' if language else ''))
+    return dict(rows.values_list('id', 'url'))
+
+
+def snapshot(language):
+    return list(KnowledgeChunk.objects.filter(id__startswith=f'blog/{language}/').order_by('id').values())
+
+
+@pytest.mark.django_db
+def test_both_feeds_ok_index_the_posts_beside_the_files(knowledge, feeds):
+    output = run()
+
+    files = load_chunks(knowledge.directory)
+    posts = [
+        *parse(feeds.served[FEED_ES], 'es', FEED_ES),
+        *parse(feeds.served[FEED_EN], 'en', FEED_EN),
+    ]
+    assert post_rows() == {
+        'blog/es/uno': 'https://nestorbracho.com/es/post/uno',
+        'blog/es/dos': 'https://nestorbracho.com/es/post/dos',
+        'blog/en/one': 'https://nestorbracho.com/en/post/one',
+        'blog/en/two': 'https://nestorbracho.com/en/post/two',
+    }
+    assert KnowledgeChunk.objects.get(id='blog/en/one').file == FEED_EN
+    assert set(KnowledgeChunk.objects.values_list('id', flat=True)) == {'a/one', 'a/two', *post_rows()}
+    assert 'added\tblog/en/two\n' in output
+    assert 'added 6, changed 0, removed 0, unchanged 0' in output
+    assert output.endswith(f'Index version: {index_version([*files, *posts], "voyage-4")}\n')
+
+
+@pytest.mark.django_db
+def test_a_new_post_is_added_and_a_gone_one_removed(knowledge, feeds):
+    run()
+    feeds.served[FEED_EN] = rss_feed(rss_item('three', 'Three'), rss_item('one', 'One'))
+    knowledge.calls.clear()
+
+    output = run()
+
+    assert 'added\tblog/en/three\nremoved\tblog/en/two\n' in output
+    assert 'added 1, changed 0, removed 1, unchanged 5' in output
+    assert knowledge.calls == [
+        (
+            'document',
+            [
+                "Three\n\nA post on Nestor's blog, published 2026-11-20: A summary.\n"
+                'https://nestorbracho.com/en/post/three'
+            ],
+        )
+    ]
+    assert set(post_rows('en')) == {'blog/en/one', 'blog/en/three'}
+
+
+@pytest.mark.django_db
+def test_an_unchanged_feed_embeds_nothing_and_writes_nothing(knowledge, feeds):
+    run()
+    stamps = dict(KnowledgeChunk.objects.values_list('id', 'updated_at'))
+    knowledge.calls.clear()
+
+    output = run()
+
+    assert knowledge.calls == []
+    assert dict(KnowledgeChunk.objects.values_list('id', 'updated_at')) == stamps
+    assert 'added 0, changed 0, removed 0, unchanged 6; 0 tokens embedded' in output
+
+
+@pytest.mark.parametrize(
+    ('served', 'kind'),
+    [
+        (httpx2.ReadTimeout('slow'), 'timeout'),
+        (httpx2.ConnectError('refused'), 'connection'),
+        (503, 'http_status'),
+        (404, 'http_status'),
+        ('<html>not a feed</html>', 'malformed'),
+        ('not xml', 'malformed'),
+        (
+            rss_feed(
+                rss_item('uno', language='es'), rss_item('x', language='es', link='https://nestorbracho.com/es/x')
+            ),
+            'malformed',
+        ),
+        (rss_feed(), 'empty'),
+    ],
+    ids=['timeout', 'connection', '503', '404', 'not-rss', 'bad-xml', 'off-pattern-link', 'zero-items'],
+)
+@pytest.mark.django_db
+def test_a_failed_es_feed_keeps_its_posts_and_en_still_refreshes(knowledge, feeds, caplog, served, kind):
+    run()
+    kept = snapshot('es')
+    feeds.served[FEED_ES] = served
+    feeds.served[FEED_EN] = rss_feed(rss_item('one', 'One'), rss_item('new', 'New'))
+
+    output = run()  # no CommandError: exit status 0
+
+    assert snapshot('es') == kept
+    assert set(post_rows('en')) == {'blog/en/one', 'blog/en/new'}
+    assert output.startswith(f'blog es: the feed failed ({kind}); its posts already indexed were kept\n')
+    assert 'added 1, changed 0, removed 1, unchanged 5' in output
+    failures = [record for record in caplog.records if getattr(record, 'event', None) == 'blog_feed_failed']
+    assert [(record.language, record.error_kind) for record in failures] == [('es', kind)]
+    # Only the language and the kind are logged: never the exception's message, the URL or the body
+    line = json.loads(JsonFormatter().format(failures[0]))
+    assert {key: line[key] for key in ('event', 'language', 'error_kind')} == {
+        'event': 'blog_feed_failed',
+        'language': 'es',
+        'error_kind': kind,
+    }
+    assert not [text for text in ('slow', 'refused', FEED_ES, 'html') if text in json.dumps(line)]
+
+
+@pytest.mark.django_db
+def test_both_feeds_failing_keep_every_post_and_the_files_still_sync(knowledge, feeds):
+    run()
+    posts = {language: snapshot(language) for language in ('es', 'en')}
+    feeds.served[FEED_ES] = feeds.served[FEED_EN] = httpx2.ConnectError('down')
+    (knowledge.directory / 'a.md').write_text(FIXTURE.replace('Uno.', 'Uno!'), encoding='utf-8')
+
+    output = run()
+
+    assert {language: snapshot(language) for language in ('es', 'en')} == posts
+    assert 'changed\ta/one\n' in output
+    assert 'added 0, changed 1, removed 0, unchanged 5' in output
+
+
+@pytest.mark.django_db
+def test_a_feed_failing_on_the_first_run_indexes_no_post_of_its_language(knowledge, feeds):
+    feeds.served[FEED_EN] = 500
+
+    run()
+
+    assert set(post_rows()) == {'blog/es/uno', 'blog/es/dos'}
+
+
+@pytest.mark.django_db
+def test_an_empty_feed_url_removes_that_languages_posts(knowledge, feeds, settings):
+    run()
+    settings.BLOG_FEED_URL_EN = ''
+
+    output = run()
+
+    assert set(post_rows()) == {'blog/es/uno', 'blog/es/dos'}
+    assert 'removed\tblog/en/one\nremoved\tblog/en/two\n' in output
+    assert FEED_EN not in feeds.requests[-1:]
+
+
+@pytest.mark.django_db
+def test_a_failed_embedding_writes_no_post_either(knowledge, feeds):
+    knowledge.error = EmbeddingError('Voyage AI answered HTTP 503')
+
+    with pytest.raises(CommandError, match='nothing was written'):
+        run()
+    assert not KnowledgeChunk.objects.exists()
+
+
+@pytest.mark.django_db
+def test_quiet_prints_nothing_and_logs_one_json_line(knowledge, feeds, caplog):
+    caplog.set_level(logging.INFO)
+    feeds.served[FEED_EN] = 503
+
+    output = run('--quiet')
+
+    assert output == ''
+    lines = [record for record in caplog.records if getattr(record, 'event', None) == 'knowledge_ingested']
+    assert len(lines) == 1
+    line = json.loads(JsonFormatter().format(lines[0]))
+    assert {key: line[key] for key in ('added', 'changed', 'removed', 'unchanged', 'tokens')} == {
+        'added': 4,
+        'changed': 0,
+        'removed': 0,
+        'unchanged': 0,
+        'tokens': 28,
+    }
+    assert line['embedding_model'] == 'voyage-4'
+    assert line['index_version'] == stored_index_version()
+    assert line['feeds_failed'] == ['en']
+
+
+@pytest.mark.django_db
+def test_a_post_id_clashing_with_a_file_chunk_fails_the_run(knowledge, feeds):
+    (knowledge.directory / 'blog.md').write_text(
+        '---\nindexed: true\nlanguage: es\n---\n# Blog\n\n## EN\n\n### One\n\nText.\n', encoding='utf-8'
+    )
+
+    with pytest.raises(CommandError, match='two chunks have the id "blog/en/one"'):
+        run()
+    assert not KnowledgeChunk.objects.exists()
+
+
+def test_a_post_id_clashing_with_a_file_chunk_fails_the_dry_run(offline, knowledge, feeds):
+    (knowledge.directory / 'blog.md').write_text(
+        '---\nindexed: true\nlanguage: es\n---\n# Blog\n\n## EN\n\n### One\n\nText.\n', encoding='utf-8'
+    )
+
+    with pytest.raises(CommandError, match='two chunks have the id "blog/en/one"'):
+        run('--dry-run')
+
+
+def test_the_dry_run_lists_the_posts_after_the_files_offline(offline, knowledge, feeds):
+    output = run('--dry-run')
+
+    lines = output.strip().split('\n')
+    assert lines[:3] == [
+        'a/one\tOne\tes\t3',
+        'a/two\tTwo\tes\t3',
+        'Total: 2 chunks from 1 files (es 2), about 6 tokens (estimated)',
+    ]
+    es = parse(feeds.served[FEED_ES], 'es', FEED_ES)
+    en = parse(feeds.served[FEED_EN], 'en', FEED_EN)
+    assert lines[3:] == [
+        *(f'{c.id}\t{c.title}\t{c.language}\t{c.tokens}' for c in es),
+        f'Blog es: 2 posts from {FEED_ES}, about {sum(c.tokens for c in es)} tokens (estimated)',
+        *(f'{c.id}\t{c.title}\t{c.language}\t{c.tokens}' for c in en),
+        f'Blog en: 2 posts from {FEED_EN}, about {sum(c.tokens for c in en)} tokens (estimated)',
+    ]
+
+
+def test_the_dry_run_notes_a_failed_feed_and_still_succeeds(offline, knowledge, feeds, caplog):
+    feeds.served[FEED_ES] = httpx2.ReadTimeout('slow')
+
+    output = run('--dry-run')
+
+    assert 'Blog es: the feed failed (timeout); a run would keep the posts already indexed\n' in output
+    assert 'Blog en: 2 posts from' in output
+    assert [record.error_kind for record in caplog.records if getattr(record, 'event', None) == 'blog_feed_failed'] == [
+        'timeout'
+    ]
+
+
+def test_the_feed_client_has_the_configured_timeout(settings):
+    settings.BLOG_FEED_TIMEOUT_SECONDS = 7
+
+    client = ingest_knowledge.build_feed_client()
+
+    assert client.timeout == httpx2.Timeout(7)
+
+
+def test_the_feeds_default_to_the_blogs_rss_feeds():
+    from config import settings as module
+
+    assert module.BLOG_FEED_URL_ES == FEED_ES
+    assert module.BLOG_FEED_URL_EN == FEED_EN
+    assert module.BLOG_FEED_TIMEOUT_SECONDS == 5
+
+
+@pytest.mark.django_db
+def test_a_retrieved_post_carries_its_link_as_the_sections_url(knowledge, feeds, tmp_path):
+    run()
+    post = KnowledgeChunk.objects.get(id='blog/en/two')
+    log = tmp_path / 'log.md'
+    log.write_text('---\nindexed: false\n---\n# Log\n\nThe core.\n', encoding='utf-8')
+    adapter = PgvectorKnowledge(knowledge, k=1, path=log, model='voyage-4')
+    # The fake embeds equal texts to equal vectors: a query embedded as the post's own input finds it first
+    knowledge.embed_query = lambda text: (knowledge.vector(embedding_input(post)), DEFAULT_USAGE)
+
+    result = adapter.knowledge_for('What has he written?', ())
+
+    assert result.sections == (Section(id='blog/en/two', title='Two', url='https://nestorbracho.com/en/post/two'),)

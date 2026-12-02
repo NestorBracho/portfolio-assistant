@@ -56,8 +56,7 @@ Todas existen en español (/es/...) y en inglés (/en/...); abajo, la ruta en es
   - e3-django-dynamic-forms: /es/cases/e3-django-dynamic-forms/
   - Este sitio: /es/cases/this-site/
 - El WMS y la plataforma de pagos de Selia aún no tienen página de caso.
-- Blog: /es/blog/. Por ahora solo tiene dos entradas de junio de 2025, que no tratan de su trabajo: una comparativa
-  de Vue y React y una explicación de la relatividad especial y la general.
+- Blog: /es/blog/ y /en/blog/. Las entradas se encuentran según la pregunta.
 - LinkedIn: https://www.linkedin.com/in/nestor-bracho · GitHub: https://github.com/NestorBracho
 
 ## Sobre Clio

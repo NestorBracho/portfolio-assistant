@@ -32,8 +32,10 @@ This page holds no account ids, ARNs with real ids, instance ids or secrets. Whe
    - checks nginx's configuration with `nginx -t` if it changed, so a configuration nginx rejects fails here;
    - runs `migrate` in a one-off container of the new image, while the running one keeps serving;
    - runs `ingest_knowledge` in another one-off container of the new image, so the pgvector index matches the
-     `knowledge/` of the commit being deployed (FR17, [ADR 8](adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md)). It embeds only what changed, with the host's
+     `knowledge/` of the commit being deployed (FR17, [ADR 8](adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md)) and the blog's RSS feeds. It embeds only what changed, with the host's
      `VOYAGE_API_KEY`, and prints each change, the counts and the index version, which reach the workflow's output.
+     A blog feed that fails never fails the deploy: it prints `blog <lang>: the feed failed (<kind>)` and keeps that
+     language's posts as indexed. The `cron` service runs the same ingestion nightly, so new posts need no deploy.
      It writes in one transaction, so the running API keeps the previous index until it commits, and a failed
      ingestion leaves that index as it was. Like a migration, a finished ingestion is not undone by a later failure.
      CI's smoke deploy, which has no Voyage key, sets `DEPLOY_INGESTION=dry-run` and only lists the chunks; the
@@ -204,7 +206,9 @@ The deploy runs today's `deploy.sh` against the old commit's Compose files and i
 `--remove-orphans`, so a rollback to a commit from before the `cron` service stops the newer `cron` container rather
 than leaving it running. A rollback also runs `ingest_knowledge` with the older commit's `knowledge/`: every chunk
 that differs is embedded again, which costs Voyage tokens and needs the key and Voyage AI up, as any deploy that
-changes `knowledge/` does. A rollback to a commit from before story 5.2 (no `assistant/persistence/ingestion.py`)
+changes `knowledge/` does. A rollback to a commit from before the blog's feeds were indexed removes the `blog/...`
+posts from the index, and its `cron` no longer refreshes them; deploying a later commit adds them back. A rollback to
+a commit from before story 5.2 (no `assistant/persistence/ingestion.py`)
 skips the ingestion and leaves the index as it is; that code never reads it. The schema is not rolled back: migrations only ever move forward, which is why the next rule
 matters.
 
@@ -263,7 +267,8 @@ Never print the whole `.env`, or `$COMPOSE config` without `--quiet`: both show 
 | `VOYAGE_API_KEY is empty`                    | The host's `.env` has no Voyage key. Add it ([section 3](#the-first-deploy-of-phase-2-the-knowledge-index)) and deploy again |
 | `The embedding failed, nothing was written`  | Voyage AI refused or didn't answer (a wrong or revoked key, an outage, a rate limit). Nothing was written. Check the key, or wait for the provider, and deploy again. A deploy whose `knowledge/` didn't change calls no provider, so only deploys that change `knowledge/` wait for Voyage |
 | a `knowledge/` problem (`has no front matter`, `unknown front matter key`, `names no heading`, `produced no chunk`) | The commit's knowledge base doesn't parse. Run `python manage.py ingest_knowledge --dry-run` locally, fix the file, and merge again |
-| `another ingestion is running`               | A run of `ingest_knowledge` started by hand still holds the ingestion's lock. Wait for it to end, then deploy again. To find the session holding it: `$COMPOSE exec postgres psql -U assistant -d assistant -c "select pid, state, query_start from pg_stat_activity where pid in (select pid from pg_locks where locktype = 'advisory')"`; if it is stuck, end it with `select pg_terminate_backend(<pid>)` in the same `psql` |
+| `another ingestion is running`               | Another run of `ingest_knowledge` holds the ingestion's lock: one started by hand, or the nightly cron job (02:15 UTC), which ends within seconds. Wait for it to end, then deploy again. To find the session holding it: `$COMPOSE exec postgres psql -U assistant -d assistant -c "select pid, state, query_start from pg_stat_activity where pid in (select pid from pg_locks where locktype = 'advisory')"`; if it is stuck, end it with `select pg_terminate_backend(<pid>)` in the same `psql` |
+| `blog es: the feed failed (...)` or `blog en: ...` (not an error) | The deploy went on: that language's posts already indexed were kept and nothing in `knowledge/` was affected. The kind says why: `timeout` or `connection` (the blog didn't answer), `http_status` (it answered other than 2xx), `too_large` (over 1 MB), `malformed` (not RSS, an item missing a field or a link off `https://<host>/<lang>/post/<slug>`), `empty` (no item). The night's job retries; if it keeps failing, see the runbook's "Scheduled jobs" |
 | `DEPLOY_INGESTION must be unset or 'dry-run'` | Something set `DEPLOY_INGESTION` for a production deploy. Only CI's smoke deploy sets it; remove it |
 | a failed `nginx -t`                          | The new nginx configuration was rejected before migrating; the checkout is put back and nothing else changed. Fix `deploy/nginx/api.conf` and merge again |
 | `could not read the command's status`        | The deploy role can't read the command (its permission policy, section 1). The command may still be running on the host: check there before deploying again |

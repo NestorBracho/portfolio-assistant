@@ -11,8 +11,9 @@
 #   4. checks nginx's configuration with nginx -t, if it differs from what the running nginx reads;
 #   5. runs the migrations in a one-off container of the new image, while the running api keeps serving the old one;
 #  5b. runs ingest_knowledge in a one-off container of the new image, so the pgvector index matches the knowledge/ of
-#      <sha> (FR17, ADR 8). It writes in one transaction, so the running api keeps the previous index until it commits,
-#      and a failure leaves that index as it was. A commit from before story 5.2 (no assistant/persistence/ingestion.py,
+#      <sha> and the blog's RSS feeds (FR17, ADR 8); a feed that fails keeps its posts and never fails this step. It
+#      writes in one transaction, so the running api keeps the previous index until it commits, and a failure leaves
+#      that index as it was. A commit from before story 5.2 (no assistant/persistence/ingestion.py,
 #      so its image has no real ingestion and its code ignores the index) skips this step and leaves the index as it is,
 #      so a rollback to phase 1 still works;
 #   6. writes API_IMAGE=<image> to .env, so later manual Compose commands (the kill switch) keep this image;
@@ -26,8 +27,8 @@
 # rollback is a deploy of an earlier SHA (docs/runbook-deploy.md).
 #
 # DEPLOY_INGESTION chooses step 5b: unset or empty, the real ingestion (it needs VOYAGE_API_KEY in .env); 'dry-run',
-# ingest_knowledge --dry-run, which reads only the files. Only CI's smoke deploy sets it, having no key; any other
-# value is refused before anything changes.
+# ingest_knowledge --dry-run, which reads the files and the blog's feeds and writes nothing. Only CI's smoke deploy
+# sets it, having no key; any other value is refused before anything changes.
 #
 # GitHub Actions runs this script through AWS Systems Manager on the host, and in CI's smoke test, where the
 # checkout is already at <sha> and the image already loaded, so steps 2 and 3 do nothing. It never prints .env or an

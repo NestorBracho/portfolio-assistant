@@ -1,10 +1,13 @@
-"""In-memory fakes for every port in `assistant.core.ports` (AD-2), and for the Voyage embeddings client."""
+"""In-memory fakes for every port in `assistant.core.ports` (AD-2), for the Voyage embeddings client and for the
+blog's RSS feeds."""
 
 import hashlib
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+
+import httpx2
 
 from assistant.core.ports import Completion, Exchange, Knowledge, TurnRecord, Usage
 from assistant.core.turn import Reason
@@ -152,3 +155,43 @@ class FakeEmbeddings:
 
     def embed_queries(self, texts):
         return self._embed(texts, 'query')
+
+
+def rss_item(slug, title=None, language='en', summary='A summary.', date='Fri, 20 Nov 2026 10:00:00 +0000', link=None):
+    """One item of the blog's RSS feed, as nestorbracho.com writes it."""
+    link = link or f'https://nestorbracho.com/{language}/post/{slug}'
+    return (
+        f'<item><title>{title or slug.title()}</title><link>{link}</link><description>{summary}</description>'
+        f'<pubDate>{date}</pubDate><guid>{link}</guid></item>'
+    )
+
+
+def rss_feed(*items):
+    """The blog's RSS 2.0 feed holding `items`."""
+    return (
+        '<?xml version="1.0" encoding="utf-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel>'
+        '<title>Nestor Bracho</title><link>https://nestorbracho.com/en/</link><description>Blog</description>'
+        f'{"".join(items)}</channel></rss>'
+    )
+
+
+class FakeFeeds:
+    """The blog's feeds over an `httpx2.MockTransport`, without the network: `served[url]` is the body, an HTTP status
+    or an exception to raise. Records every URL requested."""
+
+    def __init__(self):
+        self.served = {}
+        self.requests = []
+
+    def handler(self, request):
+        url = str(request.url)
+        self.requests.append(url)
+        served = self.served[url]
+        if isinstance(served, Exception):
+            raise served
+        if isinstance(served, int):
+            return httpx2.Response(served)
+        return httpx2.Response(200, content=served.encode() if isinstance(served, str) else served)
+
+    def client(self):
+        return httpx2.Client(transport=httpx2.MockTransport(self.handler))
