@@ -3,7 +3,7 @@
 [![Checks](https://github.com/NestorBracho/portfolio-assistant/actions/workflows/checks.yml/badge.svg)](https://github.com/NestorBracho/portfolio-assistant/actions/workflows/checks.yml)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-![Status: phase 2 in progress](https://img.shields.io/badge/status-phase%202%20in%20progress-yellow)
+![Status: phase 3 in progress](https://img.shields.io/badge/status-phase%203%20in%20progress-yellow)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 The backend of Clio, the AI assistant on my site, **[nestorbracho.com](https://nestorbracho.com)**: a chat on the
@@ -29,8 +29,9 @@ before and after.
 | How each phase is broken down    | The epics and stories for [phase 1](docs/epics-phase-1.md), [phase 2](docs/epics-phase-2.md) and [phase 3](docs/epics-phase-3.md) |
 | How phase 1 is measured          | [`docs/baseline-phase-1.md`](docs/baseline-phase-1.md): an offline run of phase 1 and phase 2 on one question set, since phase 1 was never deployed |
 | What phase 2 changed             | [`docs/results-phase-2.md`](docs/results-phase-2.md): the offline before and after, the bad answers judged again, and a template for phase 2's first production range, not recorded yet |
+| What building it taught          | [`docs/journal.md`](docs/journal.md): what went wrong, what surprised, what was redone |
 | How it is run in production      | The [runbook](docs/runbook.md), and the ones for [deploys](docs/runbook-deploy.md), the [host](docs/runbook-production-host.md), [backups](docs/runbook-backups.md) and [restores](docs/runbook-restore.md) |
-| What the assistant knows         | [`knowledge/`](knowledge): the versioned knowledge base, in Markdown            |
+| What the assistant knows         | [`knowledge/`](knowledge): the versioned knowledge base, in Markdown, plus the blog's posts, read from its RSS feeds ([ADR 8](docs/adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md#the-blogs-posts-from-its-rss-feeds)) |
 | What the assistant is told       | [`assistant/prompts/`](assistant/prompts): the system prompt, versioned          |
 | The settings it needs            | [`.env.example`](.env.example)                                                  |
 
@@ -78,7 +79,7 @@ flowchart LR
     widget(["Chat widget<br/>nestorbracho.com"]) --> cf["Cloudflare<br/>api.nestorbracho.com"]
     subgraph ec2["One EC2 instance, Docker Compose"]
         nginx["nginx"] --> app["Django API<br/>gunicorn"]
-        cron["Scheduled jobs<br/>purge, backups, restore check"]
+        cron["Scheduled jobs<br/>knowledge refresh, purge,<br/>backups, restore check"]
         app --> pg[("PostgreSQL + pgvector")]
         app --> redis[("Redis<br/>rate limits")]
     end
@@ -86,6 +87,7 @@ flowchart LR
     app --> claude["Claude API"]
     app --> voyage["Voyage embeddings"]
     cron --> s3[("Backups in S3")]
+    cron --> feeds["Blog RSS feeds<br/>nestorbracho.com"]
     gha["GitHub Actions"] -->|"image per commit,<br/>deployed through SSM"| ec2
 ```
 
@@ -95,7 +97,8 @@ flowchart LR
 - **LLM:** the Claude API, with Claude Haiku in phase 1 ([ADR 7](docs/adr/0007-claude-haiku-and-the-system-prompt.md));
   a router between Haiku and Sonnet comes in phase 6
 - **Retrieval:** Voyage embeddings in PostgreSQL 18 with pgvector, so the vectors live in the same database as
-  everything else ([ADR 8](docs/adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md))
+  everything else ([ADR 8](docs/adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md)); the index holds
+  `knowledge/` and the blog's posts, refreshed on every deploy and every night
 - **Rate limits:** Redis
 - **Infrastructure:** Docker Compose on a single EC2 instance ([ADR 3](docs/adr/0003-ec2-with-docker-compose.md)),
   behind Cloudflare at `api.nestorbracho.com` ([ADR 5](docs/adr/0005-the-api-behind-cloudflare-on-a-subdomain.md)),
@@ -114,7 +117,7 @@ Each phase is done only when it meets its definition of done and its metrics are
 |---|------------------------------|------------------------------------------------------------------------------|-------------|
 | 1 | Model, prompt and logging    | `POST /api/chat/`, a versioned system prompt, every message logged with tokens, latency and cost; rate limit, spending cap, kill switch, retention and backups | built; never deployed on its own, measured offline |
 | 2 | RAG                          | Knowledge base ingestion into pgvector, retrieval and cited sources          | built, [measured offline](docs/results-phase-2.md); not deployed yet |
-| 3 | Evaluations                  | A suite of evaluation cases in CI that blocks regressions                    | planned: PRD and epics ready |
+| 3 | Evaluations                  | A suite of evaluation cases in CI that blocks regressions                    | in progress: the case format (story 8.1) is built |
 | 4 | Tools and access control     | `get_case_study`, `get_stack`, `create_contact_request`, an admin panel       | planned     |
 | 5 | Guardrails                   | Prompt injection and off-topic detection, checks on confidential data        | planned     |
 | 6 | Cache and router             | Redis cache and a cheap/strong model router                                  | planned     |
@@ -190,8 +193,9 @@ An answer is a `200`:
   `budget_reached` (the monthly spending cap is reached). The last two answer a fixed text that points to the contact
   form.
 - `sources` lists the sections of the knowledge base the answer rests on, in the order Clio cited them: each one's
-  `id`, its `title` (the section's heading path) and, as `url`, the path of the site page it comes from, relative to
-  the site (such as `/en/cv/`, never an absolute URL), or `null` when it has none. It is built from the sections
+  `id`, its `title` (the section's heading path, or a blog post's title) and, as `url`, the page it comes from: a
+  path relative to the site for a section of the knowledge base (such as `/en/cv/`), the post's full link for a blog
+  post (such as `https://nestorbracho.com/en/post/<slug>`), or `null` when it has none. It is built from the sections
   retrieved for the question, never from the model's text, and it is empty when the answer cites nothing, comes from
   the always-present core alone, or is a fixed text. A citation marker at the end of the answer is always removed
   from `answer`, even when the model wrote it after the text, left it empty, cut it off or changed its label, and
