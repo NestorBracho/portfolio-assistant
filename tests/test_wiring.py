@@ -28,7 +28,7 @@ from assistant.persistence.models import KnowledgeChunk, Message
 from assistant.persistence.voyage_embeddings import EmbeddingError, VoyageEmbeddings
 from assistant.prompts.versions import load_current, read_log
 from config import wiring
-from tests.fakes import FakeEmbeddings, FakeLanguageModel
+from tests.fakes import FakeClock, FakeConversationStore, FakeEmbeddings, FakeKnowledgeSource, FakeLanguageModel
 
 
 @pytest.fixture(autouse=True)
@@ -327,3 +327,37 @@ def test_startup_wires_the_runner(monkeypatch):
     importlib.import_module('config.wsgi')
     assert isinstance(wiring._runner, Runner)
     monkeypatch.delitem(sys.modules, 'config.wsgi', raising=False)
+
+
+def test_compose_replaces_only_the_adapters_it_is_given():
+    # Story 8.3: the evaluations reach the same stages, in the same order, with their own adapters (AD-22)
+    store, model, source, clock = FakeConversationStore(), FakeLanguageModel(), FakeKnowledgeSource(), FakeClock()
+    runner = wiring.compose(store=store, model=model, knowledge=source, clock=clock)
+
+    _, budget, knowledge, generate = runner._stages
+    assert (runner._store, runner._clock, budget._store) == (store, clock, store)
+    assert knowledge._source is source
+    assert (generate._model, generate._clock) == (model, clock)
+    production = wiring.build_runner()
+    assert [type(stage) for stage in runner._stages] == [type(stage) for stage in production._stages]
+    assert generate._system_prompt == production._stages[-1]._system_prompt
+
+
+def test_compose_builds_no_production_adapter_it_was_given_a_replacement_for(monkeypatch, settings):
+    settings.ANTHROPIC_API_KEY = ''
+
+    def refuse(*args, **kwargs):
+        raise AssertionError('a production adapter was built')
+
+    for name in ('AnthropicModel', 'DjangoConversationStore', 'build_knowledge', 'SystemClock'):
+        monkeypatch.setattr(wiring, name, refuse)
+    wiring.compose(
+        store=FakeConversationStore(), model=FakeLanguageModel(), knowledge=FakeKnowledgeSource(), clock=FakeClock()
+    )
+
+
+def test_build_runner_is_compose_with_production_adapters(monkeypatch):
+    calls = []
+    monkeypatch.setattr(wiring, 'compose', lambda **kwargs: calls.append(kwargs) or 'runner')
+    assert wiring.build_runner() == 'runner'
+    assert calls == [{}]
