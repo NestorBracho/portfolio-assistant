@@ -21,6 +21,7 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 | 1 Dec          | Phase 1's baseline moves offline: phase 1 is never deployed                            |
 | 2 Dec          | The blog's posts indexed from its RSS feeds; the citation marker stops leaking         |
 | 2 Dec          | Both phases run offline on 31 questions and the phase 2 results recorded; phase 3 starts (story 8.1) |
+| 3 Dec          | The judge decides the criteria no rule can check (story 9.1)                           |
 
 ## Before the code: the decisions first
 
@@ -125,6 +126,20 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 - **The case format came first, checked before any case is written.** Story 8.1 gives `evals/cases.yaml` a shape that
   fails by name on a malformed case, and a test checks every chunk id a case cites against the chunking, so a case
   cannot quietly point at a section that no longer exists (the lesson of `116ca64` in phase 2). Source: `e8a6476`.
+- **A judge that fails must never count as a pass.** Story 9.1's judge sends all of a case's judged criteria to Sonnet
+  5.5 in one structured call and checks the output itself: every criterion numbered exactly once, a verdict of pass
+  or fail, a reason. Only infrastructure failures are retried (timeouts, 429, 5xx, a `refusal` stop), three attempts
+  with the SDK's own retries off so the count is the judge's; output that fails the schema, a `max_tokens` stop or any
+  other API error becomes an `error` on every criterion, never a retry until it passes. Source: story 9.1.
+- **The pinned SDK settled what the plan had assumed.** `anthropic` 2.14.0 takes `output_config={'effort': 'low',
+  'format': {'type': 'json_schema', ...}}` on `messages.create`; the judge sends no `thinking` (Sonnet 5.5 rejects
+  `disabled`, so it thinks adaptively) and no `temperature` (a non-default one is rejected), so verdicts cannot be made
+  deterministic, which is why story 10.1 measures the judge's agreement. Server-side model fallbacks are not used: a
+  verdict from another model would be judged and priced as if it were Sonnet's. Source: story 9.1.
+- **The judge's price lives apart from the cap.** Putting the judge's price in the visitors' price table would let a
+  judge model dearer than Clio's raise the ceiling that unpriced visitor tokens count at (story 2.2). Evaluation prices
+  are a second table, the visitors' models plus the judge, and a judge model priced nowhere stops the run before its
+  first call. Source: story 9.1.
 
 ## Open questions for the post
 

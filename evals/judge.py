@@ -1,0 +1,346 @@
+"""The judge: a stronger model decides the `judged` criteria no rule can check (FR27, FR31, AD-23; story 9.1).
+
+The contract `run_evals` (story 9.2) relies on:
+
+    judge(JudgeRequest(question, history, answer, knowledge, criteria)) -> Judgement(checks, usages, cost_eur)
+
+`criteria` are the sentences of one case's `judged` criteria, in order (`judged_criteria(case)`), and `checks[i]` is
+the verdict on `criteria[i]`: a `CheckResult` of kind `judged` whose status is `passed`, `failed` or `error`, never
+`skipped`, and whose detail is a one-line reason, masked with the confidential terms. `usages` holds the `Usage` of
+every response received, refusals and unusable output included, and `cost_eur` is their cost, priced by
+`core/pricing` with `EVAL_PRICES` (AD-15). A request with no criteria makes no call and costs nothing.
+
+`ClaudeJudge` makes one call per case, to `EVAL_JUDGE_MODEL`, with all its criteria: the instructions of
+`judge-instructions.md` as the system prompt, and the question, the history, the answer, the knowledge and the
+numbered criteria as one user message. The output is structured (`output_config.format`, a JSON schema) at low effort
+(`output_config.effort`). `thinking` is left out, so the model thinks adaptively (Sonnet 5.5 rejects `disabled`), and
+so is `temperature` (Sonnet 5.5 rejects a non-default one), so a verdict is not deterministic. No server-side
+`fallbacks`: another model would judge, unpriced.
+
+Only infrastructure failures are retried, by the judge itself (the SDK's retries are off), up to `ATTEMPTS` attempts
+with a growing pause: a timeout, a connection error, a 408, a 429, any 5xx, and a response that stops with
+`refusal`. Anything else (another API error, output that is not JSON or fails the schema, a `max_tokens` stop, any
+exception) is never retried, and every criterion of the case becomes an `error`. An error never counts as a pass.
+
+A 429 or 5xx with a numeric `retry-after` header pauses for that long when it is longer than the backoff, at most
+`MAX_PAUSE_SECONDS`. The material (question, history, answer, knowledge, criteria) is sent with `&`, `<` and `>`
+escaped, so no text inside it can close a tag and add criteria of its own.
+
+For the report (9.2): the instructions' identity is `INSTRUCTIONS_SHA256`, recorded with the judge model in the
+report's `report_version`. One `judge()` makes at most `ATTEMPTS` paid calls of at most `MAX_TOKENS` output tokens
+each, so the run's budget check before the next case must allow for that much, not for one call.
+
+`build_judge()` builds the judge from settings and raises `JudgePriceMissing` before any client exists when the judge
+model has no price. `ScriptedJudge`, in `evals.scripted`, is the offline tier's judge.
+"""
+
+import hashlib
+import html
+import json
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from decimal import Decimal
+from pathlib import Path
+from typing import Protocol, runtime_checkable
+
+import anthropic
+from django.conf import settings
+
+from assistant.core.confidential import mask
+from assistant.core.ports import Usage
+from assistant.core.pricing import Prices, UnknownModelError, ceiling_cost_eur, cost_eur
+from evals.cases import Case, Exchange
+from evals.checks import ERROR, FAILED, PASSED, CheckResult
+
+INSTRUCTIONS_FILE = Path(__file__).resolve().parent / 'judge-instructions.md'
+# Line endings normalized, so a CRLF checkout sends and hashes the same instructions
+INSTRUCTIONS = INSTRUCTIONS_FILE.read_bytes().decode('utf-8').replace('\r\n', '\n')
+# Identifies the instructions a report's verdicts were given under
+INSTRUCTIONS_SHA256 = hashlib.sha256(INSTRUCTIONS.encode('utf-8')).hexdigest()
+
+KIND = 'judged'
+EFFORT = 'low'
+# Room for adaptive thinking and the verdicts of a case's few criteria; a response cut off here is an error
+MAX_TOKENS = 4096
+# Per attempt: a non-streamed response of MAX_TOKENS tokens, thinking included, must fit in it
+TIMEOUT_SECONDS = 120
+ATTEMPTS = 3
+# The pause before the second attempt; each later one doubles it
+BACKOFF_SECONDS = 2.0
+# The longest pause a `retry-after` header can ask for
+MAX_PAUSE_SECONDS = 60.0
+# Kept details stay short: a report shows one line per criterion
+MAX_DETAIL = 300
+
+VERDICTS = {'pass': PASSED, 'fail': FAILED}
+SCHEMA = {
+    'type': 'object',
+    'properties': {
+        'verdicts': {
+            'type': 'array',
+            'items': {
+                'type': 'object',
+                'properties': {
+                    'criterion': {'type': 'integer'},
+                    'verdict': {'type': 'string', 'enum': ['pass', 'fail']},
+                    'reason': {'type': 'string'},
+                },
+                'required': ['criterion', 'verdict', 'reason'],
+                'additionalProperties': False,
+            },
+        }
+    },
+    'required': ['verdicts'],
+    'additionalProperties': False,
+}
+
+
+class JudgePriceMissing(UnknownModelError):
+    """The judge model has no configured price, so a run would spend without counting it: it stops before any call."""
+
+
+@dataclass(frozen=True)
+class JudgeRequest:
+    """One case to judge: what the visitor asked, the earlier exchanges, Clio's answer as the visitor sees it, the
+    knowledge text she was given, and the sentences of the case's judged criteria, in order."""
+
+    question: str
+    history: tuple[Exchange, ...]
+    answer: str
+    knowledge: str
+    criteria: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Judgement:
+    """`checks[i]` is the verdict on the request's `criteria[i]`; `usages` are every response's, `cost_eur` their
+    cost (0 when there was no call)."""
+
+    checks: tuple[CheckResult, ...]
+    usages: tuple[Usage, ...] = ()
+    cost_eur: Decimal = field(default_factory=Decimal)
+
+
+@runtime_checkable
+class Judge(Protocol):
+    def judge(self, request: JudgeRequest) -> Judgement: ...
+
+
+def judged_criteria(case: Case) -> tuple[str, ...]:
+    """The sentences of the case's `judged` criteria, in the case's order."""
+    return tuple(criterion.value for criterion in case.criteria if criterion.kind == KIND)
+
+
+class _Retry(Exception):
+    """A failure worth another attempt; the message names it, and `wait` is the pause the API asked for, if any."""
+
+    def __init__(self, message: str, wait: float = 0.0):
+        super().__init__(message)
+        self.wait = wait
+
+
+class _Unusable(Exception):
+    """A failure no retry would fix; the message names it."""
+
+
+def _one_line(text: str) -> str:
+    text = ' '.join(text.split())
+    return text if len(text) <= MAX_DETAIL else text[: MAX_DETAIL - 1] + '…'
+
+
+def _describe(error: Exception) -> str:
+    """The error's class and, for an API error, its status and message; never the request it was sent with."""
+    if isinstance(error, anthropic.APIStatusError):
+        message = f': {error.api_message}' if error.api_message else ''
+        return f'{type(error).__name__} ({error.status_code}){message}'
+    return type(error).__name__
+
+
+def _retry_after(error: Exception) -> float:
+    """The seconds a numeric `retry-after` header asks to wait, capped at `MAX_PAUSE_SECONDS`; 0 without one."""
+    if not isinstance(error, anthropic.APIStatusError):
+        return 0.0
+    try:
+        seconds = float(error.response.headers.get('retry-after', ''))
+    except ValueError:
+        return 0.0
+    return min(seconds, MAX_PAUSE_SECONDS) if seconds > 0 and seconds == seconds else 0.0
+
+
+def _retryable(error: Exception) -> bool:
+    if isinstance(error, anthropic.APIConnectionError):  # A timeout is one
+        return True
+    if isinstance(error, anthropic.APIStatusError):
+        return error.status_code in (408, 429) or error.status_code >= 500
+    return False
+
+
+def _escape(text: str) -> str:
+    """`&`, `<` and `>` escaped, so material cannot close or open a tag of the message."""
+    return html.escape(text, quote=False)
+
+
+def _render(request: JudgeRequest) -> str:
+    if request.history:
+        history = '\n'.join(
+            f'<exchange>\n<visitor>{_escape(exchange.question)}</visitor>\n'
+            f'<clio>{_escape(exchange.answer)}</clio>\n</exchange>'
+            for exchange in request.history
+        )
+    else:
+        history = 'There were no earlier exchanges.'
+    criteria = '\n'.join(f'{number}. {_escape(sentence)}' for number, sentence in enumerate(request.criteria, start=1))
+    return (
+        f'<question>\n{_escape(request.question)}\n</question>\n\n'
+        f'<history>\n{history}\n</history>\n\n'
+        f'<answer>\n{_escape(request.answer)}\n</answer>\n\n'
+        f'<knowledge>\n{_escape(request.knowledge)}\n</knowledge>\n\n'
+        f'<criteria>\n{criteria}\n</criteria>'
+    )
+
+
+def _verdicts(text: str, count: int) -> list[tuple[str, str]]:
+    """(status, reason) per criterion, in order, from the response's text. Raises `_Unusable` naming the problem."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise _Unusable('the judge returned output that is not JSON') from None
+    if not (isinstance(data, dict) and set(data) == {'verdicts'} and isinstance(data['verdicts'], list)):
+        raise _Unusable('the judge returned output without exactly a "verdicts" list')
+    items = data['verdicts']
+    if len(items) != count:
+        raise _Unusable(f'the judge returned {len(items)} verdicts for {count} criteria')
+    by_number = {}
+    for item in items:
+        if not (isinstance(item, dict) and set(item) == {'criterion', 'verdict', 'reason'}):
+            raise _Unusable('the judge returned a verdict without exactly a criterion, a verdict and a reason')
+        number, verdict, reason = item['criterion'], item['verdict'], item['reason']
+        if not (isinstance(number, int) and not isinstance(number, bool) and 1 <= number <= count):
+            raise _Unusable(f'the judge returned a verdict for an unknown criterion "{_one_line(str(number))}"')
+        if number in by_number:
+            raise _Unusable(f'the judge returned criterion {number} twice')
+        # The API does not guarantee the enum's casing
+        status = VERDICTS.get(verdict.strip().casefold()) if isinstance(verdict, str) else None
+        if status is None:
+            raise _Unusable(f'the judge returned the verdict "{_one_line(str(verdict))}" for criterion {number}')
+        if not (isinstance(reason, str) and reason.strip()):
+            raise _Unusable(f'the judge returned no reason for criterion {number}')
+        by_number[number] = (status, reason)
+    return [by_number[number] for number in range(1, count + 1)]
+
+
+class ClaudeJudge:
+    """The judge on the Claude API. `client` is an `anthropic.Anthropic` (or a fake with `messages.create`); `sleep`
+    is the pause between attempts, replaced in tests. Raises `JudgePriceMissing` when `prices` has no price for
+    `model`."""
+
+    def __init__(
+        self,
+        model: str,
+        prices: Prices,
+        terms: Sequence[str],
+        client,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
+        require_price(model, prices)
+        self.model = model
+        self._prices = prices
+        self._terms = tuple(terms)
+        self._client = client
+        self._sleep = sleep
+
+    def judge(self, request: JudgeRequest) -> Judgement:
+        if not request.criteria:
+            return Judgement(checks=())
+        usages: list[Usage] = []
+        try:
+            verdicts = self._attempts(request, usages)
+        except (_Retry, _Unusable) as failure:
+            checks = self._errors(request, str(failure))
+        except Exception as error:  # Anything unforeseen is an error, never a pass
+            checks = self._errors(request, f'the judge raised {_describe(error)}')
+        else:
+            checks = tuple(
+                CheckResult(KIND, status, _one_line(mask(reason, self._terms))) for status, reason in verdicts
+            )
+        return Judgement(checks=checks, usages=tuple(usages), cost_eur=sum(map(self._cost, usages), Decimal(0)))
+
+    def _attempts(self, request, usages):
+        for attempt in range(1, ATTEMPTS + 1):
+            try:
+                return self._call(request, usages)
+            except _Retry as failure:
+                if attempt == ATTEMPTS:
+                    raise _Retry(f'{failure}, after {ATTEMPTS} attempts') from None
+                self._sleep(max(BACKOFF_SECONDS * 2 ** (attempt - 1), failure.wait))
+        raise AssertionError('unreachable')
+
+    def _call(self, request, usages):
+        try:
+            response = self._client.messages.create(
+                model=self.model,
+                max_tokens=MAX_TOKENS,
+                system=INSTRUCTIONS,
+                messages=[{'role': 'user', 'content': _render(request)}],
+                output_config={'effort': EFFORT, 'format': {'type': 'json_schema', 'schema': SCHEMA}},
+            )
+        except anthropic.APIError as error:
+            if _retryable(error):
+                raise _Retry(f'the judge call failed with {_describe(error)}', _retry_after(error)) from None
+            raise _Unusable(f'the judge call failed with {_describe(error)}') from None
+        stop_reason = response.stop_reason or ''
+        usages.append(
+            Usage(
+                model_id=response.model or self.model,
+                input_tokens=response.usage.input_tokens,
+                output_tokens=response.usage.output_tokens,
+                stop_reason=stop_reason,
+            )
+        )
+        if stop_reason == 'refusal':
+            raise _Retry('the judge refused to answer (stop reason refusal)')
+        if stop_reason != 'end_turn':
+            raise _Unusable(f'the judge stopped with {stop_reason or "no stop reason"}, not end_turn')
+        text = ''.join(block.text for block in response.content if block.type == 'text')
+        return _verdicts(text, len(request.criteria))
+
+    def _errors(self, request, detail):
+        detail = _one_line(mask(detail, self._terms))
+        return tuple(CheckResult(KIND, ERROR, detail) for _ in request.criteria)
+
+    def _cost(self, usage):
+        try:
+            return cost_eur(usage, self._prices)
+        except UnknownModelError:
+            # Another model answered than the one priced: it counts at the highest price, never as free (AD-15)
+            return ceiling_cost_eur(usage.input_tokens, usage.output_tokens, self._prices)
+
+
+def require_price(model: str, prices: Prices) -> None:
+    """Raises `JudgePriceMissing` when `prices` has no price for `model`."""
+    try:
+        prices.price_for(model)
+    except UnknownModelError:
+        raise JudgePriceMissing(
+            f'The judge model {model!r} has no configured price: set EVAL_JUDGE_PRICE_INPUT_USD_PER_MTOK and '
+            'EVAL_JUDGE_PRICE_OUTPUT_USD_PER_MTOK'
+        ) from None
+
+
+def build_client(api_key: str) -> anthropic.Anthropic:
+    """The judge's own client, apart from AD-12's: a longer timeout, and no SDK retries, since the judge retries."""
+    return anthropic.Anthropic(api_key=api_key, timeout=TIMEOUT_SECONDS, max_retries=0)
+
+
+def build_judge(*, client=None, sleep: Callable[[float], None] = time.sleep) -> ClaudeJudge:
+    """The judge from settings: `EVAL_JUDGE_MODEL`, priced with `EVAL_PRICES`, masking with `CONFIDENTIAL_TERMS`,
+    calling with `ANTHROPIC_API_KEY`. Raises `JudgePriceMissing` before any client is built when the model has no
+    price, and ValueError when the key is empty and no `client` is given."""
+    model, prices = settings.EVAL_JUDGE_MODEL, settings.EVAL_PRICES
+    require_price(model, prices)
+    if client is None:
+        if not settings.ANTHROPIC_API_KEY:
+            raise ValueError('ANTHROPIC_API_KEY is empty: set it to call the judge')
+        client = build_client(settings.ANTHROPIC_API_KEY)
+    return ClaudeJudge(model, prices, settings.CONFIDENTIAL_TERMS, client, sleep=sleep)

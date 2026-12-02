@@ -8,7 +8,7 @@ stages, their order and the prompt are production's, so the cited ids the checks
 `TurnResult.sources`, built by the same function the API uses, never parsed from the answer again.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 
@@ -20,7 +20,8 @@ from assistant.persistence.knowledge_files import load_chunks
 from assistant.prompts.versions import read_log
 from config.wiring import compose
 from evals.cases import Case
-from evals.checks import ERROR, SKIPPED, CheckResult, Outcome, check_case, fill_placeholders
+from evals.checks import ERROR, FAILED, PASSED, SKIPPED, CheckResult, Outcome, check_case, fill_placeholders
+from evals.judge import KIND, Judgement, JudgeRequest
 from evals.store import CaseStore
 
 SCRIPTED_MODEL = 'scripted'
@@ -38,6 +39,28 @@ class ScriptedModel:
     def complete(self, system_prompt: str, history: tuple[Exchange, ...], question: str) -> Completion:
         self.calls.append((system_prompt, history, question))
         return self._completion
+
+
+class ScriptedJudge:
+    """A `Judge` for the offline tier (AD-23): each criterion gets the status `verdicts` scripts for its sentence
+    (passed, failed or error), and `passed` when none is scripted, at no cost. Keeps the requests it received."""
+
+    def __init__(self, verdicts: Mapping[str, str] | None = None):
+        verdicts = dict(verdicts or {})
+        unknown = sorted({status for status in verdicts.values() if status not in (PASSED, FAILED, ERROR)})
+        if unknown:
+            raise ValueError(f'a scripted verdict must be {PASSED}, {FAILED} or {ERROR}, not {", ".join(unknown)}')
+        self._verdicts = verdicts
+        self.requests: list[JudgeRequest] = []
+
+    def judge(self, request: JudgeRequest) -> Judgement:
+        self.requests.append(request)
+        return Judgement(
+            checks=tuple(
+                CheckResult(KIND, self._verdicts.get(criterion, PASSED), 'scripted verdict')
+                for criterion in request.criteria
+            )
+        )
 
 
 @cache

@@ -19,6 +19,8 @@ def _load_settings(monkeypatch, **variables):
         'ADMIN_ENABLED',
         'CONFIDENTIAL_TERMS',
         'EVAL_JUDGE_MODEL',
+        'EVAL_JUDGE_PRICE_INPUT_USD_PER_MTOK',
+        'EVAL_JUDGE_PRICE_OUTPUT_USD_PER_MTOK',
         'EVAL_RUN_BUDGET_EUR',
         'CI',
     ):

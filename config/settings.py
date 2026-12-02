@@ -12,7 +12,7 @@ import environ
 from django.core.exceptions import ImproperlyConfigured
 
 from assistant.core.confidential import fold
-from assistant.core.pricing import ModelPrice, Prices
+from assistant.core.pricing import ModelPrice, Prices, UnknownModelError
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -245,6 +245,45 @@ if not EVAL_JUDGE_MODEL:
     raise ImproperlyConfigured('EVAL_JUDGE_MODEL must name a Claude model, such as claude-sonnet-5-5')
 EVAL_RUN_BUDGET_EUR = _decimal('EVAL_RUN_BUDGET_EUR', '1', positive=True)
 EVAL_IN_CI = env.bool('CI', default=False)
+
+
+def _judge_price(model_id):
+    """The judge's price (AD-23): EVAL_JUDGE_PRICE_{INPUT,OUTPUT}_USD_PER_MTOK when set, both or neither; else the
+    price already configured for that model; else its known list price; else None, which `evals.judge` refuses
+    before any call. A set price that differs from the one already configured for the model is refused, so one model
+    never has two prices."""
+    names = tuple(f'EVAL_JUDGE_PRICE_{side}_USD_PER_MTOK' for side in ('INPUT', 'OUTPUT'))
+    given = [bool(env.str(name, default='').strip()) for name in names]
+    try:
+        configured = MODEL_PRICES.price_for(model_id)
+    except UnknownModelError:
+        configured = None
+    if any(given):
+        if not all(given):
+            raise ImproperlyConfigured(f'Set both {names[0]} and {names[1]}, or neither')
+        price = ModelPrice(*(_decimal(name, '', positive=True) for name in names))
+        if configured is not None and configured != price:
+            raise ImproperlyConfigured(
+                f'{names[0]} and {names[1]} give {model_id!r} a price other than the one already configured for it'
+            )
+        return price
+    if configured is not None:
+        return configured
+    if model_id in _KNOWN_PRICES:
+        return ModelPrice(*(Decimal(amount) for amount in _KNOWN_PRICES[model_id]))
+    return None
+
+
+# The prices evaluation runs are priced with: MODEL_PRICES' models plus the judge's, kept apart from MODEL_PRICES so
+# the judge never changes the visitors' cap or its ceiling (AD-7, AD-15). The judge is absent when it has no price
+_EVAL_JUDGE_PRICE = _judge_price(EVAL_JUDGE_MODEL)
+EVAL_PRICES = Prices(
+    per_model={
+        **MODEL_PRICES.per_model,
+        **({EVAL_JUDGE_MODEL: _EVAL_JUDGE_PRICE} if _EVAL_JUDGE_PRICE is not None else {}),
+    },
+    usd_to_eur=MODEL_PRICES.usd_to_eur,
+)
 
 # The kill switch (FR12). False: every turn gets the static `disabled` reply and the model is never called. Read
 # once at startup; docs/runbook.md, "Switching Clio off", says how to make a new value take effect
