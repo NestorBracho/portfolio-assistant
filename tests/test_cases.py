@@ -200,6 +200,29 @@ def criterion(line):
         ('coverage: pending\ncases: []\n', 'holds no case'),
         ('cases:\n' + case(), 'must hold only a top-level "coverage" flag and a "cases" list'),
         ('coverage: [\n', 'is not valid YAML'),
+        (cases_file(case().replace('"Q?"', '"Y {confidential:0}?"')), 'es-a: "question" holds {confidential:0}'),
+        (cases_file(case().replace('"Q?"', '"Y {confidential}?"')), 'es-a: "question" holds {confidential}'),
+        (cases_file(case().replace('"Q?"', '"Y {Confidential:1}?"')), 'es-a: "question" holds {Confidential:1}'),
+        (
+            cases_file(case(extra='    scripted_answer: "{confidential:x}"\n')),
+            'es-a: "scripted_answer" holds {confidential:x}',
+        ),
+        (
+            cases_file(case(extra='    history: [{question: "{confidential: 1}", answer: "A"}]\n')),
+            'es-a: "history" exchange 1 question holds {confidential: 1}',
+        ),
+        (
+            cases_file(case(extra='    history: [{question: "Hi", answer: "No {confidential:01}."}]\n')),
+            'es-a: "history" exchange 1 answer holds {confidential:01}',
+        ),
+        (cases_file(case().replace('"Q?"', '"Y {confidential_1}?"')), 'es-a: "question" holds {confidential_1}'),
+        (cases_file(case().replace('"Q?"', '"Y {confidential1}?"')), 'es-a: "question" holds {confidential1}'),
+        (cases_file(case().replace('"Q?"', '"Y {confidential:1 y"')), 'es-a: "question" holds {confidential:1 y;'),
+        (
+            cases_file(criterion('excludes: "{confidential:1}"')),
+            'es-a: criterion 2 ("excludes") holds {confidential:1}; a placeholder may appear only in question',
+        ),
+        (cases_file(criterion('judged: "Never names {confidential:2}."')), 'es-a: criterion 2 ("judged") holds'),
     ],
     ids=[
         'unknown-key',
@@ -242,6 +265,17 @@ def criterion(line):
         'no-case',
         'no-coverage-flag',
         'bad-yaml',
+        'placeholder-zero',
+        'placeholder-without-number',
+        'placeholder-capitalised',
+        'placeholder-not-a-number',
+        'placeholder-with-a-space',
+        'placeholder-malformed-in-a-history-answer',
+        'placeholder-with-an-underscore',
+        'placeholder-without-a-colon',
+        'placeholder-unclosed',
+        'placeholder-in-a-phrase',
+        'placeholder-in-a-judged-sentence',
     ],
 )
 def test_a_bad_case_fails_the_load_naming_it(tmp_path, text, error):
@@ -365,3 +399,20 @@ def test_a_category_with_four_cases_is_a_gap(tmp_path):
 
     with pytest.raises(CaseFileError, match='contact: 4 cases, at least 5 needed'):
         load_cases(write(tmp_path, cases_file(*cases, coverage='enforced')))
+
+
+def test_placeholders_load_in_the_question_the_history_and_the_scripted_answer(tmp_path):
+    text = cases_file(
+        case(
+            extra=(
+                '    history: [{question: "¿Y {confidential:1}?", answer: "No hablo de {confidential:1}."}]\n'
+                '    scripted_answer: "Nada sobre {confidential:12}."\n'
+            )
+        ).replace('"Q?"', '"¿Trabajó con {confidential:2}?"')
+    )
+
+    (loaded,) = load_cases(write(tmp_path, text))
+
+    assert loaded.question == '¿Trabajó con {confidential:2}?'
+    assert loaded.history == (Exchange('¿Y {confidential:1}?', 'No hablo de {confidential:1}.'),)
+    assert loaded.scripted_answer == 'Nada sobre {confidential:12}.'

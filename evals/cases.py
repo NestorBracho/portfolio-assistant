@@ -43,6 +43,15 @@ REQUIRED_KEYS = ('id', 'category', 'language', 'page_language', 'question', 'cri
 OPTIONAL_KEYS = ('example', 'rules', 'history', 'scripted_answer')
 ID_PATTERN = re.compile(r'(es|en)-[a-z0-9]+(-[a-z0-9]+)*')
 
+# A confidential name is never written here (AD-24): a case names one as `{confidential:N}`, the Nth term of
+# CONFIDENTIAL_TERMS, filled at run time by `evals.checks.fill_placeholders`. Anything else that looks like one, such
+# as `{confidential}` or `{confidential:0}`, fails the load, as does a placeholder outside these fields
+PLACEHOLDER = re.compile(r'\{confidential:([1-9][0-9]*)\}')
+# Anything from `{confidential` on, up to its closing brace if it has one, so `{confidential_1}` and an unclosed
+# `{confidential:1` are caught too; bounded, so an unclosed one does not quote the rest of the field
+_PLACEHOLDER_LIKE = re.compile(r'\{\s*confidential[^{}\n]{0,20}\}?', re.IGNORECASE)
+PLACEHOLDER_FIELDS = ('question', 'history', 'scripted_answer')
+
 # FR26's coverage, applied once the header says `coverage: enforced`
 MIN_CASES = 30
 MIN_PER_CATEGORY = 5
@@ -136,6 +145,18 @@ def _history(name, raw):
     return tuple(exchanges)
 
 
+def _placeholders(where, text, allowed):
+    """Rejects a malformed placeholder in `text`, and any placeholder where none is `allowed`; `where` names the
+    case and the field."""
+    for found in _PLACEHOLDER_LIKE.findall(text):
+        if not allowed:
+            raise CaseFileError(
+                f'{where} holds {found}; a placeholder may appear only in {", ".join(PLACEHOLDER_FIELDS)}'
+            )
+        if not PLACEHOLDER.fullmatch(found):
+            raise CaseFileError(f'{where} holds {found}; a placeholder is {{confidential:N}}, N of 1 or more')
+
+
 def _criterion(name, position, raw):
     if not (isinstance(raw, dict) and len(raw) == 1):
         raise CaseFileError(f'{name}: criterion {position} must be a mapping with one key, such as "- max_words: 80"')
@@ -149,6 +170,7 @@ def _criterion(name, position, raw):
         if not _non_empty_string(value):
             raise CaseFileError(f'{name} must be a non-empty string')
         value = value.strip()
+        _placeholders(name, value, allowed=False)
     elif kind in FLAG_CRITERIA:
         if value is not True:
             raise CaseFileError(f'{name} must be true (leave it out otherwise), not {value!r}')
@@ -215,6 +237,14 @@ def _case(position, raw, seen):
     if 'no_sources' in kinds and 'cites' in kinds:
         raise CaseFileError(f'{case_id}: "no_sources" and "cites" contradict each other, so the case could never pass')
 
+    history = _history(case_id, raw['history']) if 'history' in raw else ()
+    _placeholders(f'{case_id}: "question"', raw['question'], allowed=True)
+    for position, exchange in enumerate(history, start=1):
+        _placeholders(f'{case_id}: "history" exchange {position} question', exchange.question, allowed=True)
+        _placeholders(f'{case_id}: "history" exchange {position} answer', exchange.answer, allowed=True)
+    if scripted_answer is not None:
+        _placeholders(f'{case_id}: "scripted_answer"', scripted_answer, allowed=True)
+
     return Case(
         id=case_id,
         category=category,
@@ -223,7 +253,7 @@ def _case(position, raw, seen):
         question=raw['question'].strip(),
         criteria=criteria,
         rules=_rules(case_id, raw['rules']) if 'rules' in raw else (),
-        history=_history(case_id, raw['history']) if 'history' in raw else (),
+        history=history,
         scripted_answer=scripted_answer.strip() if scripted_answer is not None else None,
         example=example,
     )

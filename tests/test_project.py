@@ -1,4 +1,5 @@
 import importlib.util
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,16 @@ SETTINGS_FILE = Path(__file__).resolve().parent.parent / 'config' / 'settings.py
 
 def _load_settings(monkeypatch, **variables):
     """Run config/settings.py afresh with exactly these settings variables, ignoring any local .env."""
-    for name in ('DJANGO_SECRET_KEY', 'DATABASE_URL', 'POSTGRES_PASSWORD', 'ADMIN_ENABLED'):
+    for name in (
+        'DJANGO_SECRET_KEY',
+        'DATABASE_URL',
+        'POSTGRES_PASSWORD',
+        'ADMIN_ENABLED',
+        'CONFIDENTIAL_TERMS',
+        'EVAL_JUDGE_MODEL',
+        'EVAL_RUN_BUDGET_EUR',
+        'CI',
+    ):
         monkeypatch.delenv(name, raising=False)
     for name, value in variables.items():
         monkeypatch.setenv(name, value)
@@ -86,3 +96,72 @@ def test_assistant_enabled_defaults_to_true_and_anything_unrecognised_is_false(m
     if value is not None:
         variables['ASSISTANT_ENABLED'] = value
     assert _load_settings(monkeypatch, **variables).ASSISTANT_ENABLED is enabled
+
+
+# Story 8.2: the evaluation settings (AD-24, AD-27). Every name here is made up
+BASE = {'DJANGO_SECRET_KEY': 'test-only', 'DATABASE_URL': 'postgres://assistant@localhost:5432/assistant'}
+
+
+def test_evaluation_settings_default(monkeypatch):
+    module = _load_settings(monkeypatch, **BASE)
+
+    assert module.CONFIDENTIAL_TERMS == ()
+    assert module.EVAL_JUDGE_MODEL == 'claude-sonnet-5-5'
+    assert module.EVAL_RUN_BUDGET_EUR == Decimal('1')
+    assert module.EVAL_IN_CI is False
+
+
+def test_confidential_terms_are_semicolon_separated_stripped_and_without_empties(monkeypatch):
+    module = _load_settings(monkeypatch, **BASE, CONFIDENTIAL_TERMS=' Acme Logistica, S.A. ;; Nimbus Freight ; ')
+    assert module.CONFIDENTIAL_TERMS == ('Acme Logistica, S.A.', 'Nimbus Freight')
+
+
+def test_a_term_starting_with_a_dollar_sign_is_read_as_written(monkeypatch):
+    # django-environ would read `$Name` as the name of another variable, and print it in its error
+    module = _load_settings(monkeypatch, **BASE, CONFIDENTIAL_TERMS='$Zorvex Dollar Ltd;Acme')
+    assert module.CONFIDENTIAL_TERMS == ('$Zorvex Dollar Ltd', 'Acme')
+
+
+@pytest.mark.parametrize(
+    ('raw', 'position'),
+    [
+        ('Acme Logistica;Zq', 2),
+        ('Zq ; Acme', 1),
+        ('Acme;Nimbus Freight; x ', 3),
+        ('Acme;...', 2),
+        ('a b;Acme', 1),
+        ('Acme;\u0301\u0301\u0301', 2),
+        ('Acme;Z\u00adq', 2),
+    ],
+)
+def test_a_short_term_stops_startup_naming_its_position_never_a_term(monkeypatch, raw, position):
+    with pytest.raises(ImproperlyConfigured) as error:
+        _load_settings(monkeypatch, **BASE, CONFIDENTIAL_TERMS=raw)
+
+    message = str(error.value)
+    assert 'CONFIDENTIAL_TERMS' in message
+    assert f'term {position} has fewer than 3 letters or digits' in message
+    terms = [term.strip() for term in raw.split(';') if term.strip()]
+    assert not any(term.lower() in message.lower() for term in terms)
+    assert error.value.__cause__ is None and error.value.__context__ is None
+
+
+@pytest.mark.parametrize('value', ['abc', '0', '-1', 'nan'])
+def test_a_bad_run_budget_stops_startup_naming_the_variable(monkeypatch, value):
+    with pytest.raises(ImproperlyConfigured, match='EVAL_RUN_BUDGET_EUR must be a positive decimal number'):
+        _load_settings(monkeypatch, **BASE, EVAL_RUN_BUDGET_EUR=value)
+
+
+def test_evaluation_settings_read_from_the_environment(monkeypatch):
+    module = _load_settings(
+        monkeypatch, **BASE, EVAL_JUDGE_MODEL=' claude-haiku-5-5 ', EVAL_RUN_BUDGET_EUR='2.50', CI='true'
+    )
+
+    assert module.EVAL_JUDGE_MODEL == 'claude-haiku-5-5'
+    assert module.EVAL_RUN_BUDGET_EUR == Decimal('2.50')
+    assert module.EVAL_IN_CI is True
+
+
+def test_a_blank_judge_model_stops_startup(monkeypatch):
+    with pytest.raises(ImproperlyConfigured, match='EVAL_JUDGE_MODEL must name a Claude model'):
+        _load_settings(monkeypatch, **BASE, EVAL_JUDGE_MODEL=' ')
