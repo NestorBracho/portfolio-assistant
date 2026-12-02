@@ -28,6 +28,7 @@ before and after.
 | What each phase delivers         | The PRDs for [phase 1](docs/prd-phase-1.md), [phase 2](docs/prd-phase-2.md) and [phase 3](docs/prd-phase-3.md) |
 | How each phase is broken down    | The epics and stories for [phase 1](docs/epics-phase-1.md), [phase 2](docs/epics-phase-2.md) and [phase 3](docs/epics-phase-3.md) |
 | How phase 1 is measured          | [`docs/baseline-phase-1.md`](docs/baseline-phase-1.md): an offline run of phase 1 and phase 2 on one question set, since phase 1 was never deployed |
+| What phase 2 changed             | [`docs/results-phase-2.md`](docs/results-phase-2.md): the offline before and after, the bad answers judged again, and a template for phase 2's first production range, not recorded yet |
 | How it is run in production      | The [runbook](docs/runbook.md), and the ones for [deploys](docs/runbook-deploy.md), the [host](docs/runbook-production-host.md), [backups](docs/runbook-backups.md) and [restores](docs/runbook-restore.md) |
 | What the assistant knows         | [`knowledge/`](knowledge): the versioned knowledge base, in Markdown            |
 | What the assistant is told       | [`assistant/prompts/`](assistant/prompts): the system prompt, versioned          |
@@ -112,7 +113,7 @@ Each phase is done only when it meets its definition of done and its metrics are
 | # | Phase                        | What it adds                                                                 | Status      |
 |---|------------------------------|------------------------------------------------------------------------------|-------------|
 | 1 | Model, prompt and logging    | `POST /api/chat/`, a versioned system prompt, every message logged with tokens, latency and cost; rate limit, spending cap, kill switch, retention and backups | built; never deployed on its own, measured offline |
-| 2 | RAG                          | Knowledge base ingestion into pgvector, retrieval and cited sources          | in progress |
+| 2 | RAG                          | Knowledge base ingestion into pgvector, retrieval and cited sources          | built, [measured offline](docs/results-phase-2.md); not deployed yet |
 | 3 | Evaluations                  | A suite of evaluation cases in CI that blocks regressions                    | planned: PRD and epics ready |
 | 4 | Tools and access control     | `get_case_study`, `get_stack`, `create_contact_request`, an admin panel       | planned     |
 | 5 | Guardrails                   | Prompt injection and off-topic detection, checks on confidential data        | planned     |
