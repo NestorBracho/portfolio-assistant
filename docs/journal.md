@@ -140,6 +140,14 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   judge model dearer than Clio's raise the ceiling that unpriced visitor tokens count at (story 2.2). Evaluation prices
   are a second table, the visitors' models plus the judge, and a judge model priced nowhere stops the run before its
   first call. Source: story 9.1.
+- **The judge is measured against Nestor before any threshold trusts it.** Story 10.1 exports one run's judged
+  criteria into a YAML file without the judge's verdicts, so Nestor judges blind, then compares his verdicts with the
+  judge's: agreement overall and per category, and every disagreement with both reasons. Two choices kept the figure
+  honest: criteria the judge marked `error` are left out of both sides and counted (an error is neither a pass nor a
+  fail), and the filled file is checked against the report (commit, prompt version, criterion texts) so a review of
+  one run can never be scored against another. The report reader was written before `run_evals` (story 9.2) exists,
+  so its docstring states the subset 9.2 must write: the contract went first, as with the cases in 8.1. Source:
+  `evals/agreement.py`.
 
 ## Open questions for the post
 
