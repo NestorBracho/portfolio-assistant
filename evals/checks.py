@@ -2,9 +2,10 @@
 AD-24; story 8.2).
 
 Each checker is pure: it sees only an `Outcome` (the answer the visitor sees, with the citation marker already taken
-off, the cited section ids and the turn's reason) and the confidential terms. A check is `passed`, `failed` or
-`skipped`, and a case with any check skipped or failed has not passed. `judged` criteria are the judge's (epic 9):
-`check_case` leaves them out and `check` refuses them. No detail ever holds a confidential term: every one is masked.
+off, the cited section ids and the turn's reason) and the confidential terms. A check is `passed`, `failed`,
+`skipped` or, when it could not run, `error`, and a case with any check not passed has not passed. `judged`
+criteria are the judge's (epic 9): `check_case` leaves them out and `check` refuses them. No detail ever holds a
+confidential term: every one is masked.
 
 What each criterion means:
   contains, excludes  the phrase is (or is not) in the answer, both folded (case and accents ignored) and with
@@ -31,7 +32,9 @@ from evals.cases import PLACEHOLDER, Case, Criterion, Exchange
 PASSED = 'passed'
 FAILED = 'failed'
 SKIPPED = 'skipped'
-STATUSES = (PASSED, FAILED, SKIPPED)
+# A check that could not run at all, such as a turn that raised: never a pass, and it fails the verdict (AD-25)
+ERROR = 'error'
+STATUSES = (PASSED, FAILED, SKIPPED, ERROR)
 
 # A URL or path ends before the punctuation closing its sentence: in `¿Lo ves en /es/contact/?` the `?` is a question
 _URL_END = r'(?=[?!.,;:)\]"\'»]*(?:\s|$))'
@@ -76,7 +79,7 @@ class Outcome:
 
 @dataclass(frozen=True)
 class CheckResult:
-    """One criterion's verdict: `status` is passed, failed or skipped; `detail` says why, with terms masked."""
+    """One criterion's verdict: `status` is passed, failed, skipped or error; `detail` says why, with terms masked."""
 
     kind: str
     status: str
@@ -197,7 +200,7 @@ def check_case(case: Case, outcome: Outcome, terms: Sequence[str]) -> tuple[Chec
 
 
 def passed(results: Sequence[CheckResult]) -> bool:
-    """Whether every check passed: one skipped or failed check, and the case has not passed."""
+    """Whether every check passed: one skipped, failed or errored check, and the case has not passed."""
     return all(result.status == PASSED for result in results)
 
 

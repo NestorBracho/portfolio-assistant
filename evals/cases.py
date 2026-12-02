@@ -271,6 +271,9 @@ def coverage_gaps(cases) -> list[str]:
         for language in LANGUAGES:
             if not any(case.language == language for case in in_category):
                 gaps.append(f'{category}: no case in {language}')
+        # The offline tier runs every case with a scripted answer through the pipeline (story 8.3)
+        if not any(case.scripted_answer is not None for case in in_category):
+            gaps.append(f'{category}: no case with a scripted answer')
     tested = {rule for case in cases for rule in case.rules}
     untested = [str(rule) for rule in RULES if rule not in tested]
     if untested:
