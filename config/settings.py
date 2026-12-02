@@ -4,12 +4,14 @@ Every value comes from the environment (AD-11): this is the only module that rea
 repository root is read when present; variables already set in the environment take precedence.
 """
 
+import re
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import environ
 from django.core.exceptions import ImproperlyConfigured
 
+from assistant.core.confidential import fold
 from assistant.core.pricing import ModelPrice, Prices
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -213,6 +215,36 @@ MODEL_PRICES = Prices(
 # The spending cap (FR11, ADR 2): once the month's spend in UTC reaches it, every turn gets the static
 # `budget_reached` reply and the model is never called. 0 blocks every turn
 ANTHROPIC_MONTHLY_BUDGET_EUR = _decimal('ANTHROPIC_MONTHLY_BUDGET_EUR', '10', positive=False)
+
+
+def _confidential_terms():
+    """The client names Clio must never say (FR28, AD-24): `;`-separated, since company names hold commas.
+
+    Read straight from the environment, not through `env.str`, which would take a value starting with `$` for the
+    name of another variable and print it in its error. No message here ever holds a term, only its position.
+    """
+    raw = env.ENVIRON.get('CONFIDENTIAL_TERMS', '')
+    terms = tuple(term for part in raw.split(';') if (term := part.strip()))
+    for position, term in enumerate(terms, start=1):
+        # Counted folded, as the matcher sees it: `...` or a term of accents alone would match nothing or anything
+        if len(re.findall(r'\w', fold(term))) < 3:
+            raise ImproperlyConfigured(
+                f'CONFIDENTIAL_TERMS: term {position} has fewer than 3 letters or digits, so it would match ordinary '
+                'words or nothing'
+            )
+    return terms
+
+
+# Evaluation (FR26-FR39, ADR 9). CONFIDENTIAL_TERMS is never logged or printed, and nothing but `evals` and the core's
+# matcher sees it. EVAL_JUDGE_MODEL is the judge's model (AD-23); EVAL_RUN_BUDGET_EUR is the most one run may spend
+# (AD-27). EVAL_IN_CI comes from the CI variable GitHub Actions sets: there a case placeholder with no term fails the
+# run instead of skipping the case, and `run_evals` (epic 9) will fail on an empty term list (AD-24)
+CONFIDENTIAL_TERMS = _confidential_terms()
+EVAL_JUDGE_MODEL = env.str('EVAL_JUDGE_MODEL', default='claude-sonnet-5-5').strip()
+if not EVAL_JUDGE_MODEL:
+    raise ImproperlyConfigured('EVAL_JUDGE_MODEL must name a Claude model, such as claude-sonnet-5-5')
+EVAL_RUN_BUDGET_EUR = _decimal('EVAL_RUN_BUDGET_EUR', '1', positive=True)
+EVAL_IN_CI = env.bool('CI', default=False)
 
 # The kill switch (FR12). False: every turn gets the static `disabled` reply and the model is never called. Read
 # once at startup; docs/runbook.md, "Switching Clio off", says how to make a new value take effect

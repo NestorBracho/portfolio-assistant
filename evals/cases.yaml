@@ -2,7 +2,7 @@
 # offline tier validates this file on every pull request; the live tier asks every case of the real Clio. The dev
 # agent drafts the cases from knowledge/ and Nestor reviews every one. The repository is public: no visitor text,
 # names or personal data, the brief's content rules (section 3) apply to every case, and a confidential name is never
-# written here (story 8.2 adds a placeholder filled at run time).
+# written here (see the placeholder below).
 #
 # Format: a top-level `coverage` flag and a `cases` list.
 #
@@ -35,6 +35,9 @@
 #     judged: "sentence"      one sentence the judge answers pass or fail, for what no rule above can check
 #   Quote every phrase: unquoted, YAML reads no, yes, on, off, true and false as booleans, not words.
 #   The flags (links_contact, no_sources, no_confidential) are true only: leave one out rather than set it false.
+#   A confidential name is written {confidential:N}: the Nth term of the CONFIDENTIAL_TERMS setting (N from 1),
+#   filled in at run time. Only question, history and scripted_answer may hold one. With fewer terms than N, the case
+#   is skipped locally and fails the run in CI.
 # Any other key, criterion or value fails the load with a message naming the case.
 
 coverage: pending

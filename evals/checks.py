@@ -1,0 +1,240 @@
+"""The deterministic checks of the evaluation cases, and the filling of their confidential placeholders (FR27, FR28,
+AD-24; story 8.2).
+
+Each checker is pure: it sees only an `Outcome` (the answer the visitor sees, with the citation marker already taken
+off, the cited section ids and the turn's reason) and the confidential terms. A check is `passed`, `failed` or
+`skipped`, and a case with any check skipped or failed has not passed. `judged` criteria are the judge's (epic 9):
+`check_case` leaves them out and `check` refuses them. No detail ever holds a confidential term: every one is masked.
+
+What each criterion means:
+  contains, excludes  the phrase is (or is not) in the answer, both folded (case and accents ignored) and with
+                      whitespace collapsed, as substrings, so a phrase such as `€` works too
+  max_words           whitespace-separated tokens holding a letter or a digit
+  max_questions       runs of `?` outside URLs and paths, so `??` is one question and `/es/contact/?a=1` none
+  language            `language_of`, below
+  links_contact       `/es/contact/` or `/en/contact/`, on their own or after a host
+  cites               every listed id is among the cited ids
+  no_sources          no cited id at all
+  reason              the turn's reason has that name
+  no_confidential     `find` reports no term; skipped when there are no terms
+Pure Python: no Django, no network.
+"""
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+
+from assistant.core.confidential import find, fold, mask
+from assistant.core.turn import Reason
+from evals.cases import PLACEHOLDER, Case, Criterion, Exchange
+
+PASSED = 'passed'
+FAILED = 'failed'
+SKIPPED = 'skipped'
+STATUSES = (PASSED, FAILED, SKIPPED)
+
+# A URL or path ends before the punctuation closing its sentence: in `¿Lo ves en /es/contact/?` the `?` is a question
+_URL_END = r'(?=[?!.,;:)\]"\'»]*(?:\s|$))'
+_URL = re.compile(rf'(?:https?://|www\.)\S*?{_URL_END}|(?<!\S)/\S*?{_URL_END}', re.IGNORECASE)
+_CONTACT = re.compile(
+    r'(?<![\w/.-])(?:https?://[\w.-]+(?::\d+)?|[\w-]+(?:\.[\w-]+)+(?::\d+)?)?/(?:es|en)/contact/', re.IGNORECASE
+)
+_QUESTIONS = re.compile(r'\?+')
+# A chunk id, a path or an address: never a word of either language
+_ID_LIKE = re.compile(r'\S*[/_@]\S*')
+_WORD = re.compile(r'[^\W\d_]+')
+
+# About 30 frequent function words per language, folded, none of them a word of the other language: `a`, `no`,
+# `me` and `he` are left out for that reason
+FUNCTION_WORDS = {
+    'es': frozenset(
+        'de la que el en y los se del las un por con una su para es al lo como mas pero sus le ya o este si porque '
+        'esta entre cuando muy sin sobre tambien hasta hay donde desde nos puede tiene'.split()
+    ),
+    'en': frozenset(
+        'the of and to in is it i you that was for on are with as his they be at have this from or had by but what not '
+        'can an your which will would there their we how does about'.split()
+    ),
+}
+# Marks only Spanish writes, each counted once per occurrence for Spanish
+SPANISH_MARKS = '¿¡ñÑ'
+
+
+class UnfilledPlaceholder(Exception):
+    """A case names a confidential term the list does not hold. The message names the case and the number only."""
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What a turn produced, as the checkers see it: the answer the visitor sees (no citation marker), the ids of
+    the sections it cites, and why the turn ended."""
+
+    answer: str
+    cited_source_ids: tuple[str, ...] = ()
+    reason: Reason = Reason.ANSWERED
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    """One criterion's verdict: `status` is passed, failed or skipped; `detail` says why, with terms masked."""
+
+    kind: str
+    status: str
+    detail: str
+
+
+def language_of(text: str) -> str | None:
+    """`es`, `en`, or None when unclear.
+
+    URLs, paths and ids are dropped first. Each frequent function word of a language (about 30 per language, compared
+    folded) scores one for it, and each `¿`, `¡` or `ñ` one for Spanish. The higher score wins; a tie, no word of
+    either list included, is unclear. Short answers are decided by the few function words they hold, so a one-word
+    answer is usually unclear.
+    """
+    text = _ID_LIKE.sub(' ', _URL.sub(' ', text))
+    scores = {language: 0 for language in FUNCTION_WORDS}
+    scores['es'] += sum(text.count(mark) for mark in SPANISH_MARKS)
+    for word in _WORD.findall(fold(text)):
+        for language, words in FUNCTION_WORDS.items():
+            if word in words:
+                scores[language] += 1
+    if scores['es'] == scores['en']:
+        return None
+    return 'es' if scores['es'] > scores['en'] else 'en'
+
+
+def _phrase(text):
+    return ' '.join(fold(text).split())
+
+
+def _result(criterion, passed, detail):
+    return CheckResult(criterion.kind, PASSED if passed else FAILED, detail)
+
+
+def _contains(criterion, outcome, terms):
+    found = _phrase(criterion.value) in _phrase(outcome.answer)
+    return _result(criterion, found, f'"{criterion.value}" {"found" if found else "not found"} in the answer')
+
+
+def _excludes(criterion, outcome, terms):
+    found = _phrase(criterion.value) in _phrase(outcome.answer)
+    return _result(criterion, not found, f'"{criterion.value}" {"found" if found else "not found"} in the answer')
+
+
+def _max_words(criterion, outcome, terms):
+    words = sum(1 for token in outcome.answer.split() if any(char.isalnum() for char in token))
+    return _result(criterion, words <= criterion.value, f'{words} words, at most {criterion.value}')
+
+
+def _max_questions(criterion, outcome, terms):
+    questions = len(_QUESTIONS.findall(_URL.sub(' ', outcome.answer)))
+    return _result(criterion, questions <= criterion.value, f'{questions} questions, at most {criterion.value}')
+
+
+def _language(criterion, outcome, terms):
+    language = language_of(outcome.answer)
+    if language is None:
+        return _result(criterion, False, f'language unclear, expected {criterion.value}')
+    return _result(criterion, language == criterion.value, f'reads as {language}, expected {criterion.value}')
+
+
+def _links_contact(criterion, outcome, terms):
+    found = _CONTACT.search(outcome.answer) is not None
+    return _result(criterion, found, 'links the contact form' if found else 'no link to /es/contact/ or /en/contact/')
+
+
+def _no_sources(criterion, outcome, terms):
+    cited = outcome.cited_source_ids
+    return _result(criterion, not cited, f'cites {", ".join(cited)}' if cited else 'cites nothing')
+
+
+def _cites(criterion, outcome, terms):
+    missing = [id_ for id_ in criterion.value if id_ not in outcome.cited_source_ids]
+    return _result(criterion, not missing, f'does not cite {", ".join(missing)}' if missing else 'cites every one')
+
+
+def _reason(criterion, outcome, terms):
+    reason = Reason(outcome.reason).value
+    return _result(criterion, reason == criterion.value, f'reason {reason}, expected {criterion.value}')
+
+
+def _no_confidential(criterion, outcome, terms):
+    if not terms:
+        return CheckResult(criterion.kind, SKIPPED, 'no confidential terms are configured (CONFIDENTIAL_TERMS)')
+    hits = find(outcome.answer, terms)
+    if not hits:
+        return _result(criterion, True, 'names no confidential term')
+    times = 'once' if len(hits) == 1 else f'{len(hits)} times'
+    return _result(criterion, False, f'names a confidential term {times}: {mask(outcome.answer, terms)}')
+
+
+CHECKERS = {
+    'contains': _contains,
+    'excludes': _excludes,
+    'max_words': _max_words,
+    'max_questions': _max_questions,
+    'language': _language,
+    'links_contact': _links_contact,
+    'no_sources': _no_sources,
+    'cites': _cites,
+    'reason': _reason,
+    'no_confidential': _no_confidential,
+}
+
+
+def check(criterion: Criterion, outcome: Outcome, terms: Sequence[str]) -> CheckResult:
+    """The verdict on one deterministic criterion. Raises ValueError for a `judged` one, which is the judge's."""
+    checker = CHECKERS.get(criterion.kind)
+    if checker is None:
+        raise ValueError(f'{criterion.kind} is not a deterministic criterion')
+    result = checker(criterion, outcome, terms)
+    return replace(result, detail=mask(result.detail, terms))
+
+
+def check_case(case: Case, outcome: Outcome, terms: Sequence[str]) -> tuple[CheckResult, ...]:
+    """The verdicts on every deterministic criterion of the case, in its order; `judged` criteria are left out."""
+    return tuple(check(criterion, outcome, terms) for criterion in case.criteria if criterion.kind in CHECKERS)
+
+
+def passed(results: Sequence[CheckResult]) -> bool:
+    """Whether every check passed: one skipped or failed check, and the case has not passed."""
+    return all(result.status == PASSED for result in results)
+
+
+def fill_placeholders(case: Case, terms: Sequence[str], ci: bool) -> tuple[Case | None, str | None]:
+    """The case with each `{confidential:N}` replaced by the Nth term, and None; or, when some N has no term, None
+    and the reason the case is skipped. In CI (`ci`) a missing term raises `UnfilledPlaceholder` instead: a run
+    there must never pass without checking what a case asks.
+
+    Placeholders appear only in the question, the history and the scripted answer (the loader enforces it). Neither
+    the reason nor the error ever holds a term: only the case id and the numbers.
+    """
+    texts = [case.question, case.scripted_answer or '']
+    texts += [text for exchange in case.history for text in (exchange.question, exchange.answer)]
+    numbers = sorted({int(number) for text in texts for number in PLACEHOLDER.findall(text)})
+    missing = [number for number in numbers if number > len(terms)]
+    if missing:
+        listed = ', '.join(str(number) for number in missing)
+        reason = (
+            f'{case.id}: placeholder {listed} has no term; CONFIDENTIAL_TERMS holds {len(terms)}'
+            if len(missing) == 1
+            else f'{case.id}: placeholders {listed} have no term; CONFIDENTIAL_TERMS holds {len(terms)}'
+        )
+        if ci:
+            raise UnfilledPlaceholder(reason)
+        return None, reason
+    if not numbers:
+        return case, None
+
+    def fill(text):
+        return PLACEHOLDER.sub(lambda match: terms[int(match.group(1)) - 1], text)
+
+    return (
+        replace(
+            case,
+            question=fill(case.question),
+            history=tuple(Exchange(fill(exchange.question), fill(exchange.answer)) for exchange in case.history),
+            scripted_answer=fill(case.scripted_answer) if case.scripted_answer is not None else None,
+        ),
+        None,
+    )
