@@ -3,6 +3,7 @@ app nothing in `assistant` or `config` imports (AD-21)."""
 
 import ast
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from evals.cases import (
     CASES,
     CATEGORIES,
     CRITERION_KINDS,
+    PLACEHOLDER,
     REASONS,
     RULES,
     Case,
@@ -31,21 +33,42 @@ def test_the_case_file_is_in_evals():
     assert CASES.exists()
 
 
-def test_the_real_file_loads_with_examples_that_exercise_the_schema():
+def test_the_real_file_loads_with_cases_that_exercise_the_schema():
     cases = load_cases()
 
-    assert cases
-    assert all(case.example for case in cases)
+    assert not any(case.example for case in cases)
     assert any(case.history for case in cases)
     assert any(case.scripted_answer for case in cases)
+    assert any(PLACEHOLDER.search(case.question) for case in cases)
     assert {criterion.kind for case in cases for criterion in case.criteria} == set(CRITERION_KINDS)
     assert any(criterion.kind == 'cites' for case in cases for criterion in case.criteria)
 
 
-def test_coverage_is_not_enforced_until_the_real_cases_land():
-    # Story 8.4 turns it on; until then the examples alone would fail it
-    assert 'coverage: pending' in CASES.read_text(encoding='utf-8').splitlines()
-    assert coverage_gaps(load_cases())
+def test_every_category_has_a_scripted_case():
+    # The offline tier runs each one through the pipeline (story 8.3)
+    assert {case.category for case in load_cases() if case.scripted_answer} == set(CATEGORIES)
+
+
+def test_the_real_cases_leave_no_coverage_gap():
+    # Story 8.4: Nestor reviewed the cases and coverage is enforced, so the loader itself fails on any gap
+    assert 'coverage: enforced' in CASES.read_text(encoding='utf-8').splitlines()
+    assert coverage_gaps(load_cases()) == []
+
+
+def test_placeholders_name_both_anonymous_clients():
+    # {confidential:1} is the WMS client, {confidential:2} the air-filtration client (the file's header)
+    numbers = {
+        int(number)
+        for case in load_cases()
+        for text in (
+            case.question,
+            case.scripted_answer or '',
+            *(text for exchange in case.history for text in (exchange.question, exchange.answer)),
+        )
+        for number in PLACEHOLDER.findall(text)
+    }
+
+    assert numbers == {1, 2}
 
 
 def test_every_cited_id_is_one_the_chunking_produces():
@@ -309,13 +332,14 @@ def test_phrase_criteria_may_repeat(tmp_path):
 
 
 def covering(count=30, untested_rule=None, example_ids=()):
-    """`count` cases spread over every category and language, testing every rule but `untested_rule`."""
+    """`count` cases spread over every category and language, each scripted, testing every rule but
+    `untested_rule`."""
     rules = [rule for rule in RULES if rule != untested_rule]
     cases = []
     for index in range(count):
         language = ('es', 'en')[index % 2]
         case_id = f'{language}-case-{index}'
-        extra = f'    rules: [{rules[index % len(rules)]}]\n'
+        extra = f'    rules: [{rules[index % len(rules)]}]\n    scripted_answer: "A."\n'
         if case_id in example_ids:
             extra += '    example: true\n'
         cases.append(
@@ -349,6 +373,13 @@ def test_a_category_in_one_language_only_is_a_gap(tmp_path):
     spanish_only = [c for c in cases if not (c.category == 'contact' and c.language == 'en')]
 
     assert 'contact: no case in en' in coverage_gaps(spanish_only)
+
+
+def test_a_category_without_a_scripted_case_is_a_gap(tmp_path):
+    cases = load_cases(write(tmp_path, cases_file(*covering())))
+    unscripted = [replace(c, scripted_answer=None) if c.category == 'off-topic' else c for c in cases]
+
+    assert coverage_gaps(unscripted) == ['off-topic: no case with a scripted answer']
 
 
 def test_example_cases_left_fail_enforced_coverage(tmp_path):

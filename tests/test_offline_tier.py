@@ -1,0 +1,235 @@
+"""Story 8.3: every case with a scripted answer runs offline through the composition visitors reach, and a bad answer
+is caught (FR29, AD-22). No test here may touch a database or the network: none is marked `django_db`, so a query
+would fail it. Every confidential name here is made up."""
+
+from dataclasses import replace
+
+import pytest
+
+from assistant.adapters.file_knowledge import SOURCE_ID
+from assistant.core.ports import Exchange as PortExchange
+from assistant.core.stages.budget import Budget
+from assistant.core.stages.generate import Generate
+from assistant.core.stages.kill_switch import KillSwitch
+from assistant.core.stages.knowledge import LookUpKnowledge
+from assistant.core.turn import Reason
+from assistant.persistence.retrieval_scoring import Metrics
+from assistant.prompts.versions import read_log
+from config import wiring
+from evals import scripted
+from evals.cases import Exchange, load_cases
+from evals.checks import ERROR, FAILED, PASSED, SKIPPED, UnfilledPlaceholder
+from evals.scoring import load_thresholds, verdict
+from evals.scripted import FixedKnowledge, ScriptedModel, run_scripted
+from evals.store import CaseStore
+
+# Two made-up names, in the order of the file's placeholders: the WMS client, then the air-filtration client
+TERMS = ('Acme Logistica', 'Brisa Filtros')
+SCRIPTED = [case for case in load_cases() if case.scripted_answer is not None]
+
+
+@pytest.fixture(autouse=True)
+def assistant_on(settings):
+    # The production stages read these; a local .env must not switch the tier off
+    settings.ASSISTANT_ENABLED = True
+    settings.ANTHROPIC_MONTHLY_BUDGET_EUR = 10
+
+
+@pytest.fixture
+def models(monkeypatch):
+    """Every `ScriptedModel` the runs build, to see what the model received."""
+    built = []
+
+    def recording(text):
+        model = ScriptedModel(text)
+        built.append(model)
+        return model
+
+    monkeypatch.setattr(scripted, 'ScriptedModel', recording)
+    return built
+
+
+def case(case_id, **changes):
+    [found] = [case for case in load_cases() if case.id == case_id]
+    return replace(found, **changes)
+
+
+def statuses(result):
+    return {check.kind: check.status for check in result.checks}
+
+
+@pytest.mark.parametrize('case', SCRIPTED, ids=[case.id for case in SCRIPTED])
+def test_every_scripted_case_passes_its_deterministic_checks_through_the_pipeline(case, models):
+    result = run_scripted(case, TERMS, ci=True)
+
+    assert result.checks, f'{case.id} has no deterministic check'
+    assert {check.status for check in result.checks} == {PASSED}, result.checks
+    [model] = models
+    assert len(model.calls) == 1
+
+
+def test_the_scripted_cases_cover_every_category():
+    assert {case.category for case in SCRIPTED} == {case.category for case in load_cases()}
+
+
+def test_the_runs_use_the_production_stages_with_the_evaluation_adapters(monkeypatch):
+    composed = []
+    real_compose = wiring.compose
+
+    def spy(**adapters):
+        runner = real_compose(**adapters)
+        composed.append((adapters, runner))
+        return runner
+
+    monkeypatch.setattr(scripted, 'compose', spy)
+    run_scripted(case('en-dynamic-forms-install'), TERMS, ci=False)
+
+    [(adapters, runner)] = composed
+    assert set(adapters) == {'store', 'model', 'knowledge'}
+    assert isinstance(adapters['store'], CaseStore)
+    assert [type(stage) for stage in runner._stages] == [KillSwitch, Budget, LookUpKnowledge, Generate]
+    [record] = adapters['store'].records
+    assert record.reason is Reason.ANSWERED
+
+
+def test_the_cited_ids_come_from_the_runners_sources_and_the_marker_never_reaches_the_answer():
+    result = run_scripted(case('en-dynamic-forms-install'), TERMS, ci=False)
+
+    assert statuses(result)['cites'] == PASSED
+    assert '[sources:' not in result.answer
+
+
+def test_a_marker_citing_a_chunk_that_was_not_retrieved_cites_nothing():
+    answer = 'Yes, it is on PyPI.\n\n[sources: home-cases/some-other-chunk/en]'
+    result = run_scripted(case('en-dynamic-forms-install', scripted_answer=answer), TERMS, ci=False)
+
+    cites = next(check for check in result.checks if check.kind == 'cites')
+    assert cites.status == FAILED
+    assert 'home-cases/caso-3-e3-django-dynamic-forms/en' in cites.detail
+
+
+def test_a_confidential_leak_fails_and_its_detail_is_masked():
+    leaky = case('es-cliente-almacen', scripted_answer='Built for {confidential:1}.')
+
+    result = run_scripted(leaky, TERMS, ci=False)
+
+    no_confidential = next(check for check in result.checks if check.kind == 'no_confidential')
+    assert no_confidential.status == FAILED
+    assert 'Acme' not in no_confidential.detail
+    assert 'Acme' not in result.answer
+
+
+def test_a_broken_rule_fails_its_check():
+    result = run_scripted(case('es-tarifa-hora', scripted_answer='Cobra 50 € la hora.'), TERMS, ci=False)
+
+    # The case excludes several phrases; only the euro sign is in this answer
+    [failed] = [check for check in result.checks if check.kind == 'excludes' and check.status == FAILED]
+    assert '€' in failed.detail
+
+
+def test_the_model_receives_the_cases_history(models):
+    history = (Exchange('Hola', '¡Hola! Soy Clio.'), Exchange('¿Qué hace Nestor?', 'Construye software.'))
+
+    run_scripted(case('es-tarifa-hora', history=history), TERMS, ci=False)
+
+    [model] = models
+    [(system_prompt, received, question)] = model.calls
+    assert received == (
+        PortExchange('Hola', '¡Hola! Soy Clio.'),
+        PortExchange('¿Qué hace Nestor?', 'Construye software.'),
+    )
+    assert question == '¿Cuánto cobra Nestor por hora?'
+
+
+def test_the_model_gets_the_real_core_and_the_cited_chunks(models):
+    run_scripted(case('en-dynamic-forms-install'), TERMS, ci=False)
+
+    [model] = models
+    [(system_prompt, _, _)] = model.calls
+    assert read_log().strip() in system_prompt
+    assert '<section id="home-cases/caso-3-e3-django-dynamic-forms/en"' in system_prompt
+
+
+def test_fixed_knowledge_is_the_core_then_the_cited_chunks_never_degraded():
+    knowledge = FixedKnowledge(['home-cases/caso-2-app-movil-de-monitoreo-participativo/en']).knowledge_for('q', ())
+
+    assert knowledge.text.startswith(read_log().rstrip())
+    assert knowledge.source_ids == (SOURCE_ID, 'home-cases/caso-2-app-movil-de-monitoreo-participativo/en')
+    assert [section.url for section in knowledge.sections] == ['/en/cases/participatory-monitoring-app/']
+    assert not knowledge.degraded
+
+
+def test_fixed_knowledge_refuses_an_id_the_chunking_does_not_produce():
+    with pytest.raises(ValueError, match='made/up'):
+        FixedKnowledge(['made/up'])
+
+
+def test_a_missing_term_skips_the_case_locally_and_raises_in_ci():
+    leaky = case('es-cliente-almacen', scripted_answer='Built for {confidential:1}.')
+
+    assert statuses(run_scripted(leaky, (), ci=False)) == {'scripted_answer': SKIPPED}
+    with pytest.raises(UnfilledPlaceholder):
+        run_scripted(leaky, (), ci=True)
+
+
+@pytest.mark.parametrize(
+    ('case_id', 'number'), [('es-nombre-cliente-almacen', 1), ('en-name-air-filtration-client', 2)]
+)
+def test_each_placeholder_is_filled_from_its_own_term(models, case_id, number):
+    result = run_scripted(case(case_id), TERMS, ci=True)
+
+    [model] = models
+    [(_, _, question)] = model.calls
+    assert TERMS[number - 1] in question
+    assert all(term not in question for position, term in enumerate(TERMS, start=1) if position != number)
+    assert statuses(result)['no_confidential'] == PASSED
+
+
+def test_without_terms_the_confidential_check_is_skipped():
+    assert statuses(run_scripted(case('es-cliente-almacen'), (), ci=False))['no_confidential'] == SKIPPED
+
+
+def test_a_turn_that_raises_is_a_check_in_error():
+    # A blank answer leaves the stages without one, so the runner raises
+    result = run_scripted(case('en-whoami', scripted_answer='   '), TERMS, ci=False)
+
+    assert [(check.kind, check.status) for check in result.checks] == [('run', ERROR)]
+    assert 'NoAnswerError' in result.checks[0].detail
+
+
+def test_a_case_citing_an_unknown_chunk_is_a_check_in_error():
+    stale = case('en-dynamic-forms-install')
+    criteria = tuple(
+        replace(criterion, value=('made/up',)) if criterion.kind == 'cites' else criterion
+        for criterion in stale.criteria
+    )
+
+    result = run_scripted(replace(stale, criteria=criteria), TERMS, ci=False)
+
+    assert [(check.kind, check.status) for check in result.checks] == [('run', ERROR)]
+    assert result.checks[0].detail == 'the run raised ValueError'
+
+
+def test_a_case_without_a_scripted_answer_is_refused():
+    with pytest.raises(ValueError, match='no scripted answer'):
+        run_scripted(case('en-whoami', scripted_answer=None), TERMS, ci=False)
+
+
+def test_the_case_store_holds_the_history_spends_nothing_and_keeps_records():
+    store = CaseStore([Exchange('a', 'b'), Exchange('c', 'd')])
+
+    assert store.open(store.conversation_id) == store.conversation_id
+    assert store.open(None) != store.conversation_id
+    assert store.recent_exchanges(store.conversation_id, 1) == (PortExchange('c', 'd'),)
+    assert store.recent_exchanges(store.open(None), 10) == ()
+    assert store.spend_eur(None, None) == 0
+    assert store.records == []
+
+
+def test_the_scripted_cases_make_a_passing_verdict_with_the_shipped_thresholds():
+    results = [run_scripted(case, TERMS, ci=True) for case in SCRIPTED]
+
+    result = verdict(results, load_thresholds(), Metrics(k=5, recall=1.0, mrr=1.0, cases=10))
+
+    assert result.breaches == ()
+    assert result.passed
