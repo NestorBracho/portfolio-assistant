@@ -125,6 +125,14 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 - **The case format came first, checked before any case is written.** Story 8.1 gives `evals/cases.yaml` a shape that
   fails by name on a malformed case, and a test checks every chunk id a case cites against the chunking, so a case
   cannot quietly point at a section that no longer exists (the lesson of `116ca64` in phase 2). Source: `e8a6476`.
+- **The judge is measured against Nestor before any threshold trusts it.** Story 10.1 exports one run's judged
+  criteria into a YAML file without the judge's verdicts, so Nestor judges blind, then compares his verdicts with the
+  judge's: agreement overall and per category, and every disagreement with both reasons. Two choices kept the figure
+  honest: criteria the judge marked `error` are left out of both sides and counted (an error is neither a pass nor a
+  fail), and the filled file is checked against the report (commit, prompt version, criterion texts) so a review of
+  one run can never be scored against another. The report reader was written before `run_evals` (story 9.2) exists,
+  so its docstring states the subset 9.2 must write: the contract went first, as with the cases in 8.1. Source:
+  `evals/agreement.py`.
 
 ## Open questions for the post
 
