@@ -192,8 +192,9 @@ An answer is a `200`:
   `id`, its `title` (the section's heading path) and, as `url`, the path of the site page it comes from, relative to
   the site (such as `/en/cv/`, never an absolute URL), or `null` when it has none. It is built from the sections
   retrieved for the question, never from the model's text, and it is empty when the answer cites nothing, comes from
-  the always-present core alone, or is a fixed text. A well-formed citation line at the end of the answer is removed
-  from `answer`; a malformed, cut-off or non-final one is left as written and gives no sources.
+  the always-present core alone, or is a fixed text. A citation marker at the end of the answer is always removed
+  from `answer`, even when the model wrote it after the text, left it empty, cut it off or changed its label, and
+  cites only the ids it lists that were retrieved; one that is not at the end is left as written and gives no sources.
 
 Too many questions from one visitor get a `429` with the same shape, a fixed text and `reason` `rate_limited`, plus a
 `Retry-After` header when the wait is known:

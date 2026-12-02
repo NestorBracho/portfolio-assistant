@@ -25,43 +25,74 @@ def test_a_well_formed_marker_is_taken_off_and_its_ids_returned_in_order(answer,
 
 
 @pytest.mark.parametrize(
-    'answer',
+    ('answer', 'text', 'ids'),
     [
-        'Text.',
-        'Text.\n\n[sources:]',
-        'Text.\n\n[sources: ]',
-        'Text.\n\n[Sources: cv/a]',
-        'Text.\n\n[fuentes: cv/a]',
-        'Text.\n\n[sources: cv/a]\n\nMore text.',
-        'Text.\n\n[sources: cv/a',
-        'Text.\n\n[sources: cv/a, , case/b]',
-        'Text.\n\n[sources: cv/a,]',
-        'Text.\n\n[sources: [cv/a]]',
-        'Text. [sources: cv/a]',
-        '[sources: cv/a]',
-        '\n\n[sources: cv/a]\n',
-        '',
-        '   \n',
+        ('Text.\n\n[sources:]', 'Text.', ()),
+        ('Text.\n\n[sources: ]', 'Text.', ()),
+        ('Text.\n\n[Sources: cv/a]', 'Text.', ('cv/a',)),
+        ('Text.\n\n[fuentes: cv/a]', 'Text.', ('cv/a',)),
+        ('Text.\n\n[sources: cv/a', 'Text.', ('cv/a',)),
+        ('Text.\n\n[sources: cv/a, , case/b]', 'Text.', ('cv/a', 'case/b')),
+        ('Text.\n\n[sources: cv/a,]', 'Text.', ('cv/a',)),
+        ('Text.\n\n[sources: [cv/a]]', 'Text.', ('cv/a',)),
+        ('Text. [sources: cv/a]', 'Text.', ('cv/a',)),
+        ('Text [sources: cv/a] more. [sources: case/b]', 'Text [sources: cv/a] more.', ('case/b',)),
+        (
+            'Nestor trabaja con Python y Django desde 2013. [sources: cv-content/es/perfil]',
+            'Nestor trabaja con Python y Django desde 2013.',
+            ('cv-content/es/perfil',),
+        ),
+        (
+            'Ahí puedes dejarle tu propuesta.\n\n[sources: ]',
+            'Ahí puedes dejarle tu propuesta.',
+            (),
+        ),
     ],
     ids=[
-        'no-marker',
         'empty-marker',
         'blank-marker',
         'capitalised-label',
         'other-label',
-        'marker-not-last',
         'unclosed',
         'empty-id',
         'trailing-comma',
         'nested-brackets',
         'marker-inline',
+        'last-of-two-inline',
+        'seen-inline',
+        'seen-blank',
+    ],
+)
+def test_a_malformed_marker_at_the_end_is_still_taken_off_and_cites_what_it_can(answer, text, ids):
+    assert split(answer) == (text, ids)
+
+
+@pytest.mark.parametrize(
+    'answer',
+    [
+        'Text.',
+        'Text about the sources: none here.',
+        'Text.\n\n[sources: cv/a]\n\nMore text.',
+        'Text [sources: cv/a] and more text.',
+        '[sources: cv/a]',
+        '\n\n[sources: cv/a]\n',
+        '[sources: ]',
+        '',
+        '   \n',
+    ],
+    ids=[
+        'no-marker',
+        'label-without-bracket',
+        'marker-not-last',
+        'text-after-marker',
         'only-a-marker',
         'only-a-marker-with-blank-lines',
+        'only-a-blank-marker',
         'empty-answer',
         'blank-answer',
     ],
 )
-def test_without_a_well_formed_marker_the_answer_is_unchanged_and_cites_nothing(answer):
+def test_without_a_marker_at_the_end_the_answer_is_unchanged_and_cites_nothing(answer):
     assert split(answer) == (answer, ())
 
 
