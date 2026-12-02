@@ -15,3 +15,10 @@ def cache(settings):
     caches['default'].clear()
     yield caches['default']
     caches['default'].clear()
+
+
+@pytest.fixture(autouse=True)
+def blog_feeds_off(settings):
+    """No test reaches the blog's real feeds: both are off unless a test points them at a fake one."""
+    settings.BLOG_FEED_URL_ES = ''
+    settings.BLOG_FEED_URL_EN = ''

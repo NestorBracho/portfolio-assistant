@@ -158,6 +158,7 @@ commit and reaches the host with a deploy (or a rollback), never by editing a fi
 
 | Job           | When          | What it does                                                                                 |
 |---------------|---------------|----------------------------------------------------------------------------------------------|
+| `ingest_knowledge --quiet` | 02:15 every day | Brings the knowledge index in line with `knowledge/` and the blog's RSS feeds, so a post published that day is in the index by morning without a deploy (FR15, [ADR 8](adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md)). A night with no new post embeds nothing |
 | `purge_texts` | 02:45 every day | Empties the question and answer of every message created more than 90 days ago (FR7, AD-9). The row, its metrics and its conversation stay |
 | `backup`      | 03:15 every day | Dumps the database to S3, kept 14 days, and pings Healthchecks.io only on success (FR8): [backups runbook](runbook-backups.md) |
 | `restore_check` | 05:00 Sundays | Restores the latest backup into a throwaway database, checks the migrations, conversation and message tables hold rows, drops it, and only then pings the restore heartbeat (FR8, AD-13). Its log lines, failures and the real restore are in the [restore runbook](runbook-restore.md) |
@@ -180,7 +181,18 @@ each command's own line passed through as it is. A run of `purge_texts` logs one
 with `emptied` (how many messages lost their texts in that run, 0 when nothing was due) and `cutoff` (messages created
 before it were purged). It never holds a text or an id.
 
-If a run fails on the database, it logs one line, `"message": "texts not purged"`, with `error_kind` (the error's
+A run of `ingest_knowledge --quiet` logs one line, `"event": "knowledge_ingested"`, with `added`, `changed`, `removed`,
+`unchanged`, `tokens` (embedded in that run), `index_version` and `feeds_failed` (the languages whose feed failed),
+beside httpx2's own `HTTP Request` lines for the feeds and, when something changed, Voyage. A feed that failed adds
+one line `"event": "blog_feed_failed"` with `language` and `error_kind` (`timeout`, `connection`, `http_status`,
+`too_large`, `malformed` or `empty`): that language kept the posts already indexed and the job still succeeded, so a
+single night is nothing to act on. Several nights in a row mean the blog's feed is down or changed shape: open it
+(`BLOG_FEED_URL_ES` or `_EN`, by default `https://nestorbracho.com/<lang>/feed.xml`) and see
+`python manage.py ingest_knowledge --dry-run`, which lists the posts it reads or the feed's failure. The job fails, with
+exit status 1, only as a deploy's ingestion does: no `VOYAGE_API_KEY`, a failed embedding, a `knowledge/` problem or
+another ingestion holding the lock; the [deploy runbook](runbook-deploy.md#6-troubleshooting) says what each means.
+
+If a run of `purge_texts` fails on the database, it logs one line, `"message": "texts not purged"`, with `error_kind` (the error's
 class, never its message) and exits with status 1: read `error_kind`, and once the database is back, run it by hand
 (below). A night the `cron` container was down is caught up by the next night's run, so a text outlives its 90 days
 by at most about a day. Emptied texts leave old row versions behind in PostgreSQL until autovacuum reclaims them on

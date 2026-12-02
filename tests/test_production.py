@@ -348,9 +348,12 @@ def _crontab_jobs():
     return [line for line in lines if line.strip() and not line.lstrip().startswith('#')]
 
 
-def test_the_crontab_purges_texts_first_at_0245_utc():
+def test_the_crontab_ingests_at_0215_then_purges_texts_at_0245_utc():
     jobs = _crontab_jobs()
-    assert jobs[0] == '45 2 * * * python manage.py purge_texts'
+    assert jobs[:2] == [
+        '15 2 * * * python manage.py ingest_knowledge --quiet',
+        '45 2 * * * python manage.py purge_texts',
+    ]
     assert 'UTC' in (DEPLOY / 'crontab').read_text(encoding='utf-8')
 
 

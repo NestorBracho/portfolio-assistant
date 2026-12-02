@@ -5,6 +5,10 @@
 #
 # min hour day month weekday  command
 
+# FR15, ADR 8: bring the index in line with knowledge/ and the blog's RSS feeds, so a post published today is known
+# tonight; an unchanged night embeds nothing, and a feed that fails keeps its posts and never fails the job
+15 2 * * * python manage.py ingest_knowledge --quiet
+
 # FR7, AD-9: empty the question and answer of messages older than 90 days, before the night's backup
 45 2 * * * python manage.py purge_texts
 

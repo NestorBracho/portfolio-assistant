@@ -195,6 +195,11 @@ if EMBEDDING_MODEL in (ANTHROPIC_MODEL_CHEAP, ANTHROPIC_MODEL_STRONG):
 EMBEDDING_PRICE_USD_PER_MTOK = _decimal('EMBEDDING_PRICE_USD_PER_MTOK', '0.06', positive=True)
 # How many sections of knowledge/ each question retrieves (ADR 8, "k, as measured")
 RETRIEVAL_K = _positive_int('RETRIEVAL_K', '5')
+# The blog's RSS feeds, one per language, that `ingest_knowledge` indexes beside knowledge/ (ADR 8). Empty turns that
+# language off: its posts leave the index on the next run. A feed that fails keeps the posts already indexed
+BLOG_FEED_URL_ES = env.str('BLOG_FEED_URL_ES', default='https://nestorbracho.com/es/feed.xml').strip()
+BLOG_FEED_URL_EN = env.str('BLOG_FEED_URL_EN', default='https://nestorbracho.com/en/feed.xml').strip()
+BLOG_FEED_TIMEOUT_SECONDS = _positive_int('BLOG_FEED_TIMEOUT_SECONDS', '5')
 
 MODEL_PRICES = Prices(
     per_model={

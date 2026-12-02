@@ -80,9 +80,42 @@ knowledge was degraded.
 - Every message records the index version beside the prompt version, so phase 2's comparisons know which base answered.
 - Editing any indexed file changes the index version on the next deploy. Editing the core still needs a prompt version
   bump, as ADR 7 requires, since the core is part of the prompt.
-- Ingestion does not count against the spending cap. It is bounded and printed by the command, and at today's size it
-  sits inside the free allowance.
+- Ingestion does not count against the spending cap, the blog's posts included (below). It is bounded and printed by
+  the command, and at today's size it sits inside the free allowance.
 - Retrieval adds one network call per turn. Its latency is measured against phase 1's offline run, on the same questions.
+
+## The blog's posts, from its RSS feeds
+
+Added on 2026-12-02. The core and the profile said the blog had two posts from June 2025; it has more and keeps
+growing, so Clio denied posts that existed. The blog lives in another repository (`blogweb`), and copying each post
+into `knowledge/` would go stale the day the next one is published.
+
+**Decision.** `ingest_knowledge` also reads the blog's two RSS 2.0 feeds, `/es/feed.xml` and `/en/feed.xml` (the latest
+20 posts of each; the URLs and a 5-second timeout are `BLOG_FEED_*` settings). Each item becomes one chunk,
+`blog/<lang>/<slug>`, whose text is the post's title, date, one-sentence summary and link, and whose URL is the post's
+link, so an answer that cites it carries the post in `sources`. Post bodies are never fetched: the summary says what a
+post is about, and the visitor follows the link to read it. The posts go through the same `sync` as `knowledge/`:
+idempotent by hash, a post that left the feed is deleted, and the index version covers them. The core and the profile
+no longer count posts; they point to `/es/blog/` and `/en/blog/`.
+
+This is the first knowledge that does not live in this repository. The index is refreshed on every deploy and nightly
+by the `cron` service (`deploy/crontab`, 02:15 UTC), so a post published today is known by the next morning without a
+deploy. The index follows the feeds, not the blog's archive: once a language has more than 20 posts, the oldest leave
+its feed and so the index, and Clio no longer finds them. Knowing every post would need another source, such as a
+full-archive feed or sitemap.
+
+**Failure.** A feed is taken whole or not at all. Unreachable, a timeout, a status other than 2xx, over 1 MB, not RSS,
+an item missing a field or with a link off the `https://<host>/<lang>/post/<slug>` pattern, or no item at all: that
+language keeps the posts already indexed, one JSON line `blog_feed_failed` records the language and the error's kind
+(never a message or a body), and the run goes on. The other language still refreshes, and a feed problem never writes
+or deletes a chunk of `knowledge/`, nor fails a deploy or the night's job. An empty feed URL turns that language off and
+removes its posts.
+
+**Cost.** A new post is about 100 tokens to embed, an edited one the same, and a night with no new post embeds nothing.
+Like the rest of the ingestion, this stays outside the spending cap (AD-7). It is bounded: a feed carries its latest 20
+posts, and one with more than 50 items, a title over 300 characters or a summary over 1,000 (after collapsing
+whitespace) is rejected whole as `malformed`, so a run embeds at most 100 short texts, each well within Voyage's input
+limit. It sits inside Voyage's free allowance.
 
 ## *k*, as measured
 
