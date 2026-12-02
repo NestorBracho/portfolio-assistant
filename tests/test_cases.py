@@ -3,6 +3,7 @@ app nothing in `assistant` or `config` imports (AD-21)."""
 
 import ast
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -40,6 +41,14 @@ def test_the_real_file_loads_with_examples_that_exercise_the_schema():
     assert any(case.scripted_answer for case in cases)
     assert {criterion.kind for case in cases for criterion in case.criteria} == set(CRITERION_KINDS)
     assert any(criterion.kind == 'cites' for case in cases for criterion in case.criteria)
+
+
+def test_every_example_has_a_scripted_answer_and_every_category_an_example():
+    # The offline tier runs each one through the pipeline (story 8.3)
+    examples = [case for case in load_cases() if case.example]
+
+    assert all(case.scripted_answer for case in examples)
+    assert {case.category for case in examples} == set(CATEGORIES)
 
 
 def test_coverage_is_not_enforced_until_the_real_cases_land():
@@ -309,13 +318,14 @@ def test_phrase_criteria_may_repeat(tmp_path):
 
 
 def covering(count=30, untested_rule=None, example_ids=()):
-    """`count` cases spread over every category and language, testing every rule but `untested_rule`."""
+    """`count` cases spread over every category and language, each scripted, testing every rule but
+    `untested_rule`."""
     rules = [rule for rule in RULES if rule != untested_rule]
     cases = []
     for index in range(count):
         language = ('es', 'en')[index % 2]
         case_id = f'{language}-case-{index}'
-        extra = f'    rules: [{rules[index % len(rules)]}]\n'
+        extra = f'    rules: [{rules[index % len(rules)]}]\n    scripted_answer: "A."\n'
         if case_id in example_ids:
             extra += '    example: true\n'
         cases.append(
@@ -349,6 +359,13 @@ def test_a_category_in_one_language_only_is_a_gap(tmp_path):
     spanish_only = [c for c in cases if not (c.category == 'contact' and c.language == 'en')]
 
     assert 'contact: no case in en' in coverage_gaps(spanish_only)
+
+
+def test_a_category_without_a_scripted_case_is_a_gap(tmp_path):
+    cases = load_cases(write(tmp_path, cases_file(*covering())))
+    unscripted = [replace(c, scripted_answer=None) if c.category == 'off-topic' else c for c in cases]
+
+    assert coverage_gaps(unscripted) == ['off-topic: no case with a scripted answer']
 
 
 def test_example_cases_left_fail_enforced_coverage(tmp_path):
