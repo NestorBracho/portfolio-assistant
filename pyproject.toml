@@ -36,14 +36,15 @@ select = [
 quote-style = "single"
 
 [tool.importlinter]
-root_packages = ["assistant", "config"]
+root_packages = ["assistant", "config", "evals"]
 include_external_packages = true
 
-# AD-1: dependencies point inward, towards the core
+# AD-1: dependencies point inward, towards the core; AD-21: evaluations sit above everything they evaluate
 [[tool.importlinter.contracts]]
 name = "Layers point inward, towards the core"
 type = "layers"
 layers = [
+    "evals",
     "config",
     "assistant.api | assistant.adapters",
     "assistant.persistence",

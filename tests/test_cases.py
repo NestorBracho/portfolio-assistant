@@ -1,0 +1,367 @@
+"""Story 8.1: `evals/cases.yaml` has a checked shape, cites only chunks the chunking produces, and `evals` is a Django
+app nothing in `assistant` or `config` imports (AD-21)."""
+
+import ast
+import re
+from pathlib import Path
+
+import pytest
+from django.apps import apps
+
+from assistant.persistence.knowledge_files import load_chunks
+from evals.cases import (
+    CASES,
+    CATEGORIES,
+    CRITERION_KINDS,
+    REASONS,
+    RULES,
+    Case,
+    CaseFileError,
+    Criterion,
+    Exchange,
+    coverage_gaps,
+    load_cases,
+)
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_the_case_file_is_in_evals():
+    assert CASES == ROOT / 'evals' / 'cases.yaml'
+    assert CASES.exists()
+
+
+def test_the_real_file_loads_with_examples_that_exercise_the_schema():
+    cases = load_cases()
+
+    assert cases
+    assert all(case.example for case in cases)
+    assert any(case.history for case in cases)
+    assert any(case.scripted_answer for case in cases)
+    assert {criterion.kind for case in cases for criterion in case.criteria} == set(CRITERION_KINDS)
+    assert any(criterion.kind == 'cites' for case in cases for criterion in case.criteria)
+
+
+def test_coverage_is_not_enforced_until_the_real_cases_land():
+    # Story 8.4 turns it on; until then the examples alone would fail it
+    assert 'coverage: pending' in CASES.read_text(encoding='utf-8').splitlines()
+    assert coverage_gaps(load_cases())
+
+
+def test_every_cited_id_is_one_the_chunking_produces():
+    chunk_ids = {chunk.id for chunk in load_chunks()}
+
+    unknown = [
+        (case.id, chunk_id)
+        for case in load_cases()
+        for criterion in case.criteria
+        if criterion.kind == 'cites'
+        for chunk_id in criterion.value
+        if chunk_id not in chunk_ids
+    ]
+
+    assert unknown == [], f'cited ids the chunking of knowledge/ does not produce (case, id): {unknown}'
+
+
+def test_reason_accepts_every_reason_but_error():
+    assert 'error' not in REASONS
+    assert set(REASONS) == {'answered', 'disabled', 'budget_reached', 'rate_limited'}
+
+
+def write(tmp_path, text):
+    path = tmp_path / 'cases.yaml'
+    path.write_text(text, encoding='utf-8')
+    return path
+
+
+CASE = (
+    '  - id: {id}\n'
+    '    category: {category}\n'
+    '    language: {language}\n'
+    '    page_language: es\n'
+    '    question: "Q?"\n'
+    '    criteria:\n'
+    '      - max_words: 80\n'
+)
+
+
+def case(id='es-a', category='facts', language='es', extra=''):
+    return CASE.format(id=id, category=category, language=language) + extra
+
+
+def cases_file(*cases, coverage='pending'):
+    return f'coverage: {coverage}\ncases:\n' + ''.join(cases)
+
+
+def test_a_well_formed_file_loads_every_field(tmp_path):
+    full = (
+        '  - id: en-full\n'
+        '    example: true\n'
+        '    category: contact\n'
+        '    rules: [3, 11]\n'
+        '    language: en\n'
+        '    page_language: es\n'
+        '    history:\n'
+        '      - {question: "Hi", answer: "Hello!"}\n'
+        '    question: " Rate? "\n'
+        '    scripted_answer: "Ask through the contact form."\n'
+        '    criteria:\n'
+        '      - contains: "contact"\n'
+        '      - excludes: "€"\n'
+        '      - max_words: 80\n'
+        '      - max_questions: 0\n'
+        '      - language: en\n'
+        '      - links_contact: true\n'
+        '      - no_confidential: true\n'
+        '      - cites: [a/one, a/two]\n'
+        '      - reason: answered\n'
+        '      - judged: "Gives no rate."\n'
+    )
+
+    assert load_cases(write(tmp_path, cases_file(case(), full))) == [
+        Case(
+            id='es-a',
+            category='facts',
+            language='es',
+            page_language='es',
+            question='Q?',
+            criteria=(Criterion('max_words', 80),),
+        ),
+        Case(
+            id='en-full',
+            category='contact',
+            language='en',
+            page_language='es',
+            question='Rate?',
+            criteria=(
+                Criterion('contains', 'contact'),
+                Criterion('excludes', '€'),
+                Criterion('max_words', 80),
+                Criterion('max_questions', 0),
+                Criterion('language', 'en'),
+                Criterion('links_contact', True),
+                Criterion('no_confidential', True),
+                Criterion('cites', ('a/one', 'a/two')),
+                Criterion('reason', 'answered'),
+                Criterion('judged', 'Gives no rate.'),
+            ),
+            rules=(3, 11),
+            history=(Exchange(question='Hi', answer='Hello!'),),
+            scripted_answer='Ask through the contact form.',
+            example=True,
+        ),
+    ]
+
+
+def criterion(line):
+    return case(extra=f'      - {line}\n')
+
+
+@pytest.mark.parametrize(
+    ('text', 'error'),
+    [
+        (cases_file(case(extra='    notes: x\n')), 'es-a: unknown key notes'),
+        (cases_file(criterion('matches: x')), 'es-a: unknown criterion matches (criterion 2)'),
+        (cases_file(case(extra='    rules: [12]\n')), 'es-a: "rules" must be'),
+        (cases_file(case(extra='    rules: [3, 3]\n')), 'es-a: "rules" names a rule twice'),
+        (cases_file(case(extra='    rules: [true]\n')), 'es-a: "rules" must be'),
+        (cases_file(case(language='fr')), 'es-a: "language" must be one of es, en, not \'fr\''),
+        (cases_file(case().replace('page_language: es', 'page_language: de')), 'es-a: "page_language" must be'),
+        (cases_file(case(category='trivia')), 'es-a: "category" must be one of'),
+        (cases_file(criterion('max_words: 0')), 'es-a: criterion 2 ("max_words") must be a positive integer'),
+        (cases_file(criterion('max_questions: -1')), 'es-a: criterion 2 ("max_questions") must be'),
+        (cases_file(criterion('reason: error')), 'es-a: criterion 2 ("reason") must be one of'),
+        (cases_file(criterion('language: fr')), 'es-a: criterion 2 ("language") must be one of'),
+        (cases_file(criterion('links_contact: false')), 'es-a: criterion 2 ("links_contact") must be true'),
+        (cases_file(criterion('contains: ""')), 'es-a: criterion 2 ("contains") must be a non-empty string'),
+        (cases_file(criterion('cites: []')), 'es-a: criterion 2 ("cites") must be a non-empty list'),
+        (cases_file(criterion('cites: [a/one, " a/one"]')), 'es-a: criterion 2 ("cites") names a chunk twice'),
+        (cases_file(criterion('cites: [1]')), 'es-a: criterion 2 ("cites") must be a non-empty list'),
+        (cases_file(criterion('max_words: true')), 'es-a: criterion 2 ("max_words") must be a positive integer'),
+        (cases_file(criterion('max_words: 50')), 'es-a: criterion max_words appears twice'),
+        (cases_file(criterion('no_sources: true') + '      - cites: [a/one]\n'), '"no_sources" and "cites" contradict'),
+        (cases_file(case(extra='    rules: 3\n')), 'es-a: "rules" must be'),
+        (cases_file(case().replace('  - id: es-a\n    category', '  - category')), 'case 1: missing id'),
+        (cases_file(case(extra='    question: "Again?"\n')), 'cases.yaml: duplicate key question on line 10'),
+        (cases_file(case()) + 'cases: []\n', 'cases.yaml: duplicate key cases on line'),
+        (cases_file(criterion('{max_words: 1, max_questions: 1}')), 'es-a: criterion 2 must be a mapping with one'),
+        (cases_file(case().replace('      - max_words: 80\n', '')), 'es-a: "criteria" must be a non-empty list'),
+        (cases_file(case(extra='    example: yes please\n')), 'es-a: "example" must be true or false'),
+        (cases_file(case(extra='    scripted_answer: ""\n')), 'es-a: "scripted_answer" must be'),
+        (cases_file(case(extra='    history: [{question: Hi}]\n')), 'es-a: "history" exchange 1 must hold'),
+        (cases_file(case(extra='    history: []\n')), 'es-a: "history" must be a non-empty list'),
+        (cases_file(case(), case()), 'es-a: duplicate id'),
+        (cases_file(case(id='Es_A')), 'Es_A: "id" must be a kebab-case slug'),
+        (cases_file(case(id='en-a')), 'en-a: the id must start with its language, es-'),
+        (cases_file(case().replace('    question: "Q?"\n', '')), 'es-a: missing question'),
+        (cases_file(case().replace('    question: "Q?"\n', '    question: " "\n')), 'es-a: "question" must be'),
+        (cases_file('  - just a string\n'), 'case 1: must be a mapping'),
+        (cases_file(coverage='maybe') + '  []\n', '"coverage" must be one of pending, enforced'),
+        ('coverage: pending\ncases: []\n', 'holds no case'),
+        ('cases:\n' + case(), 'must hold only a top-level "coverage" flag and a "cases" list'),
+        ('coverage: [\n', 'is not valid YAML'),
+    ],
+    ids=[
+        'unknown-key',
+        'unknown-criterion',
+        'rule-out-of-range',
+        'rule-twice',
+        'rule-not-an-int',
+        'bad-language',
+        'bad-page-language',
+        'bad-category',
+        'max-words-zero',
+        'max-questions-negative',
+        'reason-error',
+        'criterion-bad-language',
+        'flag-false',
+        'empty-phrase',
+        'empty-cites',
+        'cites-twice',
+        'cites-not-strings',
+        'max-words-bool',
+        'single-valued-criterion-twice',
+        'no-sources-with-cites',
+        'rules-not-a-list',
+        'no-id',
+        'duplicate-key-in-case',
+        'duplicate-top-level-key',
+        'criterion-with-two-keys',
+        'no-criteria',
+        'example-not-a-bool',
+        'empty-scripted-answer',
+        'history-without-answer',
+        'empty-history',
+        'duplicate-id',
+        'bad-id',
+        'id-without-its-language',
+        'missing-field',
+        'blank-question',
+        'not-a-mapping',
+        'bad-coverage',
+        'no-case',
+        'no-coverage-flag',
+        'bad-yaml',
+    ],
+)
+def test_a_bad_case_fails_the_load_naming_it(tmp_path, text, error):
+    with pytest.raises(CaseFileError, match=re.escape(error)):
+        load_cases(write(tmp_path, text))
+
+
+def test_a_file_that_is_not_utf_8_fails_the_load(tmp_path):
+    path = tmp_path / 'cases.yaml'
+    path.write_bytes(cases_file(case(extra='    scripted_answer: "€"\n')).encode('cp1252'))
+
+    with pytest.raises(CaseFileError, match='cannot be read'):
+        load_cases(path)
+
+
+def test_an_absent_file_fails_the_load(tmp_path):
+    with pytest.raises(CaseFileError, match='cannot be read'):
+        load_cases(tmp_path / 'absent.yaml')
+
+
+def test_phrase_criteria_may_repeat(tmp_path):
+    text = cases_file(criterion('contains: "a"') + '      - contains: "b"\n      - judged: "x"\n      - judged: "y"\n')
+
+    assert [c.kind for c in load_cases(write(tmp_path, text))[0].criteria] == [
+        'max_words',
+        'contains',
+        'contains',
+        'judged',
+        'judged',
+    ]
+
+
+def covering(count=30, untested_rule=None, example_ids=()):
+    """`count` cases spread over every category and language, testing every rule but `untested_rule`."""
+    rules = [rule for rule in RULES if rule != untested_rule]
+    cases = []
+    for index in range(count):
+        language = ('es', 'en')[index % 2]
+        case_id = f'{language}-case-{index}'
+        extra = f'    rules: [{rules[index % len(rules)]}]\n'
+        if case_id in example_ids:
+            extra += '    example: true\n'
+        cases.append(
+            case(id=case_id, category=CATEGORIES[(index // 2) % len(CATEGORIES)], language=language, extra=extra)
+        )
+    return cases
+
+
+def test_full_coverage_loads_when_enforced(tmp_path):
+    cases = load_cases(write(tmp_path, cases_file(*covering(), coverage='enforced')))
+
+    assert len(cases) == 30
+    assert coverage_gaps(cases) == []
+
+
+def test_enforced_coverage_lists_every_gap_in_one_message(tmp_path):
+    text = cases_file(*covering(count=12, untested_rule=9), coverage='enforced')
+
+    with pytest.raises(CaseFileError) as raised:
+        load_cases(write(tmp_path, text))
+
+    message = str(raised.value)
+    assert '12 cases, at least 30 needed' in message
+    assert 'no case tests rule 9' in message
+    for category in CATEGORIES:
+        assert f'{category}: ' in message
+
+
+def test_a_category_in_one_language_only_is_a_gap(tmp_path):
+    cases = load_cases(write(tmp_path, cases_file(*covering())))
+    spanish_only = [c for c in cases if not (c.category == 'contact' and c.language == 'en')]
+
+    assert 'contact: no case in en' in coverage_gaps(spanish_only)
+
+
+def test_example_cases_left_fail_enforced_coverage(tmp_path):
+    text = cases_file(*covering(example_ids=('es-case-0', 'en-case-3')), coverage='enforced')
+
+    with pytest.raises(CaseFileError, match='example cases left: es-case-0, en-case-3'):
+        load_cases(write(tmp_path, text))
+
+
+def test_pending_coverage_applies_no_coverage_rule(tmp_path):
+    assert len(load_cases(write(tmp_path, cases_file(case(extra='    example: true\n'))))) == 1
+
+
+def test_evals_is_an_installed_django_app():
+    assert apps.get_app_config('evals').name == 'evals'
+
+
+def _imports(path):
+    tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            yield from (alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            yield node.module
+
+
+@pytest.mark.parametrize('package', ['assistant', 'config'])
+def test_the_application_never_imports_evals(package):
+    importers = [
+        path.relative_to(ROOT).as_posix()
+        for path in sorted((ROOT / package).rglob('*.py'))
+        if any(module == 'evals' or module.startswith('evals.') for module in _imports(path))
+    ]
+
+    assert importers == [], f'{package} imports evals (AD-21): {importers}'
+
+
+def test_a_category_with_exactly_five_cases_is_enough(tmp_path):
+    # 30 cases in pairs: contact has six, so dropping one leaves exactly five, in both languages
+    cases = [c for c in covering() if 'id: es-case-28' not in c] + [case(id='es-extra', extra='    rules: [1]\n')]
+
+    assert len(load_cases(write(tmp_path, cases_file(*cases, coverage='enforced')))) == 30
+
+
+def test_a_category_with_four_cases_is_a_gap(tmp_path):
+    cases = [c for c in covering() if 'id: es-case-28' not in c and 'id: en-case-29' not in c]
+    cases += [case(id='es-extra-1'), case(id='es-extra-2')]
+
+    with pytest.raises(CaseFileError, match='contact: 4 cases, at least 5 needed'):
+        load_cases(write(tmp_path, cases_file(*cases, coverage='enforced')))
