@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     'rest_framework',
     'corsheaders',
     'assistant.persistence',
+    'evals',
 ]
 
 # The access log and no-store wrap everything else, preflight answers and Django's error responses included, and
