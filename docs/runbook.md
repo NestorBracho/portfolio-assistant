@@ -220,3 +220,36 @@ The baseline report (story 4.1) is read-only and is run the same way, with a ran
 Write the management command in `assistant/persistence/management/commands/`, then append one line to
 `deploy/crontab`. The image build runs `supercronic -test deploy/crontab`, so a line supercronic can't parse fails
 the build, not the night. Keep the command's output to JSON lines with no visitor text, like `purge_texts`.
+
+## Measuring the judge's agreement
+
+Before story 10.2 sets any threshold, Nestor judges one run's judged criteria himself and the agreement with the
+judge is measured (FR36, story 10.1). Both commands work on files only: they call no provider, touch no database and
+mask every text with `CONFIDENTIAL_TERMS` (AD-24), so set the same terms as the run. They read the report
+`run_evals` writes (the subset documented at the top of `evals/agreement.py`).
+
+1. Export the run's judged criteria, without the judge's verdicts:
+
+   ```sh
+   python manage.py export_judge_review report.json evals/judge-review-<short sha>.yaml
+   ```
+
+   It refuses to overwrite an existing file. Criteria the judge marked `error` are left out, and their count is
+   printed: an error is neither a pass nor a fail, so it cannot count either way.
+2. Fill the file blind: do not open the report or the judge's output before it is filled. Set every `verdict` to
+   `pass` or `fail` and, optionally, a one-line `reason`, quoted (`"..."`), since YAML reads an unquoted `no`, `yes`
+   or date as something other than text. `[confidential]` in a text stands for a confidential term the original text
+   held. Change nothing else; the case ids, indexes and criterion texts are checked against the report.
+3. Compare:
+
+   ```sh
+   python manage.py compare_judge_review report.json evals/judge-review-<short sha>.yaml
+   ```
+
+   It prints the agreement overall and per category and each disagreement with both verdicts and reasons. A file that
+   no longer matches the report, or an empty or unknown verdict, fails with exit 1 and every problem listed.
+
+The filled file holds only synthetic questions and masked answers, so it can be committed under `evals/`, named
+after the run's commit; if Nestor prefers to keep it out of the repository, only the figures are recorded. Under 90 %
+the command prints a warning: rewrite the criteria or the judge's instructions in a pull request of their own, run the
+live tier again and measure the agreement again before story 10.2 sets thresholds, recording each round.
