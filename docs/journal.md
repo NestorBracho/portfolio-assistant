@@ -1,0 +1,136 @@
+# Journal: what building Clio taught
+
+The raw material for the case study and the blog post (phase 7 in the [brief](brief.md#5-fases)). The ADRs record what
+was decided and why; the PRDs and epics, what each phase delivers. This file records what those leave out: what went
+wrong, what surprised, what was redone, and the figures worth quoting, while they are still fresh.
+
+**How to add to it.** One section per phase, closed when the phase closes, and entries added as they happen. Each entry
+is a short paragraph: what happened, what it taught, and a source (a commit, an ADR, a PR) so the post can link it.
+The content rules of the [brief](brief.md#3-restricciones-de-contenido-obligatorias) apply: no visitor text, no
+personal data, no client named that the log keeps anonymous. Figures go here only when a record in `docs/` holds them.
+
+## At a glance
+
+| Date (2026)    | Milestone                                                                              |
+|----------------|----------------------------------------------------------------------------------------|
+| 25 Nov         | Repository, brief and knowledge base; ADRs 1 to 5 the same day                          |
+| 26 Nov         | CI with ruff and a gitleaks scan of the whole history, MIT license                     |
+| 30 Nov         | Phase 1 PRD, architecture (ADR 6, the spine), 20 stories, and all four phase 1 epics built |
+| 30 Nov         | Phase 2 (retrieval) planned: PRD, ADR 8, epics 5 to 7                                  |
+| 1 Dec          | Phase 3 (evaluations) planned; phase 2 built (stories 5.1 to 7.2); *k* measured        |
+| 1 Dec          | Phase 1's baseline moves offline: phase 1 is never deployed                            |
+| 2 Dec          | The blog's posts indexed from its RSS feeds; the citation marker stops leaking         |
+| 2 Dec          | Both phases run offline on 31 questions and the phase 2 results recorded; phase 3 starts (story 8.1) |
+
+## Before the code: the decisions first
+
+- **The specification went first, and it made the building fast.** The brief and five ADRs came first (25 November);
+  the PRD, the architecture spine and the twenty stories of phase 1 were then written and built on 30 November. The
+  stories could go that fast, several of them in parallel sessions, because the spine had already fixed what they
+  share: the fields of a turn and who writes each one, the closed set
+  of reasons a turn ends with, who owns the cost. Sources: `1ef8484`, [ADR 6](adr/0006-a-hexagonal-core-with-a-pipeline-of-stages.md),
+  [the spine](architecture-spine.md).
+- **Contracts settled in a story's text, before its code, unblock parallel work.** Story 1.2 was amended to declare
+  the prompt version and hash on the turn so that 1.5 (the model) and 1.6 (the database) could be built at the same
+  time against the same field names. Story 3.3 (restores) was built before 3.2 (backups) merged, through two lazy
+  wrappers swapped for plain imports afterwards, with tests pinning that the names are 3.2's own.
+- **Security from the first commit, not the last.** gitleaks scans the whole history on every push, the logs never
+  hold visitor text or IP addresses, rate-limit keys hold a keyed hash of the IP, and texts are emptied after 90 days.
+  Retrofitting any of these to a public repository would have meant rewriting history.
+
+## Phase 1: Clio answers from the log
+
+- **A cost that is unknown must not count as zero.** A message whose model had no configured price was saved with a
+  null cost, so the monthly sum that enforces the 10 EUR cap would have read it as free and stopped late. The decision:
+  such tokens count at the highest configured price, and an unpriced model in use stops the startup. Sources: story
+  2.2, [ADR 2](adr/0002-a-monthly-spending-cap.md).
+- **The framework's default was not safe under concurrency.** Django REST Framework's `SimpleRateThrottle` reads,
+  modifies and writes the counter, so parallel requests from one IP could all get through. The throttle was rewritten
+  with fixed windows and Redis's atomic `add`/`incr`, a refused request costs nothing, and a Redis outage fails open.
+  Source: story 2.3.
+- **Make the prompt impossible to change silently.** Clio's system prompt and the log it embeds are hashed, and a
+  committed version-to-hash record fails CI when either changes without a version bump. Every message stores the
+  version that answered it, so later comparisons know which prompt they measure (clio-v1 to clio-v4 so far). Source:
+  [ADR 7](adr/0007-claude-haiku-and-the-system-prompt.md).
+- **A list of what was deliberately left for later keeps the stories small.** Each story's review left its loose ends
+  in a deferred-work list with the story that should close them: the JSON format of gunicorn's own log lines, the
+  healthcheck, the production hardening settings, the order of the nightly purge and backup. Most were closed by the
+  story they were assigned to.
+- **Production was postponed, and CI had to know.** With the host and AWS left for the end of the project, every push
+  to `main` failed at the deploy job. The automatic deploy now waits for a repository variable, while the image is
+  still built, smoke-deployed on the runner and pushed on every merge. Source: `7ad0180`.
+- **Small slips that slip into AI-written diffs.** A stray `uv.lock` arrived in a story that did not need it
+  (`2f69eb5`), and the admin rendered without CSS because gunicorn serves no static files (`d36e2ee`). Neither broke
+  anything; both are the kind of thing a human review of each diff catches.
+
+## Phase 2: retrieval
+
+- **Duplicated knowledge crowds out retrieval.** After the log was cut to a short core that goes in every prompt,
+  `profile.md` still repeated four of its sections word for word, and those copies took up to three of the five
+  retrieved slots, answering what the core had already said. An `exclude:` rule took them out of the index while
+  keeping the file whole. Sources: `e101522`, PR #36.
+- **The evaluation set has to follow the knowledge base.** Six retrieval cases expected sections that were no longer
+  indexed. Marking them unanswerable would have been wrong (Clio answers them, from the core), so they were removed.
+  An eval set is not fixed once written: it changes whenever what it measures changes. Source: `116ca64`.
+- **A perfect score can mean the set is too easy.** On the final index, recall and MRR are 1.000 at *k* = 3, 5 and 8:
+  the set cannot tell the three apart, so *k* stays 5 for margin, not because the data chose it. Before the
+  duplicates were removed, two cases ranked 2nd and 3rd (MRR 0.961). Source: [ADR 8](adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md#k-as-measured).
+- **A similarity threshold cannot tell "not in the knowledge base" apart.** Unanswerable questions scored between
+  0.191 and 0.416, while some answerable ones scored as low as 0.157. Whether Clio says "that is not in the log" is
+  left to the model, and to phase 3's evaluation to measure. Source: ADR 8.
+- **Retrieval failing must not stop a turn.** When Voyage, the index or the search fails, Clio answers from the core
+  alone, the message is marked degraded with the reason, and any embedding already paid still counts against the cap.
+  The index is read before the embedding, so an empty or mismatched index costs nothing. Source: story 6.2.
+- **Sources come from the retrieved chunks, never from the model's text.** The model cites with one last line,
+  `[sources: <id>, <id>]`; the API keeps only ids that were actually retrieved for that turn and builds titles and
+  URLs from them, so an invented id cannot become a link. Source: story 6.5.
+- **A fact counted in the core goes stale the day the site changes.** The core said the blog had two posts from June
+  2025; the blog grew to four and Clio denied posts that existed. The fix stops counting: the ingestion reads the
+  blog's RSS feeds and indexes one short chunk per post (title, date, summary, link), refreshed on every deploy and
+  nightly, and a feed that fails keeps the posts already indexed instead of failing the run. It is the first knowledge
+  that lives outside this repository. Source: ADR 8, "The blog's posts, from its RSS feeds", PR #40.
+- **An outside source needs limits an internal one never did.** `knowledge/` is written by Nestor and reviewed in each
+  diff; a feed is whatever the blog serves that night. Review of PR #40 found what the first version trusted: slugs
+  were assumed lowercase, but the blog's `slugify` keeps underscores, so one such post would have frozen a whole
+  language; the timeout applied to each read, so a slow trickle could hold the ingestion's lock for as long as it
+  liked; and nothing capped the items or the length of a summary, though the ADR called the cost bounded. Each became
+  a rule (a whole feed is taken or refused, at most 50 items, short fields, an overall deadline), and each has a test.
+  One limit stays by design: the feeds carry the latest 20 posts, so older ones will leave the index. Source: PR #40.
+- **A contract that tolerated malformed output leaked it to the visitor.** Story 6.4 stripped the citation marker only
+  when it was well formed and left anything else as written. The offline run showed two answers ending with the marker
+  in view: once on the same line as the text, once with no id. The rule now is the reverse: whatever looks like a
+  marker at the end is taken off, and only ids actually retrieved are cited. Model output is input: parse it
+  defensively. Source: `77dc92c`, PR #41.
+- **Retrieval made answers cheaper and slower, and the record says both.** On the same 31 questions, phase 2's average
+  cost per conversation fell from 0.000872 to 0.000708 EUR (the prompt carries a short core instead of the whole log),
+  while p50 latency rose from 1139 to 1439 ms and p95 from 1553 to 1974 ms (the question is embedded and searched
+  first). Both p95s are well under the 3,000 ms that would make streaming worth it. Both answers phase 1 got wrong were
+  fixed in phase 2 (one correct, one "not in the log" with the contact link), but that is two cases, not a rate. The results file was written to report whatever the figures
+  showed, including retrieval losing. Source: [results-phase-2.md](results-phase-2.md), `cdba187`, `603896b`.
+
+## The baseline that could not be measured
+
+- **A "before" that depends on production fails when production is postponed.** Phase 1's baseline was designed as a
+  record of real traffic: latency, cost, visitor types and ten bad answers flagged in the admin. Phase 1 was never
+  deployed, so there was nothing to record, and every phase 2 comparison leaned on it. Deploying phase 1 just to
+  measure it would have delayed phase 2 by weeks to measure a version already replaced.
+- **The fix: measure both phases offline, on the same questions.** A new story runs about 30 questions against phase
+  1's last commit and against `main`, each on an empty local database, and reads both runs with the same report. It is
+  a fairer before-and-after than two production ranges with different visitors. What it cannot measure, the share of
+  recruiters and clients, moves to phase 2's first production range. Decided by Nestor on 1 December 2026, in a
+  sprint change proposal.
+
+## Phase 3: evaluations
+
+- **The case format came first, checked before any case is written.** Story 8.1 gives `evals/cases.yaml` a shape that
+  fails by name on a malformed case, and a test checks every chunk id a case cites against the chunking, so a case
+  cannot quietly point at a section that no longer exists (the lesson of `116ca64` in phase 2). Source: `e8a6476`.
+
+## Open questions for the post
+
+- The headline figures are recorded offline (phase 2 above); what is still missing is phase 2's first production
+  range, in [results-phase-2.md](results-phase-2.md#3-phase-2s-first-production-range), once phase 2 is deployed.
+- Screenshots to take when they exist: the admin with labelled conversations, a chat answer with its sources, the
+  report side by side for both phases.
+- How much of the work was done by agents and how much by review. Examples of review catches: the stray `uv.lock`
+  and the unstyled admin (phase 1), and the feed's slugs, timeout and caps (PR #40).
