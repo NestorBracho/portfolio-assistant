@@ -181,7 +181,8 @@ def _escape(text: str) -> str:
     return html.escape(text, quote=False)
 
 
-def _render(request: JudgeRequest) -> str:
+def render_request(request: JudgeRequest) -> str:
+    """The user message sent for `request`; `run_evals` sizes its estimate of a judgement on it."""
     if request.history:
         history = '\n'.join(
             f'<exchange>\n<visitor>{_escape(exchange.question)}</visitor>\n'
@@ -282,7 +283,7 @@ class ClaudeJudge:
                 model=self.model,
                 max_tokens=MAX_TOKENS,
                 system=INSTRUCTIONS,
-                messages=[{'role': 'user', 'content': _render(request)}],
+                messages=[{'role': 'user', 'content': render_request(request)}],
                 output_config={'effort': EFFORT, 'format': {'type': 'json_schema', 'schema': SCHEMA}},
             )
         except anthropic.APIError as error:

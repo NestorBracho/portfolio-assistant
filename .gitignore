@@ -28,3 +28,6 @@ htmlcov/
 .idea/
 .vscode/
 .DS_Store
+
+# Evaluation outputs (run_evals): reports and summaries, kept as CI artifacts
+eval-output/

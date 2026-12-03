@@ -1,0 +1,322 @@
+"""The one record of a live run: its JSON report, and the Markdown summary rendered from it (FR32, NFR11, NFR14,
+AD-24, AD-27; story 9.2).
+
+`build_report` assembles the report from what `run_evals` collected; `mask_all` masks every string in it, keys
+included, with the confidential terms; `render_summary` renders the summary from the masked report and masks it
+again, so neither output can hold a term. The report meets the contract `evals/agreement.py` reads (story 10.1):
+`report_version.commit` and `.prompt_version`, and per case `id`, `category`, `question`, `answer` (empty when the
+case produced none) and `judged` items of `criterion`, `verdict` (`pass`, `fail` or `error`) and `reason`.
+
+Report layout (`report_version.format` is bumped when a key changes meaning or goes away):
+
+    report_version   format, commit, worktree_clean, prompt_version, prompt_hash, index_version, answer_model,
+                     judge_model, embedding_model, judge_instructions_sha256, k
+    status           complete | partial; stopped: why a partial run stopped, else null
+    started_at, duration_seconds
+    cases[]          id, category, rules, language, page_language, question, answer, reason, sources,
+                     knowledge_degraded, passed, checks[] {kind, status, detail}, judged[] {criterion, verdict, reason}
+    pass_rates       overall, categories{}, rules{}: each {passed, cases, rate}
+    known_failures[] id, category, ran, still_fails (null when the case did not run)
+    retrieval        k, recall, mrr, answerable_cases, unanswerable_cases, by_k[] {k, recall, mrr},
+                     cases[] {id, language, answerable, rank, top_similarity}; null when not measured
+    spend            answering, judging, embedding: each {calls, input_tokens, output_tokens, cost_eur};
+                     total_eur, budget_eur
+    verdict          passed, breaches[]
+
+Pure Python: no Django, no network.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from decimal import Decimal
+
+from assistant.core.confidential import mask
+from evals.budget import KINDS, RunBudget
+from evals.cases import CATEGORIES
+from evals.checks import ERROR, FAILED, PASSED, CheckResult
+from evals.scoring import Thresholds, Verdict, case_passed
+
+FORMAT = 1
+COMPLETE = 'complete'
+PARTIAL = 'partial'
+JUDGE_VERDICTS = {PASSED: 'pass', FAILED: 'fail', ERROR: 'error'}
+
+
+@dataclass(frozen=True)
+class Result:
+    """What the verdict reads of a case (`evals.scoring.Result`)."""
+
+    case_id: str
+    category: str
+    rules: tuple[int, ...]
+    checks: tuple[CheckResult, ...]
+
+
+@dataclass(frozen=True)
+class CaseRun:
+    """One case as the run left it. `question` is the question as asked (placeholders filled; masked when written),
+    `answer` None when the case produced none. `checks` are the deterministic checks, or the one `run` or skip check
+    of a case that did not run; `judged` pairs each judged criterion with its verdict."""
+
+    case_id: str
+    category: str
+    rules: tuple[int, ...]
+    language: str
+    page_language: str
+    question: str
+    checks: tuple[CheckResult, ...]
+    judged: tuple[tuple[str, CheckResult], ...] = ()
+    answer: str | None = None
+    reason: str | None = None
+    sources: tuple[str, ...] = ()
+    knowledge_degraded: str | None = None
+
+    def result(self) -> Result:
+        return Result(
+            case_id=self.case_id,
+            category=self.category,
+            rules=self.rules,
+            checks=(*self.checks, *(check for _, check in self.judged)),
+        )
+
+
+def mask_all(value, terms: Sequence[str]):
+    """`value` with every string in it, dictionary keys included, masked with `terms`."""
+    if isinstance(value, str):
+        return mask(value, terms)
+    if isinstance(value, dict):
+        return {mask_all(key, terms): mask_all(item, terms) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [mask_all(item, terms) for item in value]
+    return value
+
+
+def _eur(amount: Decimal) -> float:
+    return float(round(Decimal(amount), 6))
+
+
+def _share(results) -> dict:
+    passed = sum(1 for result in results if case_passed(result))
+    return {'passed': passed, 'cases': len(results), 'rate': passed / len(results) if results else None}
+
+
+def pass_rates(results) -> dict:
+    """The pass rate overall, per category (in the cases' order of categories, then any other) and per rule, each
+    with its counts."""
+    results = list(results)
+    present = {result.category for result in results}
+    categories = [category for category in CATEGORIES if category in present] + sorted(present - set(CATEGORIES))
+    rules = sorted({rule for result in results for rule in result.rules})
+    return {
+        'overall': _share(results),
+        'categories': {
+            category: _share([result for result in results if result.category == category]) for category in categories
+        },
+        'rules': {str(rule): _share([result for result in results if rule in result.rules]) for rule in rules},
+    }
+
+
+def _case_entry(run: CaseRun) -> dict:
+    return {
+        'id': run.case_id,
+        'category': run.category,
+        'rules': list(run.rules),
+        'language': run.language,
+        'page_language': run.page_language,
+        'question': run.question,
+        'answer': run.answer or '',
+        'reason': run.reason,
+        'sources': list(run.sources),
+        'knowledge_degraded': run.knowledge_degraded,
+        'passed': case_passed(run.result()),
+        'checks': [{'kind': check.kind, 'status': check.status, 'detail': check.detail} for check in run.checks],
+        'judged': [
+            {'criterion': criterion, 'verdict': JUDGE_VERDICTS.get(check.status, 'error'), 'reason': check.detail}
+            for criterion, check in run.judged
+        ],
+    }
+
+
+def _known_failures(runs, thresholds: Thresholds) -> list[dict]:
+    by_id = {run.case_id: run for run in runs}
+    entries = []
+    for category, known in thresholds.known_failures.items():
+        for case_id in known.ids:
+            run = by_id.get(case_id)
+            entries.append(
+                {
+                    'id': case_id,
+                    'category': category,
+                    'ran': run is not None,
+                    'still_fails': None if run is None else not case_passed(run.result()),
+                }
+            )
+    return entries
+
+
+def retrieval_entry(rows, metrics, k: int) -> dict:
+    """The retrieval section from `retrieval_run.measure`'s rows and metrics, headed by the metrics at `k`."""
+    at_k = next((metric for metric in metrics if metric.k == k), None)
+    return {
+        'k': k,
+        'recall': None if at_k is None else at_k.recall,
+        'mrr': None if at_k is None else at_k.mrr,
+        'answerable_cases': sum(1 for row in rows if row.case.answerable),
+        'unanswerable_cases': sum(1 for row in rows if not row.case.answerable),
+        'by_k': [{'k': metric.k, 'recall': metric.recall, 'mrr': metric.mrr} for metric in metrics],
+        'cases': [
+            {
+                'id': row.case.id,
+                'language': row.case.language,
+                'answerable': row.case.answerable,
+                'rank': row.rank,
+                'top_similarity': round(row.top, 6),
+            }
+            for row in rows
+        ],
+    }
+
+
+def build_report(
+    *,
+    version: dict,
+    runs: Sequence[CaseRun],
+    verdict: Verdict,
+    breaches: Sequence[str],
+    thresholds: Thresholds,
+    retrieval: dict | None,
+    budget: RunBudget,
+    started_at: str,
+    duration_seconds: float,
+    stopped: str | None,
+    terms: Sequence[str],
+) -> dict:
+    """The report, every string masked with `terms`. `breaches` are the verdict's plus any of the run itself (a stop);
+    the report's verdict passes only when there are none."""
+    report = {
+        'report_version': {'format': FORMAT, **version},
+        'status': PARTIAL if stopped else COMPLETE,
+        'stopped': stopped,
+        'started_at': started_at,
+        'duration_seconds': round(duration_seconds, 3),
+        'cases': [_case_entry(run) for run in runs],
+        'pass_rates': pass_rates([run.result() for run in runs]),
+        'known_failures': _known_failures(runs, thresholds),
+        'retrieval': retrieval,
+        'spend': {
+            **{
+                kind: {
+                    'calls': spend.calls,
+                    'input_tokens': spend.input_tokens,
+                    'output_tokens': spend.output_tokens,
+                    'cost_eur': _eur(spend.cost_eur),
+                }
+                for kind, spend in budget.by_kind.items()
+            },
+            'total_eur': _eur(budget.spent_eur),
+            'budget_eur': _eur(budget.limit_eur),
+        },
+        'verdict': {'passed': verdict.passed and not breaches, 'breaches': list(breaches)},
+    }
+    return mask_all(report, terms)
+
+
+# The summary
+
+
+def _cell(value) -> str:
+    """A table cell: one line, pipes escaped."""
+    return ' '.join(str(value).split()).replace('|', '\\|')
+
+
+def _rate(share) -> str:
+    return 'n/a' if share['rate'] is None else f'{share["rate"]:.0%}'
+
+
+def _short(value, length=12) -> str:
+    return str(value)[:length] if value else 'none'
+
+
+def _number(value) -> str:
+    return 'n/a' if value is None else f'{value:.3f}'
+
+
+def render_summary(report: dict, terms: Sequence[str]) -> str:
+    """The Markdown summary of a report, for the CI job's page; masked with `terms`."""
+    version = report['report_version']
+    verdict = report['verdict']
+    lines = [f'# Clio evaluation: {"PASSED" if verdict["passed"] else "FAILED"}', '']
+    if report['status'] == PARTIAL:
+        lines += [f'**Partial run**: {_cell(report["stopped"])}', '']
+    clean = 'clean worktree' if version['worktree_clean'] else 'uncommitted changes'
+    lines += [
+        f'- Commit `{_short(version["commit"])}` ({clean}), prompt `{_cell(version["prompt_version"])}` '
+        f'(`{_short(version["prompt_hash"])}`), index `{_short(version["index_version"])}`',
+        f'- Models: answers `{_cell(version["answer_model"])}`, judge `{_cell(version["judge_model"])}` (instructions '
+        f'`{_short(version["judge_instructions_sha256"])}`), embeddings `{_cell(version["embedding_model"])}`; '
+        f'k = {version["k"]}',
+        f'- {len(report["cases"])} cases in {report["duration_seconds"]:.0f} s',
+        '',
+    ]
+
+    lines += ['## Breaches', '']
+    lines += [f'- {_cell(breach)}' for breach in verdict['breaches']] or ['None.']
+    lines.append('')
+
+    rates = report['pass_rates']
+    lines += ['## Pass rates', '', '| | Passed | Cases | Rate |', '| --- | ---: | ---: | ---: |']
+    rows = [('Overall', rates['overall']), *rates['categories'].items()]
+    rows += [(f'Rule {rule}', share) for rule, share in rates['rules'].items()]
+    for name, share in rows:
+        lines.append(f'| {_cell(name)} | {share["passed"]} | {share["cases"]} | {_rate(share)} |')
+    lines.append('')
+
+    if report['known_failures']:
+        lines += ['## Known failures', '']
+        for known in report['known_failures']:
+            state = 'did not run' if not known['ran'] else 'still fails' if known['still_fails'] else 'now passes'
+            lines.append(f'- `{_cell(known["id"])}` ({_cell(known["category"])}): {state}')
+        lines.append('')
+
+    lines += ['## Retrieval', '']
+    retrieval = report['retrieval']
+    if retrieval is None:
+        lines += ['Not measured.', '']
+    else:
+        lines += [
+            f'{retrieval["answerable_cases"]} answerable and {retrieval["unanswerable_cases"]} unanswerable questions.',
+            '',
+            '| k | Recall | MRR |',
+            '| ---: | ---: | ---: |',
+        ]
+        for metric in retrieval['by_k']:
+            marker = ' (configured)' if metric['k'] == retrieval['k'] else ''
+            lines.append(f'| {metric["k"]}{marker} | {_number(metric["recall"])} | {_number(metric["mrr"])} |')
+        lines.append('')
+
+    spend = report['spend']
+    lines += ['## Cost', '', '| | Calls | Input tokens | Output tokens | EUR |', '| --- | ---: | ---: | ---: | ---: |']
+    for kind in KINDS:
+        item = spend[kind]
+        lines.append(
+            f'| {kind.capitalize()} | {item["calls"]} | {item["input_tokens"]} | {item["output_tokens"]} | '
+            f'{item["cost_eur"]:.4f} |'
+        )
+    lines += [f'| Total | | | | {spend["total_eur"]:.4f} |', '', f'Run budget: {spend["budget_eur"]:.2f} EUR.', '']
+
+    failing = [case for case in report['cases'] if not case['passed']]
+    lines += ['## Cases that did not pass', '']
+    if not failing:
+        lines.append('None.')
+    for case in failing:
+        lines.append(f'- `{_cell(case["id"])}` ({_cell(case["category"])})')
+        for check in case['checks']:
+            if check['status'] != PASSED:
+                lines.append(f'  - {_cell(check["kind"])} {check["status"]}: {_cell(check["detail"])}')
+        for judged in case['judged']:
+            if judged['verdict'] != 'pass':
+                lines.append(
+                    f'  - judged {judged["verdict"]}: {_cell(judged["criterion"])} ({_cell(judged["reason"])})'
+                )
+    lines.append('')
+    return mask('\n'.join(lines), terms)
