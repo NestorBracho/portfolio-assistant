@@ -265,6 +265,60 @@ did not pass** lists each failed or errored check with its reason. A `judged err
 is an infrastructure failure (the judge or the model did not answer usably, or a turn's retrieval degraded to the
 core alone, so it measured another system than production's), never a pass.
 
+### The live check in CI
+
+`.github/workflows/evals.yml` runs the live tier as the job `live-evals`, the check `main`'s protection requires
+(FR34, FR35, story 9.3). It runs on every pull request to `main`, every Monday at 05:17 UTC on `main`, and by hand
+(Actions, Evaluations, Run workflow), when it measures the branch chosen there (`main` by default). Its first steps
+register each confidential term's common written forms with GitHub's log masking (as written, lower, upper and title
+case, without accents, decomposed, JSON-escaped; GitHub masks exact strings only, so another mixing or a term split
+across lines is not hidden, and `run_evals`'s own masking is what keeps the report and the summary clean, AD-24),
+then compare the pull request's head with its base against the path list in `evals/ci.py` (`assistant/`, `config/`,
+`knowledge/`, `evals/`, the `requirements*.txt` files at the root and the workflow itself). When none changed, the job
+passes without calling any provider, and its summary says so. Otherwise, and always on the weekly and manual runs, it
+checks the secrets, builds the index from the commit in a throwaway PostgreSQL, runs `run_evals`, keeps the JSON report
+as the artifact `eval-report-<run id>-<attempt>` and writes the summary on the job's page. A pull request from a fork
+gets no secrets, so it fails whenever it would run live. The weekly run failing fails the workflow, and GitHub
+notifies the person who last changed the workflow's `cron` line, Nestor (Settings, Notifications, Actions decides
+whether that is an email).
+
+Setting it up, once (Nestor's task):
+
+1. In the Anthropic Console (console.anthropic.com), Settings, Workspaces, create a workspace for the evaluations.
+   In its Limits, set a monthly spend limit of 10 EUR; the Console counts in US dollars, so enter 10 USD, which is at
+   most 10 EUR at any rate above parity (the same rule as `ANTHROPIC_USD_TO_EUR`). In its API keys, create a key.
+   Then, in the organization's Limits, raise the monthly spend limit so it covers the visitors' workspace and this one
+   together (at least 20 USD), or a month of evaluations could stop Clio for visitors. A Voyage AI key of its own for
+   CI, from the Voyage dashboard, can be revoked without touching production's.
+2. In the repository's Settings, Secrets and variables, Actions, add three repository secrets: `ANTHROPIC_API_KEY`
+   (the evaluation workspace's key, never production's), `VOYAGE_API_KEY` and `CONFIDENTIAL_TERMS` (the same
+   `;`-separated list as `.env`, in the same order). A missing one fails the job with an error naming it, and only
+   when the job would run live.
+3. In Settings, Branches (or Rules), protect `main`: require a pull request, require the status check `live-evals`,
+   require branches to be up to date before merging, and do not allow bypassing, administrators included. The check
+   is listed once it has run on a pull request.
+
+When the check fails:
+
+- Open the run's summary (read it as in [Running the live evaluation tier](#running-the-live-evaluation-tier)).
+  **Breaches** names each threshold broken and the cases behind it; **Cases that did not
+  pass** gives each failed or errored check with its reason. "run_evals wrote no summary" means it refused to start
+  (it made no call, and the log of "Run the evaluations" names what was missing), crashed, or an earlier step failed:
+  read the log of the first step that failed. The full report, when one was written, is the run's artifact.
+- A failed run may be re-run by hand once (Re-run jobs): both attempts are kept, each with its own artifact. Never
+  re-run it until it is green. A second failure is a regression or a case to revisit, in its own pull request; a
+  threshold changes only in a reviewed pull request of its own (FR33), never to let one through.
+- An invalid `CONFIDENTIAL_TERMS` (a term with fewer than 3 letters or digits) fails the step "Mask the confidential
+  terms" on every pull request, documentation-only ones included, naming only the term's position: fix the secret at
+  once.
+- A run stopped by the evaluation workspace's monthly spend limit fails with an Anthropic error in the log of "Run
+  the evaluations": raise the workspace's limit or wait for the month to reset, and never re-run it in the meantime.
+- GitHub disables scheduled workflows in a public repository after 60 days without activity: re-enable it in Actions,
+  Evaluations, Enable workflow.
+- A warning that a blog feed could not be read does not change the verdict: the retrieval set expects no blog post.
+- The run is never repeated on the merge commit: with up-to-date branches required, the tree it measured is the one
+  that merges.
+
 ## Measuring the judge's agreement
 
 Before story 10.2 sets any threshold, Nestor judges one run's judged criteria himself and the agreement with the

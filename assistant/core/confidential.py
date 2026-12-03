@@ -12,6 +12,9 @@ import unicodedata
 from collections.abc import Iterable
 
 TOKEN = '[confidential]'
+SEPARATOR = ';'
+# A term needs this many letters or digits, folded: fewer would match ordinary words, or nothing
+MIN_TERM_CHARS = 3
 
 
 def _fold_char(char: str) -> str:
@@ -38,6 +41,24 @@ def _fold_with_map(text: str) -> tuple[str, tuple[int, ...]]:
 def fold(text: str) -> str:
     """`text` casefolded and without accents or other combining marks: `ÀCME Logística` becomes `acme logistica`."""
     return _fold_with_map(text)[0]
+
+
+def parse_terms(raw: str) -> tuple[str, ...]:
+    """The terms of a `CONFIDENTIAL_TERMS` value: split on `;` (company names hold commas), stripped, empties dropped.
+
+    Raises ValueError when a term has fewer than `MIN_TERM_CHARS` letters or digits, counted folded as the matcher
+    sees them (`...` or a term of accents alone would match nothing or anything). The message names the term's
+    position, never the term. `config/settings` and the CI masking (`evals/ci.py`) both parse the list here, so they
+    always split it the same way.
+    """
+    terms = tuple(term for part in raw.split(SEPARATOR) if (term := part.strip()))
+    for position, term in enumerate(terms, start=1):
+        if len(re.findall(r'\w', fold(term))) < MIN_TERM_CHARS:
+            raise ValueError(
+                f'CONFIDENTIAL_TERMS: term {position} has fewer than {MIN_TERM_CHARS} letters or digits, so it would '
+                'match ordinary words or nothing'
+            )
+    return terms
 
 
 def _pattern(term: str) -> re.Pattern | None:
