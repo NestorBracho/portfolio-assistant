@@ -22,7 +22,7 @@ PRODUCTION_ENV = {
     # Long and varied enough for check --deploy's security.W009, and plainly not a real key
     'DJANGO_SECRET_KEY': 'test-only-' + 'abcdefghijklmnopqrstuvwxyz0123456789' * 2,
     'DJANGO_DEBUG': 'False',
-    'ALLOWED_HOSTS': 'api.nestorbracho.com',
+    'ALLOWED_HOSTS': 'clio.nestorbracho.com',
     'CORS_ALLOWED_ORIGINS': 'https://nestorbracho.com',
     'DATABASE_URL': 'postgres://assistant@postgres:5432/assistant',
     'POSTGRES_PASSWORD': 'test-only',
@@ -69,12 +69,12 @@ def test_local_development_keeps_cookies_and_hsts_off(monkeypatch):
 def test_the_admin_is_off_by_default_and_adds_localhost_only_when_on(monkeypatch):
     module = _load_settings(monkeypatch, **PRODUCTION_ENV)
     assert module.ADMIN_ENABLED is False
-    assert module.ALLOWED_HOSTS == ['api.nestorbracho.com']
+    assert module.ALLOWED_HOSTS == ['clio.nestorbracho.com']
 
     module = _load_settings(monkeypatch, **{**PRODUCTION_ENV, 'ADMIN_ENABLED': 'True'})
     assert module.ADMIN_ENABLED is True
     # The healthcheck sends the first entry, which stays the configured host
-    assert module.ALLOWED_HOSTS == ['api.nestorbracho.com', 'localhost', '127.0.0.1']
+    assert module.ALLOWED_HOSTS == ['clio.nestorbracho.com', 'localhost', '127.0.0.1']
     # Production cookies stay secure with the admin on
     assert module.SESSION_COOKIE_SECURE is True
     assert module.CSRF_COOKIE_SECURE is True
@@ -191,13 +191,13 @@ def fake_api():
 def _run_healthcheck(monkeypatch, port):
     code = _healthcheck_code()
     assert "'http://127.0.0.1:8000/healthz'" in code
-    monkeypatch.setenv('ALLOWED_HOSTS', 'api.nestorbracho.com, localhost')
+    monkeypatch.setenv('ALLOWED_HOSTS', 'clio.nestorbracho.com, localhost')
     exec(code.replace('127.0.0.1:8000', f'127.0.0.1:{port}'), {})
 
 
 def test_the_healthcheck_gets_healthz_with_the_first_allowed_host(monkeypatch, fake_api):
     _run_healthcheck(monkeypatch, fake_api['port'])
-    assert fake_api['hosts'] == [('/healthz', 'api.nestorbracho.com')]
+    assert fake_api['hosts'] == [('/healthz', 'clio.nestorbracho.com')]
 
 
 def test_the_healthcheck_fails_when_healthz_does_not_answer_200(monkeypatch, fake_api):
@@ -239,7 +239,7 @@ def _named(name):
 def test_nginx_listens_only_on_443_and_rejects_unknown_hostnames():
     assert {directive for _, directive in _named('listen')} == {'listen 443 ssl default_server', 'listen 443 ssl'}
     assert [directive for _, directive in _named('ssl_reject_handshake')] == ['ssl_reject_handshake on']
-    assert [directive for _, directive in _named('server_name')] == ['server_name api.nestorbracho.com']
+    assert [directive for _, directive in _named('server_name')] == ['server_name clio.nestorbracho.com']
 
 
 def test_nginx_sends_exactly_one_no_store_on_every_response():

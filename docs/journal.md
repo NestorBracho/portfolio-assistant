@@ -160,6 +160,23 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   starts, so a run rarely pays for an answer it cannot afford to judge; the judgement is checked again on the real
   request. With today's prompt the estimate of one case is about 0.25 EUR, almost all of it the judge's three
   possible attempts at their full output, so a 1 EUR run stops once about 0.75 EUR is spent. Source: story 9.2.
+- **A new AWS account is not a blank account any more.** Accounts opened since mid-2025 start on a Free plan with
+  credits (100 USD, plus 20 USD per onboarding task done: creating the cost budget was one), and the new console makes
+  each "project" a member account of an AWS-managed organization. Its service control policy denied EC2 in Paris
+  (`eu-west-3`) with an explicit deny that no IAM policy can override, and it still did after upgrading to the paid
+  plan; Spain (`eu-south-2`) is an opt-in region that was not enabled. The host went to Stockholm (`eu-north-1`), the
+  project's own region. Probe a region with one read call (`ec2 describe-instances`) before planning around it: the
+  error names the SCP. The project also carries its own monthly spend limit, which pauses the whole project when
+  reached; at the default 20 USD it sat right at the host's estimated cost, so it was raised to 40 USD. Source: the
+  first production setup, 2026-12-03.
+- **CI built the image for amd64 only**, although the Dockerfile handles both architectures, so the host is a
+  `t3.small`, not the cheaper ARM `t4g.small`. Source: the first production setup.
+- **Git Bash rewrites `/aws/...` into a Windows path** before the AWS CLI sees it, so an SSM public parameter
+  (`/aws/service/ami-amazon-linux-latest/...`) is looked up as `C:/Program Files/Git/aws/...` and is not found.
+  `MSYS_NO_PATHCONV=1` turns that off. Source: the first production setup.
+- **The host is `clio.nestorbracho.com`, not `api.`**, renamed before anything was published: the name says what is
+  behind it. It touched nginx's `server_name`, the deploy's health check, CI's smoke deploy and the tests, so a
+  hostname is configuration worth renaming only before the first certificate. Source: the first production setup.
 
 ## Open questions for the post
 

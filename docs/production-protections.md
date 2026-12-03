@@ -57,14 +57,14 @@ Copy into the record only those lines and dates: never an IP address, a visitor'
 On the laptop, from the repository root, in bash:
 
 ```bash
-API=https://api.nestorbracho.com
+API=https://clio.nestorbracho.com
 PROVE="python3 deploy/scripts/prove_protections.py"
 ```
 
 Or in PowerShell, where every `$PROVE …` below becomes `py deploy/scripts/prove_protections.py …`:
 
 ```powershell
-$API = 'https://api.nestorbracho.com'
+$API = 'https://clio.nestorbracho.com'
 py deploy/scripts/prove_protections.py probe --url $API --expect answered
 ```
 

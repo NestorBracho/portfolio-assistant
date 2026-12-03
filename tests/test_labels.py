@@ -61,7 +61,7 @@ def mount(settings, request):
     The test clients send Host: localhost, as the tunnel does; with DEBUG off, the admin answers no other host.
     """
     original = (settings.DEBUG, settings.ADMIN_ENABLED)
-    settings.ALLOWED_HOSTS = [*settings.ALLOWED_HOSTS, 'localhost', '127.0.0.1', 'api.nestorbracho.com']
+    settings.ALLOWED_HOSTS = [*settings.ALLOWED_HOSTS, 'localhost', '127.0.0.1', 'clio.nestorbracho.com']
     for name in ('client', 'admin_client'):
         if name in request.fixturenames:
             request.getfixturevalue(name).defaults['HTTP_HOST'] = 'localhost'
@@ -380,7 +380,7 @@ def test_with_the_flag_and_debug_off_the_admin_is_served_with_its_styles(mount, 
 def test_with_the_flag_on_the_public_host_gets_404_from_django(mount, client, path):
     mount(debug=False, admin_enabled=True)
 
-    response = client.get(path, HTTP_HOST='api.nestorbracho.com')
+    response = client.get(path, HTTP_HOST='clio.nestorbracho.com')
 
     assert response.status_code == 404
     assert response['Cache-Control'] == 'no-store'
@@ -399,8 +399,8 @@ def test_with_the_flag_on_localhost_is_served(mount, client, host):
 def test_the_public_host_still_reaches_the_api(mount, client):
     mount(debug=False, admin_enabled=True)
 
-    assert client.get('/admin/', HTTP_HOST='api.nestorbracho.com').status_code == 404
-    assert client.get('/healthz', HTTP_HOST='api.nestorbracho.com').status_code != 404
+    assert client.get('/admin/', HTTP_HOST='clio.nestorbracho.com').status_code == 404
+    assert client.get('/healthz', HTTP_HOST='clio.nestorbracho.com').status_code != 404
 
 
 # --- More of what the admin refuses ---

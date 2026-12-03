@@ -464,7 +464,7 @@ def test_a_deploy_fetches_pulls_migrates_records_the_image_and_starts(host):
     # nginx's configuration did not change, so nginx is left alone
     assert not any('nginx nginx -t' in call or '--force-recreate nginx' in call for call in docker)
     (health,) = [call for call in calls if call.startswith('curl ')]
-    assert '--resolve api.nestorbracho.com:443:127.0.0.1 https://api.nestorbracho.com/healthz' in health
+    assert '--resolve clio.nestorbracho.com:443:127.0.0.1 https://clio.nestorbracho.com/healthz' in health
 
 
 @needs_bash

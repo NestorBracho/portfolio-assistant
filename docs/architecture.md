@@ -92,7 +92,7 @@ A few rules stop the design from drifting as phases are added. The full list is 
 
 ```mermaid
 flowchart LR
-    widget(["Chat widget"]) --> cf["Cloudflare<br/>api.nestorbracho.com"]
+    widget(["Chat widget"]) --> cf["Cloudflare<br/>clio.nestorbracho.com"]
     subgraph ec2["One EC2 instance, Docker Compose"]
         nginx["nginx"] --> app["Django API<br/>gunicorn"]
         cron["Scheduled jobs"]
