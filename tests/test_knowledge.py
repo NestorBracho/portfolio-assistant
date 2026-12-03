@@ -3,6 +3,7 @@
 import ast
 import dataclasses
 import math
+import re
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -211,10 +212,20 @@ def test_the_core_holds_who_nestor_is_his_availability_offer_the_site_and_clio()
     assert headings == CORE_SECTIONS
 
 
-def test_the_core_says_clio_is_in_phase_2():
+CURRENT_PHASE = 3
+
+
+def test_the_core_says_clio_is_in_phase_3():
     core = ' '.join(_core().split())
-    assert 'fase 2 de siete' in core
-    assert 'fase 1' not in core
+    assert [int(n) for n in re.findall(r'fase (\d+) de siete', core)] == [CURRENT_PHASE]
+
+
+def test_clio_md_marks_only_the_core_s_phase_as_in_progress():
+    """The core and knowledge/clio.md's "Las siete fases" list must agree on the current phase."""
+    text = (LOG_PATH.parent / 'clio.md').read_text(encoding='utf-8')
+    section = text.split('## Las siete fases', 1)[1].split('\n## ', 1)[0]
+    in_progress = re.findall(r'^(\d+)\. [^\n]*: en curso\.?$', section, flags=re.MULTILINE)
+    assert [int(n) for n in in_progress] == [CURRENT_PHASE]
 
 
 @pytest.mark.parametrize(('text', 'tokens'), [('', 0), ('abc', 1), ('abcd', 2), ('é', 1), ('ééé', 2)])

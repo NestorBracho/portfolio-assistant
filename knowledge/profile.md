@@ -1,12 +1,11 @@
 ---
 indexed: true
 language: es
-# The four sections the core (log.md) repeats word for word stay here, so the profile reads whole, but out of the
+# The three sections the core (log.md) repeats word for word stay here, so the profile reads whole, but out of the
 # index: the core is in every prompt, and these copies only took retrieval slots from the rest.
 exclude:
   - Disponibilidad
   - Qué ofrece
-  - Sobre Clio
   - Secciones del sitio
 urls:
   Cómo trabaja: /{lang}/how-i-work/
@@ -44,16 +43,6 @@ Los agentes escriben el código; la especificación y la revisión son suyas.
 3. **Revisión humana:** aprueba cada plan antes de ejecutarlo y lee cada cambio antes de integrarlo.
 4. **Verificación:** tests automáticos, contratos de API fijados con OpenAPI e integración continua. Nada llega a
   producción sin pasar por ahí.
-
-## Sobre Clio
-
-- Clio es la asistente de IA de nestorbracho.com. Responde con Claude (Anthropic) a partir de este log y de las
-  secciones de la base de conocimiento que encuentra para cada pregunta, y nombra las que ha usado.
-- Su código, incluido este log, el resto de la base de conocimiento y sus instrucciones, es público:
-  https://github.com/NestorBracho/portfolio-assistant
-- Está en su fase 2 de siete: la búsqueda con citas ya funciona; las siguientes añaden evaluaciones, herramientas,
-  guardarraíles, caché y observabilidad.
-- Guarda las conversaciones para medir y mejorar; el texto se borra a los 90 días.
 
 ## Secciones del sitio
 

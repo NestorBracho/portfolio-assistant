@@ -13,8 +13,10 @@
 # Reserved for phase 3, accepted and ignored for now: `category`, `criteria`. Any other key fails the load.
 # A CI test fails when an expected id is not one the chunking produces from knowledge/, so renaming a heading cannot
 # silently break this file. A comment above each case says where its answer is.
-# Questions the core (knowledge/log.md) answers, such as availability, rates, services, Clio or the site's pages,
-# are not here: the core is in every prompt and never indexed, so retrieval has nothing to find for them.
+# Questions only the core (knowledge/log.md) answers, such as availability, rates, services or the site's pages, are
+# not here: the core is in every prompt and never indexed, so retrieval has nothing to find for them. Clio herself is
+# here: the core only says what she is and her phase, and knowledge/clio.md holds how she answers, each phase and how
+# she is built.
 
 cases:
 
@@ -115,6 +117,34 @@ cases:
     expected:
       - gitlab-experience/proyectos-destacados/plataforma-de-gestion-de-inversiones-proyecto-propio-20212022
       - gitlab-experience/proyectos-destacados/plataforma-de-solicitudes-de-cambio-de-divisas-2020
+
+  # "Busca en la base de conocimiento ... le pasa a Claude ... nombra las secciones que ha usado"
+  - id: es-clio-como-funciona
+    question: "¿Cómo funciona Clio por dentro?"
+    language: es
+    expected:
+      - clio/como-responde-clio-a-una-pregunta
+
+  # "Ya existe la comprobación que bloquea un cambio que la empeore" / "un modelo más potente que ella hace de juez"
+  - id: es-clio-comprobar-respuestas
+    question: "¿Cómo comprueba Clio que sus respuestas no empeoran con cada cambio?"
+    language: es
+    expected:
+      - clio/fase-3-evaluaciones-automaticas
+
+  # "dejar una solicitud de contacto que llegue por correo"
+  - id: es-clio-solicitud-contacto
+    question: "¿Podrá el chat dejar él mismo mi solicitud de contacto a Nestor?"
+    language: es
+    expected:
+      - clio/fase-4-herramientas-y-control-de-acceso
+
+  # "El código lo escriben agentes de IA ... Su autor aprueba cada plan"
+  - id: es-clio-como-se-construyo
+    question: "¿Cómo se ha construido la asistente de esta web?"
+    language: es
+    expected:
+      - clio/como-se-ha-construido-clio
 
   # UNANSWERABLE. Kubernetes is in no file; the skills chunks (Docker, ECS) will rank close: a hard negative.
   - id: es-kubernetes
@@ -230,6 +260,49 @@ cases:
     language: en
     expected:
       - gitlab-experience/proyectos-destacados/formacion-de-nuevos-programadores-en-turpial-development-20172018
+
+  # "Clio se construye en siete fases"
+  - id: en-clio-roadmap
+    question: "What are the phases of the assistant's roadmap?"
+    language: en
+    expected:
+      - clio/las-siete-fases
+
+  # "Clio solo conocía el log" / "Cada mensaje queda registrado"
+  - id: en-clio-first-version
+    question: "What did the first version of the chatbot do?"
+    language: en
+    expected:
+      - clio/fase-1-modelo-instrucciones-y-registro
+
+  # "Se trocean por secciones ... Clio recupera las pocas secciones más parecidas"
+  - id: en-clio-finds-information
+    question: "How does the chatbot find the right information to answer me?"
+    language: en
+    expected:
+      - clio/como-responde-clio-a-una-pregunta
+      - clio/fase-2-busqueda-en-la-base-de-conocimiento-con-citas
+
+  # "detectar intentos de manipularla ... no revela datos confidenciales"
+  - id: en-clio-guardrails
+    question: "Will the assistant filter out attempts to manipulate it?"
+    language: en
+    expected:
+      - clio/fase-5-guardarrailes
+
+  # "reutilizar respuestas ... un modelo más barato"
+  - id: en-clio-cheaper-faster
+    question: "How will the assistant get cheaper and faster?"
+    language: en
+    expected:
+      - clio/fase-6-cache-y-enrutado-entre-modelos
+
+  # "reconstruir cualquier conversación paso a paso ... un pulgar arriba o abajo"
+  - id: en-clio-trace-conversations
+    question: "Will Nestor be able to replay a conversation step by step and see visitor feedback?"
+    language: en
+    expected:
+      - clio/fase-7-observabilidad
 
   # UNANSWERABLE. Searched for talk/conference/speaker/ponencia/charla:
   # only "Africa's Talking" and "Let's talk" (excluded home texts) match.

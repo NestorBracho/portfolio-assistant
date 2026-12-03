@@ -200,7 +200,7 @@ def test_the_cv_points_at_its_page_in_each_language(chunks):
             assert chunk.url == f'/{chunk.language}/cv/', chunk.id
 
 
-CORE_SECTIONS = ('Disponibilidad', 'Qué ofrece', 'Sobre Clio', 'Secciones del sitio')
+CORE_SECTIONS = ('Disponibilidad', 'Qué ofrece', 'Secciones del sitio')
 
 
 def test_the_profile_repeats_the_core_sections_verbatim_and_leaves_them_out_of_the_index():
