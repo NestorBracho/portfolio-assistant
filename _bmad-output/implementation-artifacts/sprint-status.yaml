@@ -1,0 +1,214 @@
+# STATUS DEFINITIONS:
+# ==================
+# Epic Status:
+#   - backlog: Epic not yet started
+#   - in-progress: Epic actively being worked on
+#   - done: All stories in epic completed
+
+# Story Status:
+#   - backlog: Story only exists in epic file
+#   - ready-for-dev: Story file created, ready for development
+#   - in-progress: Developer actively working on implementation
+#   - review: Implementation complete, ready for review
+#   - done: Story completed
+
+# Retrospective Status:
+#   - optional: Can be completed but not required
+#   - done: Retrospective has been completed
+
+# Action Item Status:
+#   - open: Committed during a retrospective, not yet addressed
+#   - in-progress: Actively being worked on
+#   - done: Completed
+
+# WORKFLOW NOTES:
+# ===============
+# - Epic transitions to 'in-progress' automatically when its first story starts (via build's sprint sync)
+# - Stories can be worked in parallel if team capacity allows
+# - Developer typically creates the next story after the previous one is 'done' to incorporate learnings
+# - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
+# - Retrospective appends its action items to action_items; the status view surfaces open ones
+generated: 11-30-2026 15:45
+last_updated: 12-03-2026 18:30
+project: portfolio-assistant
+project_key: NOKEY
+tracking_system: file-system
+story_location: _bmad-output/implementation-artifacts
+
+# ORDER AND DEPENDENCIES (phase 1, agreed with Nestor 11-30-2026):
+# ================================================================
+# Epics run in order: 1 -> 2 -> 3 -> 4 (Epic 4 needs real traffic from Epic 2).
+# Epic 1 graph:
+#   1.1 first.
+#   After 1.1, in parallel: 1.2, 1.4, 1.8.
+#   After 1.2, in parallel: 1.3, 1.5 (also needs 1.4), 1.6.
+#   1.7 last (wires knowledge -> generate and the endpoint).
+# Nestor's own tasks (not stories):
+#   - Write the log at knowledge/log.md (under ~5,000 tokens). Precondition of 1.3; 1.4's hash test and
+#     1.5's rendering also read it.
+#   - Write or review Clio's voice in assistant/prompts/clio.md before 1.4 is closed.
+# Readiness gate (11-30-2026): CONCERNS, resolved:
+#   - turn.prompt_version and turn.prompt_hash are declared in 1.2 (writer: generate), so 1.5 and 1.6 share names.
+#   - The log's file name is knowledge/log.md.
+#   - External dependency: the chat widget ships from the site's repository and is tracked there. It must be live
+#     on the home page before 2.6 is closed and before Epic 4 can gather real traffic (phase 1 definition of done).
+# Epic 2 closed (11-30-2026, Nestor's call) with code, runbooks and scripts merged (PRs #10-#15). Deferred to the
+#   end of the project, all Nestor's: build the host (docs/runbook-production-host.md), set up OIDC/IAM/GHCR and the
+#   first deploy (docs/runbook-deploy.md), run the production tests and set the Console limit
+#   (docs/production-protections.md, record in docs/production-protections-record.md), and the widget going live.
+#   Epic 4 needs real traffic, so these must happen before it.
+# Epic 3 (agreed with Nestor 11-30-2026):
+#   3.1 first (it owns the cron service, supercronic, deploy/crontab and the cron restart in deploy.sh).
+#   After 3.1, in parallel: 3.2 and 3.3, against a fixed contract (dump format pg_dump -Fc, key
+#   backups/<UTC>.dump, assistant/persistence/backup_storage.py owned by 3.2). 3.3 rebases on 3.2 before its PR.
+#   AWS resources as CloudFormation in deploy/; Healthchecks.io by hand (runbook).
+#   Deferred to Nestor with Epic 2's production tasks: create the bucket stack and the two checks, and run the
+#   first real restore, recording it in docs/ (3.3 closes with code, runbook and a local proof).
+#   3.1 merged (PR #17, 11-30-2026); PR #16 (DEPLOY_ENABLED gate) merged too.
+# Epic 3 closed (11-30-2026) with code, CloudFormation and runbooks merged (PRs #17-#19). Deferred to Nestor with
+#   Epic 2's production tasks: create the backup bucket stack (deploy/backup-bucket.yml, docs/runbook-backups.md),
+#   the two Healthchecks.io checks and their .env values, IMDSv2 hop limit 2 on the instance, see the first nightly
+#   purge and backup, and run the first real restore, recorded in docs/restore-record.md (FR8, phase 1 done).
+# Epic 4 (agreed with Nestor 11-30-2026):
+#   ADR 7 (story 1.4) and the full-time line in knowledge/log.md already cover those two phase 1 done items.
+#   4.1 and 4.2 in parallel against a fixed contract: 4.1 owns baseline_report and its computation module;
+#   4.2 owns Conversation.visitor_type, Message.bad_answer/bad_answer_note, the additive migration, the admin and
+#   its production access, and adds its report section after rebasing on 4.1.
+#   Admin in production: ADMIN_ENABLED flag, nginx denies /admin/ publicly, Nestor reaches it by SSH tunnel.
+#   4.3 after both: docs/baseline-phase-1.md as a template plus tooling; the numbers and the ten cases are
+#   Nestor's, from real traffic (needs Epic 2-3 production tasks first), labelled before the 90-day purge.
+#   4.1 merged (PR #20, 11-30-2026); 4.2 merged (PR #21, 11-30-2026). 4.3 started alongside 4.2: 4.3 owns only docs/baseline-phase-1.md (template),
+#   not baseline_report, so it does not collide with 4.2's report section.
+#   4.3's template and procedure merged (PR #22, 12-01-2026).
+# Epic 4 closed (12-01-2026, Nestor's call) with code, template and runbooks merged (PRs #20-#22). Deferred to Nestor
+#   with Epic 2-3's production tasks: prove the admin over the SSM tunnel, label conversations and flag bad answers
+#   before the 90-day purge, run baseline_report, and record the numbers and the ten cases in docs/baseline-phase-1.md.
+# Phase 1 closed in the sprint (12-01-2026, Nestor's call): all four epics done in code. Phase 1's definition of done
+#   (PRD section 5) is met only once Nestor finishes the deferred production tasks of Epics 2-4, in this order: host
+#   and first deploy, production protections tested, backup bucket and checks, first real restore, widget live, then
+#   real traffic, labelling and the recorded baseline.
+
+# ORDER AND DEPENDENCIES (phase 2, docs/epics-phase-2.md; added to this file 12-03-2026 from git and the PRs):
+# ===========================================================================================================
+# Epics run in order: 5 -> 6 -> 7 (Epic 6 needs Epic 5's index; Epic 7 needs Epic 6 merged for the offline run).
+# Epic 5 closed with code merged: 5.1 (PR #24), 5.2 (PR #26), 5.3 (PR #27).
+# Epic 6 closed with code merged: 6.1 (PR #30), 6.2 (PR #31), 6.3 (PR #29), 6.4 (PR #33), 6.5 (PR #32).
+#   Follow-ups outside stories, merged: profile-core dedup (PR #36, deferred from 6.4), blog feeds in the index
+#   (PR #40), no citation marker shown to visitors (PR #41).
+# Epic 7 closed with code and the offline record merged: 7.1 (PR #34), 7.2 (PR #35), 7.3 (PRs #37, #38, #39, #42;
+#   phase 1 measured offline because it was never deployed, sprint-change-proposal-2026-12-01.md), 7.4 (PR #43, offline
+#   sections of docs/results-phase-2.md recorded 12-02-2026).
+# Production (12-03-2026, from docs/journal.md and PR #55): the host exists and main deploys; the second deploy of
+#   1608638 succeeded and ingest_knowledge embedded 52 chunks. Which of phase 1's other deferred production tasks
+#   (protections tested, backup bucket and checks, first real restore) are done is not recorded in the repository.
+# Deferred to Nestor:
+#   - The widget live on the site, calling https://clio.nestorbracho.com (PR #54) and showing the sources (6.5);
+#     both ship from the site's repository.
+#   - With real traffic, record "Phase 2's first production range" in docs/results-phase-2.md (7.4's template:
+#     deployed image, report figures, streaming p95, flagged answers),
+#     then update the README's phases table.
+#   - Re-measure k with evaluate_retrieval on an index that holds the blog's posts, and add a blog case to the
+#     retrieval set (deferred-work.md, spec-blog-feed-knowledge.md).
+#   - Alert when the nightly ingest_knowledge job or a blog feed keeps failing (deferred-work.md).
+
+# ORDER AND DEPENDENCIES (phase 3, docs/epics-phase-3.md; added to this file 12-03-2026 from git and the PRs):
+# ===========================================================================================================
+# Epics run in order: 8 -> 9 -> 10.
+# Epic 8 closed with code merged: 8.1 (PR #44), 8.2 (PR #46), 8.3 (PR #47), 8.4 (PR #48), both landed on main
+#   together in PR #49. PR #45 is the README and journal update, not a story.
+# Epic 9 closed with code merged: 9.1 (PR #51), 9.2 (PR #52), 9.3 (PR #53).
+# Epic 10, in order: 10.1 -> 10.2 -> 10.3.
+#   10.1 in progress: the tooling is merged (export_judge_review, compare_judge_review, PR #50). Not done until Nestor
+#     fills the blind review of one run_evals report and the agreement is measured (90 % or better overall); the
+#     figures go to docs/results-phase-3.md, which does not exist yet.
+#   10.2 after 10.1: Nestor runs the live tier three times against the deployed commit (about 1.5 EUR), and the
+#     thresholds in evals/thresholds.yaml are derived from the noise (today every minimum is 0, "not yet measured").
+#     Needs the system in production (deployed since 12-03-2026, see phase 2 above).
+#   10.3 after 10.2: a deliberately broken pull request is blocked by live-evals, and the README shows the suite.
+# live-evals stays out of main's branch protection until 10.2 sets the thresholds (Nestor's call, 12-03-2026;
+#   docs/runbook.md "The live check in CI" step 3 says the same).
+# Merged outside stories (12-03-2026): Clio served at clio.nestorbracho.com (PR #54), the deploy role trusts GitHub's
+#   immutable OIDC subject (PR #55), Clio knows which page the visitor is reading (PR #56, clio-v5), Clio says the chat
+#   cannot change her rules and keeps the visitor's language (PR #57, clio-v7).
+# Deferred to Nestor:
+#   - Live check setup (docs/runbook.md, "The live check in CI", steps 1-2): evaluation workspace in the Anthropic
+#     Console with its 10 USD limit, the organization limit raised, a CI Voyage key, and the repository secrets
+#     ANTHROPIC_API_KEY, VOYAGE_API_KEY and CONFIDENTIAL_TERMS. Not verifiable from the repository.
+#   - 9.3's acceptance "verified by Nestor": live-evals runs live on a pull request and a docs-only pull request
+#     passes without a provider call. actionlint was never run on .github/workflows/evals.yml (spec-9-3).
+#   - After 10.2: require live-evals in main's branch protection (runbook step 3).
+#   - Add page_path and page_title to the eval cases and harness so clio-v5's page behaviour is measured
+#     (deferred-work.md, spec-page-context.md).
+
+development_status:
+  epic-1: done
+  1-1-a-project-that-runs-locally-and-guards-its-own-layers: done
+  1-2-a-chat-turn-flows-through-ordered-stages-and-is-always-recor: done
+  1-3-clio-s-knowledge-comes-from-the-log: done
+  1-4-clio-s-system-prompt-is-versioned-and-its-structure-recorded: done
+  1-5-clio-answers-with-claude-haiku: done
+  1-6-every-message-is-recorded-in-postgresql: done
+  1-7-a-visitor-can-chat-through-post-api-chat: done
+  1-8-the-api-is-safe-to-call-from-the-site-s-pages: done
+  epic-1-retrospective: optional
+
+  epic-2: done
+  2-1-nestor-can-switch-clio-off-without-a-deploy: done
+  2-2-spend-stops-at-the-monthly-cap: done
+  2-3-one-visitor-cannot-flood-clio: done
+  2-4-a-production-host-that-only-cloudflare-can-reach: done
+  2-5-every-merge-to-main-can-be-deployed-and-rolled-back-by-tag: done
+  2-6-the-protections-are-proven-in-production: done
+  epic-2-retrospective: optional
+
+  epic-3: done
+  3-1-visitors-words-are-forgotten-after-90-days: done
+  3-2-a-nightly-backup-reaches-s3-and-silence-raises-an-alert: done
+  3-3-a-restore-is-proven-to-work: done
+  epic-3-retrospective: optional
+
+  epic-4: done
+  4-1-nestor-can-pull-the-baseline-numbers-from-production: done
+  4-2-nestor-can-label-conversations-and-flag-bad-answers: done
+  4-3-the-phase-1-baseline-is-recorded: done
+  epic-4-retrospective: optional
+
+  epic-5: done
+  5-1-nestor-can-see-how-his-knowledge-base-will-be-split: done
+  5-2-the-knowledge-base-is-embedded-into-pgvector-idempotently: done
+  5-3-nestor-can-measure-what-retrieval-finds: done
+  epic-5-retrospective: optional
+
+  epic-6: done
+  6-1-clio-retrieves-the-sections-that-fit-each-question: done
+  6-2-a-retrieval-failure-never-stops-clio: done
+  6-3-every-deploy-refreshes-the-index: done
+  6-4-clio-s-prompt-speaks-retrieval-and-the-log-becomes-her-core: done
+  6-5-visitors-see-the-sections-an-answer-rests-on: done
+  epic-6-retrospective: optional
+
+  epic-7: done
+  7-1-the-report-shows-how-retrieval-behaves-in-production: done
+  7-2-k-is-chosen-from-measurement: done
+  7-3-phase-1-and-phase-2-answer-the-same-questions-offline: done
+  7-4-the-phase-2-results-are-recorded: done
+  epic-7-retrospective: optional
+
+  epic-8: done
+  8-1-the-evaluation-cases-have-a-checked-shape: done
+  8-2-deterministic-checks-decide-what-text-can-show-and-confident: done
+  8-3-a-scripted-bad-answer-is-caught-by-the-real-pipeline-and-res: done
+  8-4-the-cases-are-written-and-reviewed: done
+  epic-8-retrospective: optional
+
+  epic-9: done
+  9-1-a-stronger-model-judges-what-rules-cannot: done
+  9-2-run_evals-asks-every-case-of-the-real-clio-and-reports-it: done
+  9-3-the-live-check-blocks-the-merge-of-a-pull-request-that-makes: done
+  epic-9-retrospective: optional
+
+  epic-10: in-progress
+  10-1-the-judge-agrees-with-nestor-measured: in-progress
+  10-2-the-baseline-sets-the-thresholds: backlog
+  10-3-a-broken-pull-request-is-blocked-and-the-readme-shows-the-su: backlog
+  epic-10-retrospective: optional
