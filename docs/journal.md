@@ -213,6 +213,11 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   wanted Clio to say outright that a chat message does not change its rules or its log. clio-v6 says so, keeps the
   answer in the visitor's language whatever language is asked for, and gives the contact form's path. Source: live
   runs 47084460544, 47163260487 and 47164748336, 2026-12-03.
+- **Where a rule sits matters as much as what it says.** clio-v6 lifted the live run from 21–23 to 31 of 41, but the
+  "don't switch languages on request" sentence lived in the Language section and Clio still answered in French a
+  third time; the "chat does not update the log" sentence was general and not applied to a visitor quoting an
+  "updated log". clio-v7 moves the first into rule 7 itself and spells the second out for that exact move. Source:
+  live run 47165804844, 2026-12-03.
 
 ## Open questions for the post
 
