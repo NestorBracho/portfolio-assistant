@@ -64,6 +64,18 @@ example, `portfolio-assistant-deploy`, then replace its trust policy with this o
 its `production` environment: a job that names that environment gets exactly this subject, and the environment's
 branch rule (section 2) lets only `main` use it.
 
+The subject carries the owner's and the repository's numeric ids (`NestorBracho@6404172`,
+`portfolio-assistant@1471905515`) because the repository's OIDC subject is immutable: renaming the account or the
+repository doesn't change it, and a new repository of the same name doesn't match. Check the format before writing the
+policy; the `sub_claim_prefix` it prints is what the subject starts with, followed by `:environment:production`:
+
+```bash
+gh api repos/NestorBracho/portfolio-assistant/actions/oidc/customization/sub
+```
+
+A subject in the other format fails every deploy at **Configure AWS credentials** with `Not authorized to perform
+sts:AssumeRoleWithWebIdentity`, before anything reaches the host.
+
 ```json
 {
   "Version": "2012-10-17",
@@ -77,7 +89,7 @@ branch rule (section 2) lets only `main` use it.
       "Condition": {
         "StringEquals": {
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-          "token.actions.githubusercontent.com:sub": "repo:NestorBracho/portfolio-assistant:environment:production"
+          "token.actions.githubusercontent.com:sub": "repo:NestorBracho@6404172/portfolio-assistant@1471905515:environment:production"
         }
       }
     }

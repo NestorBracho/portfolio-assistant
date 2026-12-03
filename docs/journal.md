@@ -194,6 +194,13 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   criteria, two of them with a judge's reason that contradicts its verdict. Story 9.3's own pull request changes
   `evals/`, so it ran live and could not pass; it was merged red, and `live-evals` stays out of branch protection until
   the baseline lists the known failures. `contact` passed 2 of 9. Source: story 9.3's first live run, 2026-12-03.
+- **GitHub's OIDC subject is immutable now.** The deploy role's trust policy, written from the runbook as
+  `repo:<owner>/<repo>:environment:production`, refused the first deploy with `Not authorized to perform
+  sts:AssumeRoleWithWebIdentity`: the repository's token says `repo:<owner>@<id>/<repo>@<id>:environment:production`,
+  so a rename or a new repository of the same name no longer matches. `gh api
+  repos/<owner>/<repo>/actions/oidc/customization/sub` prints the prefix. The second deploy went through: 52 chunks
+  embedded (11,229 tokens), and the same ingestion run again embedded none. Source: the first production deploy,
+  2026-12-03.
 
 ## Open questions for the post
 
