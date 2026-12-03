@@ -160,6 +160,17 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   starts, so a run rarely pays for an answer it cannot afford to judge; the judgement is checked again on the real
   request. With today's prompt the estimate of one case is about 0.25 EUR, almost all of it the judge's three
   possible attempts at their full output, so a 1 EUR run stops once about 0.75 EUR is spent. Source: story 9.2.
+- **A required check must always report.** A workflow filtered with `paths:` never runs on a pull request that
+  changes only `docs/`, and a required check that never reports blocks the merge forever. So the live check runs on
+  every pull request and decides for itself: `evals/ci.py` holds the one list of paths that can change Clio, reads the
+  diff on stdin and prints `true` or `false`; on `false` the job passes without a provider call. The same module turns
+  `CONFIDENTIAL_TERMS` into `::add-mask::` commands before anything else runs, with the runner's own `python3` and the
+  standard library alone, and it parses the list through the same function settings use, so CI can never split the
+  list one way and the run another. GitHub's masking is exact, so each term is registered in its common written forms
+  (as written, lower, upper and title case, without accents, decomposed, JSON-escaped); another mixing, or a term split
+  across lines, is not masked by GitHub, and what keeps the report and the summary clean is `run_evals`'s own masking
+  (AD-24). The run measures the pull request's head, not GitHub's merge commit, so the report names a commit anyone
+  can open. Source: story 9.3.
 
 ## Open questions for the post
 

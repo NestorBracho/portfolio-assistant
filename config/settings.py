@@ -4,14 +4,13 @@ Every value comes from the environment (AD-11): this is the only module that rea
 repository root is read when present; variables already set in the environment take precedence.
 """
 
-import re
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import environ
 from django.core.exceptions import ImproperlyConfigured
 
-from assistant.core.confidential import fold
+from assistant.core.confidential import parse_terms
 from assistant.core.pricing import ModelPrice, Prices, UnknownModelError
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -224,15 +223,12 @@ def _confidential_terms():
     name of another variable and print it in its error. No message here ever holds a term, only its position.
     """
     raw = env.ENVIRON.get('CONFIDENTIAL_TERMS', '')
-    terms = tuple(term for part in raw.split(';') if (term := part.strip()))
-    for position, term in enumerate(terms, start=1):
-        # Counted folded, as the matcher sees it: `...` or a term of accents alone would match nothing or anything
-        if len(re.findall(r'\w', fold(term))) < 3:
-            raise ImproperlyConfigured(
-                f'CONFIDENTIAL_TERMS: term {position} has fewer than 3 letters or digits, so it would match ordinary '
-                'words or nothing'
-            )
-    return terms
+    try:
+        return parse_terms(raw)
+    except ValueError as error:
+        message = str(error)
+    # Raised outside the handler, so the error carries no cause or context that could hold the list
+    raise ImproperlyConfigured(message)
 
 
 # Evaluation (FR26-FR39, ADR 9). CONFIDENTIAL_TERMS is never logged or printed, and nothing but `evals` and the core's
