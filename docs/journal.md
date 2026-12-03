@@ -148,6 +148,18 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   one run can never be scored against another. The report reader was written before `run_evals` (story 9.2) exists,
   so its docstring states the subset 9.2 must write: the contract went first, as with the cases in 8.1. Source:
   `evals/agreement.py`.
+- **One command, one record.** Story 9.2's `run_evals` asks every case through `config.wiring.compose` with only
+  the store replaced, so the live tier answers with production's stages, prompt, model and retrieval, and measures
+  recall@k in the same pass. To measure retrieval without copying it, the index checks and the per-case ranking moved
+  out of `evaluate_retrieval` into `persistence/retrieval_run`, and both commands call it; a test runs both on one
+  index and compares their figures. The report is masked as a whole, keys included, and the summary is rendered from
+  the masked report, so no path can write a term that skipped the masking. Source: story 9.2.
+- **A budget is checked before each call, against an estimate that errs high.** A run cannot know what a call costs
+  before making it, so it estimates: a token counted as at most one character of what is sent, every attempt the client
+  may make paid, the output at its cap. A case is checked whole (the turn and room for its judgement) before it
+  starts, so a run rarely pays for an answer it cannot afford to judge; the judgement is checked again on the real
+  request. With today's prompt the estimate of one case is about 0.25 EUR, almost all of it the judge's three
+  possible attempts at their full output, so a 1 EUR run stops once about 0.75 EUR is spent. Source: story 9.2.
 
 ## Open questions for the post
 

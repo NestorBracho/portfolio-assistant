@@ -117,7 +117,7 @@ Each phase is done only when it meets its definition of done and its metrics are
 |---|------------------------------|------------------------------------------------------------------------------|-------------|
 | 1 | Model, prompt and logging    | `POST /api/chat/`, a versioned system prompt, every message logged with tokens, latency and cost; rate limit, spending cap, kill switch, retention and backups | built; never deployed on its own, measured offline |
 | 2 | RAG                          | Knowledge base ingestion into pgvector, retrieval and cited sources          | built, [measured offline](docs/results-phase-2.md); not deployed yet |
-| 3 | Evaluations                  | A suite of evaluation cases in CI that blocks regressions                    | in progress: epic 8 (the cases, their checks and the offline tier) is built; the judge (story 9.1) is under way |
+| 3 | Evaluations                  | A suite of evaluation cases in CI that blocks regressions                    | in progress: epic 8 (the cases, their checks and the offline tier), the judge (story 9.1) and `run_evals`, the live tier's command (story 9.2), are built; the CI check (story 9.3) is next |
 | 4 | Tools and access control     | `get_case_study`, `get_stack`, `create_contact_request`, an admin panel       | planned     |
 | 5 | Guardrails                   | Prompt injection and off-topic detection, checks on confidential data        | planned     |
 | 6 | Cache and router             | Redis cache and a cheap/strong model router                                  | planned     |

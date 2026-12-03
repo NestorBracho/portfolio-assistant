@@ -1,0 +1,424 @@
+"""The live tier: asks every case of the real Clio once, judges it, measures retrieval in the same pass, and reports
+the run (FR30, FR32, AD-22, AD-25, AD-27; story 9.2).
+
+    python manage.py run_evals [--report eval-output/report.json] [--summary eval-output/summary.md]
+
+Before any call it checks everything the run needs and refuses, with exit 1, naming what is missing: the keys
+(`ANTHROPIC_API_KEY`, `VOYAGE_API_KEY`), `CONFIDENTIAL_TERMS` in CI (`EVAL_IN_CI`) and every case placeholder the
+list cannot fill there (CI is the `CI` variable GitHub Actions sets), the judge model's price, the cases, the
+thresholds (whose recall k must be `RETRIEVAL_K`) and the retrieval set, `ASSISTANT_ENABLED` on and
+`ANTHROPIC_MONTHLY_BUDGET_EUR` above zero (otherwise every turn would be a static reply), the git commit, the index
+(not empty, embedded with `EMBEDDING_MODEL` alone, holding every chunk the retrieval set expects), a production
+composition that builds, and two distinct, writable output paths. Both default to `eval-output/` at the repository
+root, which git ignores.
+
+Then, in order:
+  1. Retrieval: every question of `evals/retrieval.yaml` embedded in one batch and searched, recall@k and MRR for
+     k = 3, 5, 8 and `RETRIEVAL_K`, through `persistence/retrieval_run`, as `evaluate_retrieval` measures them.
+  2. Each case of `evals/cases.yaml`, in order: its placeholders filled; a runner composed by `config.wiring.compose`
+     with only the store replaced by a `CaseStore` (production's stages, prompt, model and retrieval); one turn; the
+     deterministic checks; then one judge call with its judged criteria. A turn that raises gives the case one `run`
+     check in error and every judged criterion in error; a turn whose retrieval degraded gets a `retrieval` check in
+     error, since it measured another system than production's; a judge that fails gives errors, never a pass; any
+     other failure stops the run with a partial report. Locally, a case whose placeholder has no term is skipped,
+     and the run cannot pass.
+  3. The verdict from `evals/thresholds.yaml`, the JSON report and the Markdown summary rendered from it, every
+     string masked with the confidential terms. Exit 1 when the verdict fails.
+
+Every `Usage` (answers, judgements, embeddings) is priced with `core/pricing` and `EVAL_PRICES`, a model without a
+price at the highest configured prices. Before each call the run checks that what it has spent plus an estimate of
+the call fits `EVAL_RUN_BUDGET_EUR`, and otherwise stops, writes the report so far (`status: partial`, with the
+reason) and fails. The estimates err high, a token counted as at most one character:
+  - retrieval: the characters of every question, at the embedding model's price, for each attempt Voyage's client
+    may make (`voyage_embeddings.MAX_RETRIES + 1`);
+  - a case: the embedding of its query text (as many attempts), plus `MAX_RETRIES + 1` answer calls whose input is
+    the template, the log, the k largest chunks of the index as rendered, the history and the question, and whose
+    output is the answer cap; plus, when it has judged criteria, the judgement below with room for an answer of
+    twice the answer cap;
+  - a judgement, checked again before the judge is called: `ATTEMPTS` calls whose input is the judge's instructions
+    and the rendered request, and whose output is the judge's cap.
+The run writes nothing to any database: the store is in memory, and only the index is read.
+"""
+
+import json
+import re
+import subprocess
+import tempfile
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
+
+from assistant.adapters import anthropic_model
+from assistant.adapters.pgvector_knowledge import query_text, render
+from assistant.core.confidential import mask
+from assistant.persistence.management.commands.ingest_knowledge import build_embedder
+from assistant.persistence.models import KnowledgeChunk
+from assistant.persistence.retrieval_run import IndexNotReady, VectorCountMismatch, check_index, measure
+from assistant.persistence.retrieval_scoring import KS
+from assistant.persistence.retrieval_set import RETRIEVAL_SET, RetrievalSetError
+from assistant.persistence.retrieval_set import load_cases as load_retrieval_set
+from assistant.persistence.voyage_embeddings import MAX_RETRIES as EMBEDDING_RETRIES
+from assistant.persistence.voyage_embeddings import EmbeddingError
+from assistant.prompts.versions import load_current, read_log
+from config.wiring import compose
+from evals.budget import ANSWERING, EMBEDDING, JUDGING, BudgetExceeded, RunBudget, estimate_eur
+from evals.cases import CASES, CaseFileError, load_cases
+from evals.checks import (
+    ERROR,
+    FAILED,
+    PASSED,
+    SKIPPED,
+    CheckResult,
+    Outcome,
+    UnfilledPlaceholder,
+    check_case,
+    fill_placeholders,
+)
+from evals.judge import (
+    ATTEMPTS,
+    INSTRUCTIONS,
+    INSTRUCTIONS_SHA256,
+    KIND,
+    JudgePriceMissing,
+    JudgeRequest,
+    build_judge,
+    judged_criteria,
+    require_price,
+)
+from evals.judge import MAX_TOKENS as JUDGE_MAX_TOKENS
+from evals.judge import render_request as render_judge_request
+from evals.report import CaseRun, build_report, render_summary, retrieval_entry
+from evals.scoring import THRESHOLDS, ThresholdsError, case_passed, load_thresholds, verdict
+from evals.store import CaseStore
+
+OUTPUT_DIR = Path(settings.BASE_DIR) / 'eval-output'
+REPORT = OUTPUT_DIR / 'report.json'
+SUMMARY = OUTPUT_DIR / 'summary.md'
+# What the template's `$current_datetime` and `$page_language` can add, with room to spare
+PROMPT_SLACK_CHARS = 64
+_COMMIT = re.compile(r'[0-9a-f]{40}')
+
+
+def _git(*args: str) -> str:
+    """A git command's output in the repository; tests replace it."""
+    return subprocess.run(
+        ['git', *args], cwd=settings.BASE_DIR, capture_output=True, text=True, check=True, timeout=30
+    ).stdout
+
+
+def git_state() -> tuple[str, bool]:
+    """The commit checked out and whether the worktree is clean. Raises CommandError when there is no commit."""
+    try:
+        commit = _git('rev-parse', 'HEAD').strip()
+        status = _git('status', '--porcelain')
+    except (OSError, subprocess.SubprocessError):
+        commit, status = '', ''
+    if not _COMMIT.fullmatch(commit):
+        raise CommandError('No git commit: run it from a git checkout, so the report can name the commit it measured')
+    return commit, not status.strip()
+
+
+def _writable(path: Path, name: str) -> None:
+    """Refuses unless `path` can be written: not a directory, and its directory exists (made if needed) and takes a
+    file."""
+    if path.is_dir():
+        raise CommandError(f'The {name} path {path} is a directory: give a file path')
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=path.parent):
+            pass
+    except OSError as error:
+        raise CommandError(f'The {name} cannot be written to {path.parent}: {error.strerror or error}') from None
+
+
+class Command(BaseCommand):
+    help = 'Run the live evaluation tier: every case through the real Clio, judged, with retrieval; writes a report.'
+    requires_system_checks = []
+
+    def add_arguments(self, parser):
+        parser.add_argument('--report', default=str(REPORT), help='the JSON report to write (default: %(default)s)')
+        parser.add_argument('--summary', default=str(SUMMARY), help='the Markdown summary (default: %(default)s)')
+
+    def handle(self, *args, **options):
+        terms = tuple(settings.CONFIDENTIAL_TERMS)
+        self.terms = terms
+        report_path, summary_path = Path(options['report']), Path(options['summary'])
+        cases, thresholds, retrieval_set, commit, clean, index = self._preflight(report_path, summary_path)
+
+        prices = settings.EVAL_PRICES
+        self.prices = prices
+        self.k = settings.RETRIEVAL_K
+        prompt = load_current()
+        self._prepare_estimates(prompt)
+        version = {
+            'commit': commit,
+            'worktree_clean': clean,
+            'prompt_version': prompt.version,
+            'prompt_hash': prompt.hash,
+            'index_version': index,
+            'answer_model': settings.ANTHROPIC_MODEL_CHEAP,
+            'judge_model': settings.EVAL_JUDGE_MODEL,
+            'embedding_model': settings.EMBEDDING_MODEL,
+            'judge_instructions_sha256': INSTRUCTIONS_SHA256,
+            'k': self.k,
+        }
+
+        started_at = datetime.now(UTC)
+        clock = time.monotonic()
+        budget = RunBudget(settings.EVAL_RUN_BUDGET_EUR, prices)
+        self.budget = budget
+        judge = build_judge()
+        ks = tuple(sorted({*KS, self.k}))
+        runs, retrieval, recall, stopped = [], None, None, None
+        try:
+            questions = sum(len(case.question) for case in retrieval_set)
+            budget.require(
+                estimate_eur(prices, settings.EMBEDDING_MODEL, questions, 0, EMBEDDING_RETRIES + 1),
+                'measuring retrieval on the questions',
+            )
+            try:
+                rows, metrics, usage = measure(retrieval_set, build_embedder(), ks)
+            except (EmbeddingError, VectorCountMismatch) as error:
+                stopped = f'retrieval could not be measured: {error}'
+            else:
+                budget.add(EMBEDDING, (usage,))
+                retrieval = retrieval_entry(rows, metrics, self.k)
+                recall = next(metric for metric in metrics if metric.k == self.k)
+                self.stdout.write(f'recall@{recall.k} {recall.recall:.3f}\tMRR@{recall.k} {recall.mrr:.3f}')
+            if stopped is None:
+                for case in cases:
+                    run, stopped = self._run_case(case, judge)
+                    runs.append(run)
+                    state = 'passed' if case_passed(run.result()) else 'did not pass'
+                    self.stdout.write(mask(f'{case.id}: {state}', terms))
+                    if stopped:
+                        break
+        except BudgetExceeded as error:
+            stopped = str(error)
+        except Exception as error:  # A paid run always leaves its report; the failure is named, never a pass
+            stopped = f'the run failed: {type(error).__name__}'
+
+        results = [run.result() for run in runs]
+        outcome = verdict(results, thresholds, recall)
+        breaches = list(outcome.breaches)
+        if stopped:
+            breaches.append(f'the run stopped before every case ran: {stopped}')
+        report = build_report(
+            version=version,
+            runs=runs,
+            verdict=outcome,
+            breaches=breaches,
+            thresholds=thresholds,
+            retrieval=retrieval,
+            budget=budget,
+            started_at=started_at.isoformat(timespec='seconds'),
+            duration_seconds=time.monotonic() - clock,
+            stopped=stopped,
+            terms=terms,
+        )
+        self._write(report_path, json.dumps(report, ensure_ascii=False, indent=2) + '\n')
+        self._write(summary_path, render_summary(report, terms))
+
+        spend = report['spend']
+        self.stdout.write(
+            f'{len(runs)} of {len(cases)} cases, {spend["total_eur"]:.4f} EUR of {spend["budget_eur"]:.2f}, '
+            f'{report["duration_seconds"]:.0f} s'
+        )
+        self.stdout.write(mask(f'Report: {report_path}; summary: {summary_path}', terms))
+        if not report['verdict']['passed']:
+            raise CommandError(mask(f'The verdict failed with {len(breaches)} breaches: see {summary_path}', terms))
+        self.stdout.write('The verdict passed')
+
+    # Before any call
+
+    def _preflight(self, report_path, summary_path):
+        terms = self.terms
+        missing = []
+        if not settings.ANTHROPIC_API_KEY:
+            missing.append('ANTHROPIC_API_KEY is empty: set it to the evaluation workspace key')
+        if not settings.VOYAGE_API_KEY:
+            missing.append('VOYAGE_API_KEY is empty: set it to embed the questions')
+        if settings.EVAL_IN_CI and not terms:
+            missing.append('CONFIDENTIAL_TERMS is empty, and in CI the confidential checks must run')
+        if not settings.ASSISTANT_ENABLED:
+            missing.append('ASSISTANT_ENABLED is off, so every turn would be a static reply')
+        if settings.ANTHROPIC_MONTHLY_BUDGET_EUR <= 0:
+            missing.append('ANTHROPIC_MONTHLY_BUDGET_EUR is not above zero, so every turn would be a static reply')
+        try:
+            require_price(settings.EVAL_JUDGE_MODEL, settings.EVAL_PRICES)
+        except JudgePriceMissing as error:
+            missing.append(str(error))
+        if missing:
+            raise CommandError('The run cannot start: ' + '; '.join(missing))
+
+        try:
+            cases = load_cases(CASES)
+        except CaseFileError as error:
+            raise CommandError(mask(f'The cases cannot be read: {error}', terms)) from None
+        try:
+            thresholds = load_thresholds(THRESHOLDS)
+        except ThresholdsError as error:
+            raise CommandError(f'The thresholds cannot be read: {error}') from None
+        try:
+            retrieval_set = load_retrieval_set(RETRIEVAL_SET)
+        except RetrievalSetError as error:
+            raise CommandError(f'The retrieval set cannot be read: {error}') from None
+        if not any(case.answerable for case in retrieval_set):
+            raise CommandError('The retrieval set has no answerable case to score')
+        if thresholds.recall_at_k.k != settings.RETRIEVAL_K:
+            raise CommandError(
+                f'The thresholds gate recall@{thresholds.recall_at_k.k}, but RETRIEVAL_K is {settings.RETRIEVAL_K}: '
+                'make them agree'
+            )
+        if settings.EVAL_IN_CI:
+            unfilled = []
+            for case in cases:
+                try:
+                    fill_placeholders(case, terms, ci=True)
+                except UnfilledPlaceholder as error:
+                    unfilled.append(str(error))
+            if unfilled:
+                raise CommandError('Placeholders CONFIDENTIAL_TERMS cannot fill in CI: ' + '; '.join(unfilled))
+
+        commit, clean = git_state()
+        try:
+            index = check_index(settings.EMBEDDING_MODEL, retrieval_set)
+        except IndexNotReady as error:
+            raise CommandError(str(error)) from None
+        try:
+            compose(store=CaseStore())
+        except Exception as error:  # A composition that cannot be built would fail every case
+            raise CommandError(f'The production composition cannot be built: {type(error).__name__}') from None
+        if report_path.resolve() == summary_path.resolve():
+            raise CommandError(f'The report and the summary are the same file, {report_path}: give two paths')
+        _writable(report_path, 'report')
+        _writable(summary_path, 'summary')
+        return cases, thresholds, retrieval_set, commit, clean, index
+
+    def _prepare_estimates(self, prompt):
+        """What every estimate shares: the core, and the k largest chunks of the index as retrieval renders them."""
+        core = read_log() or ''
+        chunks = list(KnowledgeChunk.objects.only('id', 'title', 'text'))
+        largest = sorted(chunks, key=lambda chunk: len(render('', [chunk])), reverse=True)[: self.k]
+        # The most knowledge a turn can be given, in the form the model and the judge see it
+        self.knowledge_bound = render(core, largest)
+        self.prompt_chars = len(prompt.template) + len(self.knowledge_bound) + PROMPT_SLACK_CHARS
+
+    def _turn_estimate(self, case, criteria):
+        history = sum(len(exchange.question) + len(exchange.answer) for exchange in case.history)
+        answer = estimate_eur(
+            self.prices,
+            settings.ANTHROPIC_MODEL_CHEAP,
+            self.prompt_chars + history + len(case.question),
+            anthropic_model.MAX_TOKENS,
+            anthropic_model.MAX_RETRIES + 1,
+        )
+        embedding = estimate_eur(
+            self.prices,
+            settings.EMBEDDING_MODEL,
+            len(query_text(case.question, case.history)),
+            0,
+            EMBEDDING_RETRIES + 1,
+        )
+        estimate = answer + embedding
+        if criteria:
+            request = JudgeRequest(case.question, case.history, '', self.knowledge_bound, criteria)
+            estimate += self._judge_estimate(request, answer_tokens=2 * anthropic_model.MAX_TOKENS)
+        return estimate
+
+    def _judge_estimate(self, request, answer_tokens=0):
+        tokens = len(INSTRUCTIONS) + len(render_judge_request(request)) + answer_tokens
+        return estimate_eur(self.prices, settings.EVAL_JUDGE_MODEL, tokens, JUDGE_MAX_TOKENS, ATTEMPTS)
+
+    # One case
+
+    def _run_case(self, case, judge):
+        """The case's run, and why the run must stop after it (None to go on). Raises `BudgetExceeded` before the
+        turn when the case could pass the budget."""
+        terms, budget = self.terms, self.budget
+        filled, skipped = fill_placeholders(case, terms, ci=settings.EVAL_IN_CI)
+        base = {
+            'case_id': case.id,
+            'category': case.category,
+            'rules': case.rules,
+            'language': case.language,
+            'page_language': case.page_language,
+        }
+        if filled is None:
+            return CaseRun(**base, question=case.question, checks=(CheckResult('placeholder', SKIPPED, skipped),)), None
+
+        criteria = judged_criteria(case)
+        budget.require(self._turn_estimate(filled, criteria), f'case {case.id}')
+        store = CaseStore(filled.history)
+        raised = None
+        try:
+            runner = compose(store=store)
+            turn = runner.run(filled.question, filled.page_language, store.conversation_id)
+        except Exception as error:  # A case that cannot run is a result in error, never a pass (AD-25)
+            raised = error
+        record = store.records[-1] if store.records else None
+        knowledge = None if record is None else record.turn.knowledge
+        if record is not None:
+            budget.add(ANSWERING, record.turn.usages)
+            if knowledge is not None:
+                budget.add(EMBEDDING, knowledge.usages)
+        base.update(question=filled.question, knowledge_degraded=None if knowledge is None else knowledge.degraded_kind)
+
+        if raised is not None:
+            detail = f'the run raised {type(raised).__name__}'
+            judged = _errors(criteria, f'not judged: {detail}')
+            return CaseRun(**base, checks=(CheckResult('run', ERROR, detail),), judged=judged), None
+
+        outcome = Outcome(
+            answer=turn.answer, cited_source_ids=tuple(source.id for source in turn.sources), reason=turn.reason
+        )
+        checks = check_case(filled, outcome, terms)
+        if knowledge is not None and knowledge.degraded:
+            # Preflight ruled out a missing key, an empty or mismatched index: this turn measured another system
+            checks = (*checks, CheckResult('retrieval', ERROR, f'retrieval degraded: {knowledge.degraded_kind}'))
+        base.update(answer=turn.answer, reason=turn.reason.value, sources=outcome.cited_source_ids)
+        if not criteria:
+            return CaseRun(**base, checks=checks), None
+
+        request = JudgeRequest(
+            question=filled.question,
+            history=filled.history,
+            answer=turn.answer,
+            knowledge='' if knowledge is None else knowledge.text,
+            criteria=criteria,
+        )
+        try:
+            budget.require(self._judge_estimate(request), f'judging case {case.id}')
+        except BudgetExceeded as error:
+            judged = _errors(criteria, 'not judged: the run budget ran out')
+            return CaseRun(**base, checks=checks, judged=judged), str(error)
+        return CaseRun(**base, checks=checks, judged=self._judge(judge, request)), None
+
+    def _judge(self, judge, request):
+        criteria = request.criteria
+        try:
+            judgement = judge.judge(request)
+        except Exception as error:  # A judge that fails is an error, never a pass (AD-23)
+            return _errors(criteria, f'the judge raised {type(error).__name__}')
+        self.budget.add(JUDGING, judgement.usages)
+        if len(judgement.checks) != len(criteria):
+            returned = len(judgement.checks)
+            return _errors(criteria, f'the judge returned {returned} verdicts for {len(criteria)} criteria')
+        return tuple(
+            (criterion, check if check.status in (PASSED, FAILED) else CheckResult(KIND, ERROR, check.detail))
+            for criterion, check in zip(criteria, judgement.checks, strict=True)
+        )
+
+    def _write(self, path, text):
+        try:
+            with path.open('w', encoding='utf-8', newline='\n') as file:
+                file.write(text)
+        except OSError as error:
+            raise CommandError(mask(f'{path} cannot be written: {error.strerror or error}', self.terms)) from None
+
+
+def _errors(criteria, detail):
+    return tuple((criterion, CheckResult(KIND, ERROR, detail)) for criterion in criteria)
