@@ -395,7 +395,7 @@ Deployment:
 
 ```mermaid
 flowchart LR
-    widget(["widget on nestorbracho.com"]) --> cf["Cloudflare api.nestorbracho.com"]
+    widget(["widget on nestorbracho.com"]) --> cf["Cloudflare clio.nestorbracho.com"]
     subgraph ec2["EC2, Docker Compose"]
         nginx["nginx (origin certificate)"] --> api["api: gunicorn + Django"]
         cron["cron: supercronic, same image"]

@@ -182,7 +182,7 @@ for service in $services; do
 done
 
 # Through nginx, with the name Cloudflare sends; -k because the origin certificate is not publicly trusted
-host='api.nestorbracho.com'
+host='clio.nestorbracho.com'
 status=''
 for _ in 1 2 3 4 5 6 7 8 9 10; do
     status="$(curl --silent --insecure --max-time 10 --output /dev/null --write-out '%{http_code}' \

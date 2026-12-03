@@ -76,7 +76,7 @@ into retrieval. Later phases add the rest.
 
 ```mermaid
 flowchart LR
-    widget(["Chat widget<br/>nestorbracho.com"]) --> cf["Cloudflare<br/>api.nestorbracho.com"]
+    widget(["Chat widget<br/>nestorbracho.com"]) --> cf["Cloudflare<br/>clio.nestorbracho.com"]
     subgraph ec2["One EC2 instance, Docker Compose"]
         nginx["nginx"] --> app["Django API<br/>gunicorn"]
         cron["Scheduled jobs<br/>knowledge refresh, purge,<br/>backups, restore check"]
@@ -101,7 +101,7 @@ flowchart LR
   `knowledge/` and the blog's posts, refreshed on every deploy and every night
 - **Rate limits:** Redis
 - **Infrastructure:** Docker Compose on a single EC2 instance ([ADR 3](docs/adr/0003-ec2-with-docker-compose.md)),
-  behind Cloudflare at `api.nestorbracho.com` ([ADR 5](docs/adr/0005-the-api-behind-cloudflare-on-a-subdomain.md)),
+  behind Cloudflare at `clio.nestorbracho.com` ([ADR 5](docs/adr/0005-the-api-behind-cloudflare-on-a-subdomain.md)),
   deployed by GitHub Actions through AWS Systems Manager with OpenID Connect, with no SSH; nightly backups to S3
 - **Quality:** pytest, ruff, import-linter, pre-commit and gitleaks, all in CI
 - **Later phases:** a Redis cache (phase 6) and Langfuse for observability (phase 7)

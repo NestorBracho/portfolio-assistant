@@ -91,7 +91,7 @@ def test_an_allowed_post_gets_the_view_response_and_its_origin(client):
         'https://evil.example',
         'http://nestorbracho.com',
         'https://nestorbracho.com:8443',
-        'https://api.nestorbracho.com',
+        'https://clio.nestorbracho.com',
     ],
     ids=['other-site', 'other-scheme', 'other-port', 'other-subdomain'],
 )

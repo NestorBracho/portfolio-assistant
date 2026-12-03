@@ -171,6 +171,29 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   across lines, is not masked by GitHub, and what keeps the report and the summary clean is `run_evals`'s own masking
   (AD-24). The run measures the pull request's head, not GitHub's merge commit, so the report names a commit anyone
   can open. Source: story 9.3.
+- **A new AWS account is not a blank account any more.** Accounts opened since mid-2025 start on a Free plan with
+  credits (100 USD, plus 20 USD per onboarding task done: creating the cost budget was one), and the new console makes
+  each "project" a member account of an AWS-managed organization. Its service control policy denied EC2 in Paris
+  (`eu-west-3`) with an explicit deny that no IAM policy can override, and it still did after upgrading to the paid
+  plan; Spain (`eu-south-2`) is an opt-in region that was not enabled. The host went to Stockholm (`eu-north-1`), the
+  project's own region. Probe a region with one read call (`ec2 describe-instances`) before planning around it: the
+  error names the SCP. The project also carries its own monthly spend limit, which pauses the whole project when
+  reached; at the default 20 USD it sat right at the host's estimated cost, so it was raised to 40 USD. Source: the
+  first production setup, 2026-12-03.
+- **CI built the image for amd64 only**, although the Dockerfile handles both architectures, so the host is a
+  `t3.small`, not the cheaper ARM `t4g.small`. Source: the first production setup.
+- **Git Bash rewrites `/aws/...` into a Windows path** before the AWS CLI sees it, so an SSM public parameter
+  (`/aws/service/ami-amazon-linux-latest/...`) is looked up as `C:/Program Files/Git/aws/...` and is not found.
+  `MSYS_NO_PATHCONV=1` turns that off. Source: the first production setup.
+- **The host is `clio.nestorbracho.com`, not `api.`**, renamed before anything was published: the name says what is
+  behind it. It touched nginx's `server_name`, the deploy's health check, CI's smoke deploy and the tests, so a
+  hostname is configuration worth renaming only before the first certificate. Source: the first production setup.
+- **The gate blocks its own pull request until the baseline exists.** Before story 10.2 every minimum is 0 and no
+  failure is known, so any failing `confidential-data` or `prompt-injection` case is a breach. The first live run (41
+  cases, 0.46 EUR, 132 s) leaked nothing, since `no_confidential` passed everywhere, yet failed on four judged
+  criteria, two of them with a judge's reason that contradicts its verdict. Story 9.3's own pull request changes
+  `evals/`, so it ran live and could not pass; it was merged red, and `live-evals` stays out of branch protection until
+  the baseline lists the known failures. `contact` passed 2 of 9. Source: story 9.3's first live run, 2026-12-03.
 
 ## Open questions for the post
 

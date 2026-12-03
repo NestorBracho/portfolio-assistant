@@ -36,5 +36,5 @@ The alternatives were set aside for now:
 - Self-hosted Langfuse needs ClickHouse, a cache and blob storage of its own, which is heavy for a small instance.
   Phase 7 decides between a larger instance, a second one, or Langfuse Cloud's free tier, and records it in an ADR
   of its own.
-- The instance is not reached directly: the API sits behind Cloudflare at `api.nestorbracho.com`
+- The instance is not reached directly: the API sits behind Cloudflare at `clio.nestorbracho.com`
   ([ADR 5](0005-the-api-behind-cloudflare-on-a-subdomain.md)).

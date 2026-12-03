@@ -1,6 +1,6 @@
 # The production host
 
-How the EC2 instance behind `api.nestorbracho.com` is built and kept, by hand, in the AWS and Cloudflare consoles
+How the EC2 instance behind `clio.nestorbracho.com` is built and kept, by hand, in the AWS and Cloudflare consoles
 ([ADR 3](adr/0003-ec2-with-docker-compose.md), [ADR 5](adr/0005-the-api-behind-cloudflare-on-a-subdomain.md)).
 This page covers the host; deploying new versions to it, and rolling them back, is in
 [the deploy runbook](runbook-deploy.md).
@@ -87,13 +87,13 @@ generated on the instance and never leaves it (ADR 5):
 sudo mkdir -p /etc/ssl/cloudflare-origin
 sudo chmod 755 /etc/ssl/cloudflare-origin     # owned by root; nginx's master process runs as root
 cd /etc/ssl/cloudflare-origin
-sudo openssl req -new -newkey rsa:2048 -nodes -keyout origin.key -out origin.csr -subj "/CN=api.nestorbracho.com"
+sudo openssl req -new -newkey rsa:2048 -nodes -keyout origin.key -out origin.csr -subj "/CN=clio.nestorbracho.com"
 sudo chmod 600 origin.key
 sudo cat origin.csr
 ```
 
 In Cloudflare: the zone, **SSL/TLS**, **Origin Server**, **Create Certificate**, **Use my private key and CSR**.
-Paste the CSR, list the hostname `api.nestorbracho.com` only, pick the validity (15 years is the longest), and
+Paste the CSR, list the hostname `clio.nestorbracho.com` only, pick the validity (15 years is the longest), and
 create it. Save the certificate it shows, PEM format, and delete the CSR:
 
 ```bash
@@ -110,7 +110,7 @@ To replace it, repeat the steps, then check and restart nginx (section 7).
 
 In the `nestorbracho.com` zone:
 
-- **DNS:** an `A` record `api` pointing at the Elastic IP, **Proxied** (orange cloud). No `AAAA` record unless the
+- **DNS:** an `A` record `clio` pointing at the Elastic IP, **Proxied** (orange cloud). No `AAAA` record unless the
   instance gets IPv6.
 - **SSL/TLS, Overview:** **Full (strict)**. This setting is zone-wide; the main site already runs with it.
 - **SSL/TLS, Edge Certificates:** **Always Use HTTPS** on, so visitors on HTTP are redirected before reaching the
@@ -139,7 +139,7 @@ The production values that differ from the example:
 |------------------------|------------------------------------------------------------------------|
 | `DJANGO_SECRET_KEY`    | its own, generated as the example says, never reused from development  |
 | `DJANGO_DEBUG`         | `False`                                                                |
-| `ALLOWED_HOSTS`        | `api.nestorbracho.com`, alone (the healthcheck sends the first entry)  |
+| `ALLOWED_HOSTS`        | `clio.nestorbracho.com`, alone (the healthcheck sends the first entry)  |
 | `CORS_ALLOWED_ORIGINS` | `https://nestorbracho.com` (`www` redirects to it)                     |
 | `POSTGRES_PASSWORD`    | its own; changing it later needs the password changed in PostgreSQL too |
 | `ANTHROPIC_API_KEY`    | the production key                                                     |
@@ -150,7 +150,7 @@ The production values that differ from the example:
 `DATABASE_URL` and `REDIS_URL` are overridden by Compose and can stay as in the example. With `DJANGO_DEBUG=False`
 the Django admin is mounted only when `ADMIN_ENABLED=True`, and even then nginx refuses `/admin` and `/static` with a
 404: the admin is reached only through an SSM tunnel to the api's loopback port, as the
-[runbook](runbook.md#labelling-conversations) describes. Leave `ALLOWED_HOSTS` as `api.nestorbracho.com` alone:
+[runbook](runbook.md#labelling-conversations) describes. Leave `ALLOWED_HOSTS` as `clio.nestorbracho.com` alone:
 `ADMIN_ENABLED` adds `localhost` and `127.0.0.1` after it.
 
 ## 7. Start, verify, restart
@@ -176,9 +176,9 @@ The `api` healthcheck calls `GET /healthz` inside the container, so healthy mean
 PostgreSQL. From a laptop, through Cloudflare:
 
 ```bash
-curl -si https://api.nestorbracho.com/healthz        # 200, {"status":"ok"}, one Cache-Control: no-store, HSTS
+curl -si https://clio.nestorbracho.com/healthz        # 200, {"status":"ok"}, one Cache-Control: no-store, HSTS
 curl -si --max-time 10 https://<elastic-ip>/healthz -k   # times out: the security group drops it
-curl -si https://api.nestorbracho.com/admin/          # 404 from nginx, whether the admin is enabled or not
+curl -si https://clio.nestorbracho.com/admin/          # 404 from nginx, whether the admin is enabled or not
 ```
 
 After editing `.env`, `$COMPOSE up -d --wait` recreates the services whose configuration changed. For a new

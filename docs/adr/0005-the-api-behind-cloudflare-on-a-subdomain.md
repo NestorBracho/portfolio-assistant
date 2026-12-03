@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-25
+- **Amended:** 2026-12-03, before the first deploy: the subdomain is `clio`, not `api`, so the name says what is behind it.
 
 ## Context
 
@@ -15,7 +16,7 @@ traffic. That setup has worked well, and the domain is already managed there.
 
 ## Decision
 
-Serve the API at **`api.nestorbracho.com`**, as a proxied record in the same Cloudflare zone as the main site, with
+Serve the API at **`clio.nestorbracho.com`**, as a proxied record in the same Cloudflare zone as the main site, with
 the same setup:
 
 - SSL/TLS set to **Full (strict)**. Visitors connect to Cloudflare, and Cloudflare reaches the instance over HTTPS
