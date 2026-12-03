@@ -23,5 +23,7 @@ class FileKnowledge:
             raise ValueError(f'the log {path} is blank')
         self._knowledge = Knowledge(text=text, source_ids=(SOURCE_ID,))
 
-    def knowledge_for(self, question: str, history: tuple[Exchange, ...]) -> Knowledge:
+    def knowledge_for(
+        self, question: str, history: tuple[Exchange, ...], *, page_title: str | None = None
+    ) -> Knowledge:
         return self._knowledge

@@ -201,6 +201,11 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   repos/<owner>/<repo>/actions/oidc/customization/sub` prints the prefix. The second deploy went through: 52 chunks
   embedded (11,229 tokens), and the same ingestion run again embedded none. Source: the first production deploy,
   2026-12-03.
+- **A page title is visitor text that lands in the system prompt.** For the widget on every page, the request gained
+  `page_path` and `page_title` (`clio-v5`). Anyone who can POST can set the title, so it is held to one line of 120
+  characters, escaped like the sections' attributes (the escaping moved into the core, since the core may not import
+  an adapter), and framed in the prompt as a label the browser reported. The path is a strict `/es|/en` slug pattern,
+  so it is stored; the title never is. Source: the page-context spec, 2026-12-03.
 
 ## Open questions for the post
 

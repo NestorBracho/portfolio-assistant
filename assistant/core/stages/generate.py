@@ -9,10 +9,13 @@ from datetime import UTC, datetime
 from string import Template
 
 from assistant.core import citations
+from assistant.core.markup import escape
 from assistant.core.ports import Clock, LanguageModel
 from assistant.core.turn import Continue, Turn
 
 CUT_OFF_STOP_REASON = 'max_tokens'
+# What the prompt shows for a page the request did not report
+NOT_GIVEN = 'not given'
 
 
 @dataclass(frozen=True)
@@ -46,6 +49,9 @@ class Generate:
             log='' if turn.knowledge is None else turn.knowledge.text,
             current_datetime=render_datetime(self._clock.now()),
             page_language=turn.page_language,
+            # As the browser reported them: the API validated both, and both are escaped so they read as data
+            page_path=escape(turn.page_path) if turn.page_path else NOT_GIVEN,
+            page_title=escape(turn.page_title) if turn.page_title else NOT_GIVEN,
         )
 
     def __call__(self, turn: Turn) -> Continue:

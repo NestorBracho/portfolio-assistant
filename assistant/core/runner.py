@@ -34,7 +34,15 @@ class Runner:
         self._clock = clock
         self._stages = tuple(stages)
 
-    def run(self, question: str, page_language: str, conversation_id: UUID | None = None) -> TurnResult:
+    def run(
+        self,
+        question: str,
+        page_language: str,
+        conversation_id: UUID | None = None,
+        *,
+        page_path: str | None = None,
+        page_title: str | None = None,
+    ) -> TurnResult:
         # A failure before the turn exists raises without a record
         started_at = self._clock.now()
         opened_id = self._store.open(conversation_id)
@@ -47,6 +55,8 @@ class Runner:
             question=question,
             page_language=page_language,
             history=tuple(history),
+            page_path=page_path,
+            page_title=page_title,
         )
 
         try:
@@ -101,6 +111,7 @@ def _loggable_fields(record, save_error_kind):
         'message_id': str(turn.message_id),
         'started_at': turn.started_at.isoformat(),
         'page_language': turn.page_language,
+        'page_path': turn.page_path,
         'reason': str(record.reason),
         'latency_ms': record.latency_ms,
         'error_kind': record.error_kind,

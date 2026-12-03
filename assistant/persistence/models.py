@@ -75,6 +75,9 @@ class Message(models.Model):
     # The retrieved sections the answer cites, from its marker, in cited order (story 6.5). Null unless the reason is
     # `answered` (static replies, errors) or the message predates story 6.5. Nullable (AD-14)
     cited_source_ids = models.JSONField(null=True, blank=True)
+    # The site-relative path of the page the visitor was reading, as the API validated it; null when the request gave
+    # none. The page's title is never stored. Nullable (AD-14)
+    page_path = models.CharField(max_length=200, null=True, blank=True)
     # A bad or invented answer, flagged by Nestor in the admin with a short note (story 4.2). Kept when the purge
     # empties the texts (AD-9). Database defaults too, so an image that predates the columns keeps inserting (AD-14)
     bad_answer = models.BooleanField(default=False, db_default=False)

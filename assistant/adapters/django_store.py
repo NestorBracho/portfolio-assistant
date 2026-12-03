@@ -51,6 +51,7 @@ class DjangoConversationStore:
             question=turn.question,
             answer=record.answer,
             page_language=turn.page_language,
+            page_path=turn.page_path,
             reason=Reason(record.reason).value,
             error_kind=record.error_kind,
             # A turn that made no model call leaves the model, tokens and cost null (AD-8)

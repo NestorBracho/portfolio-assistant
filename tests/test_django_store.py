@@ -413,3 +413,11 @@ class TestSpend:
         assert store.spend_eur(*self.NOV) == Decimal('0.007500')
         outcome = budget(turn)
         assert isinstance(outcome, Reply) and outcome.reason is Reason.BUDGET_REACHED
+
+
+def test_save_stores_the_page_path(store):
+    conversation_id = store.open(None)
+    assert save(store, conversation_id, page_path='/en/cases/wms/', page_title='Rebuilding a WMS').page_path == (
+        '/en/cases/wms/'
+    )
+    assert save(store, conversation_id).page_path is None

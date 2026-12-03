@@ -100,6 +100,23 @@ def test_a_follow_up_embeds_the_previous_question_then_the_question(embedder, co
     assert query_text(QUESTION, ()) == QUESTION
 
 
+def test_a_page_title_is_embedded_first(embedder, core):
+    index_near(embedder, QUESTION, 1)
+    adapter = PgvectorKnowledge(embedder, 5, core, model=MODEL)
+
+    adapter.knowledge_for(QUESTION, HISTORY, page_title='Rebuilding a WMS')
+    adapter.knowledge_for(QUESTION, (), page_title='Rebuilding a WMS')
+    adapter.knowledge_for(QUESTION, (), page_title=None)
+
+    assert embedder.calls == [
+        ('query', [f'Rebuilding a WMS\n¿Y antes?\n{QUESTION}']),
+        ('query', [f'Rebuilding a WMS\n{QUESTION}']),
+        ('query', [QUESTION]),
+    ]
+    assert query_text(QUESTION, HISTORY, None) == query_text(QUESTION, HISTORY)
+    assert query_text(QUESTION, HISTORY, '') == query_text(QUESTION, HISTORY)
+
+
 def test_k_and_the_query_vector_reach_the_search(embedder, core):
     calls = []
 

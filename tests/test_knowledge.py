@@ -37,7 +37,7 @@ def estimate_tokens(text):
     return math.ceil(len(text.encode('utf-8')) / BYTES_PER_TOKEN)
 
 
-def _turn(question='What does Nestor do?', history=HISTORY):
+def _turn(question='What does Nestor do?', history=HISTORY, **page):
     return Turn(
         conversation_id=uuid.uuid4(),
         message_id=uuid.uuid4(),
@@ -45,6 +45,7 @@ def _turn(question='What does Nestor do?', history=HISTORY):
         question=question,
         page_language='en',
         history=history,
+        **page,
     )
 
 
@@ -63,9 +64,18 @@ def test_the_stage_writes_the_sources_knowledge_and_nothing_else():
     assert source.calls == [(turn.question, turn.history)]
 
 
+def test_the_stage_passes_the_page_title_to_the_source():
+    source = FakeKnowledgeSource()
+
+    LookUpKnowledge(source)(_turn(page_path='/en/cases/wms/', page_title='Rebuilding a WMS'))
+    LookUpKnowledge(source)(_turn())
+
+    assert source.page_titles == ['Rebuilding a WMS', None]
+
+
 def test_a_source_error_propagates():
     class BrokenSource:
-        def knowledge_for(self, question, history):
+        def knowledge_for(self, question, history, *, page_title=None):
             raise OSError('the disk is gone')
 
     with pytest.raises(OSError):

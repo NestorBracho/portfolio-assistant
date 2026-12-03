@@ -82,7 +82,13 @@ class ChatView(_PublicView):
         # Outside the try: a runner that cannot be built is a misconfiguration, a 500 with its stack in the access line
         runner = self.get_runner()
         try:
-            result = runner.run(data['message'], data['page_language'], data['conversation_id'])
+            result = runner.run(
+                data['message'],
+                data['page_language'],
+                data['conversation_id'],
+                page_path=data['page_path'],
+                page_title=data['page_title'],
+            )
         except Exception as error:
             # The runner records the turn with reason `error` if it got as far as building one (AD-5).
             # No exc_info: the exception's message can quote the visitor

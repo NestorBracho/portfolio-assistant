@@ -2,10 +2,11 @@
 ADR 8, AD-17; stories 6.1 and 6.2).
 
 The core is the log, read once at construction through `read_log`, as `FileKnowledge` reads it, and passed on as
-read, so the prompt hash covers exactly what the model sees (AD-8). Each turn embeds the question (after the previous
-question, when there is history), takes the `k` nearest chunks with `knowledge_search.search`, the very function
-`evaluate_retrieval` measures, and returns the core followed by the chunks in rank order. The embedding's
-`Usage` rides in the `Knowledge`, so the store prices it into the message's cost and the spending cap counts it.
+read, so the prompt hash covers exactly what the model sees (AD-8). Each turn embeds, one per line, the title of the
+page the visitor is reading (when one is given), then the previous question (when there is history), then the
+question. It takes the `k` nearest chunks with `knowledge_search.search`, the very function `evaluate_retrieval`
+measures, and returns the core followed by the chunks in rank order. The embedding's `Usage` rides in the
+`Knowledge`, so the store prices it into the message's cost and the spending cap counts it.
 
 The index is read on every turn, before the paid embedding, so a manual `ingest_knowledge` shows up without a restart
 and an index that is empty, embedded with another model or unreadable costs nothing. A retrieval failure never stops
@@ -19,6 +20,7 @@ import logging
 from pathlib import Path
 
 from assistant.adapters.file_knowledge import SOURCE_ID
+from assistant.core.markup import escape
 from assistant.core.ports import Exchange, Knowledge, Section
 from assistant.persistence.ingestion import stored_index
 from assistant.persistence.knowledge_search import search as search_index
@@ -32,20 +34,16 @@ MODEL_MISMATCH = 'model_mismatch'
 # The width of `Message.knowledge_degraded_kind`
 KIND_LENGTH = 64
 
-_ESCAPES = (('&', '&amp;'), ('"', '&quot;'), ('<', '&lt;'), ('>', '&gt;'))
 
-
-def _attribute(value):
-    for raw, escaped in _ESCAPES:
-        value = value.replace(raw, escaped)
-    return value
-
-
-def query_text(question: str, history: tuple[Exchange, ...]) -> str:
-    """What is embedded for a turn: the question, after the previous question when there is one."""
+def query_text(question: str, history: tuple[Exchange, ...], page_title: str | None = None) -> str:
+    """What is embedded for a turn: the title of the page the visitor is reading when one is given, then the previous
+    question when there is one, then the question, one per line. Without a title, the text embedded before pages were
+    reported."""
+    lines = [page_title] if page_title else []
     if history:
-        return f'{history[-1].question}\n{question}'
-    return question
+        lines.append(history[-1].question)
+    lines.append(question)
+    return '\n'.join(lines)
 
 
 def render(core: str, hits) -> str:
@@ -55,7 +53,7 @@ def render(core: str, hits) -> str:
         return core
     blocks = [core.rstrip()]
     for hit in hits:
-        blocks.append(f'<section id="{_attribute(hit.id)}" title="{_attribute(hit.title)}">\n{hit.text}\n</section>')
+        blocks.append(f'<section id="{escape(hit.id)}" title="{escape(hit.title)}">\n{hit.text}\n</section>')
     return '\n\n'.join(blocks)
 
 
@@ -87,7 +85,9 @@ class PgvectorKnowledge:
             # Once, here: every turn then degrades as `no_key` without a log line of its own
             logger.warning('retrieval off', extra={'event': 'retrieval_off', 'error_kind': NO_KEY})
 
-    def knowledge_for(self, question: str, history: tuple[Exchange, ...]) -> Knowledge:
+    def knowledge_for(
+        self, question: str, history: tuple[Exchange, ...], *, page_title: str | None = None
+    ) -> Knowledge:
         if self._embedder is None:
             return self._core_alone(NO_KEY, log=False)
         # Before the paid embedding, so an index that is empty, mismatched or unreadable fails without spending
@@ -100,7 +100,7 @@ class PgvectorKnowledge:
         if stored.model != self._model:
             return self._core_alone(MODEL_MISMATCH, index_version=stored.version)
         try:
-            vector, usage = self._embedder.embed_query(query_text(question, history))
+            vector, usage = self._embedder.embed_query(query_text(question, history, page_title))
         except Exception as error:  # Any retrieval fault degrades the turn (AD-19)
             return self._core_alone(_kind(error), index_version=stored.version)
         try:
