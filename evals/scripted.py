@@ -88,7 +88,9 @@ class FixedKnowledge:
             sections=tuple(Section(id=hit.id, title=hit.title, url=hit.url or None) for hit in hits),
         )
 
-    def knowledge_for(self, question: str, history: tuple[Exchange, ...]) -> Knowledge:
+    def knowledge_for(
+        self, question: str, history: tuple[Exchange, ...], *, page_title: str | None = None
+    ) -> Knowledge:
         return self.knowledge
 
 

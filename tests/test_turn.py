@@ -7,7 +7,16 @@ import pytest
 from assistant.core.turn import RUNNER, Continue, Reason, Reply, Turn
 
 STAGE_WRITERS = {'budget', 'knowledge', 'generate'}
-RUNNER_FIELDS = {'conversation_id', 'message_id', 'started_at', 'question', 'page_language', 'history'}
+RUNNER_FIELDS = {
+    'conversation_id',
+    'message_id',
+    'started_at',
+    'question',
+    'page_language',
+    'history',
+    'page_path',
+    'page_title',
+}
 
 
 def _turn():

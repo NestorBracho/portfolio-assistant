@@ -97,9 +97,11 @@ class FakeKnowledgeSource:
     def __init__(self, knowledge=None):
         self.knowledge = knowledge or Knowledge(text='Some fake knowledge.', source_ids=('fake-log',))
         self.calls = []
+        self.page_titles = []
 
-    def knowledge_for(self, question, history):
+    def knowledge_for(self, question, history, *, page_title=None):
         self.calls.append((question, history))
+        self.page_titles.append(page_title)
         return self.knowledge
 
 

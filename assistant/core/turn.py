@@ -40,6 +40,9 @@ class Turn:
     question: str = _written_by(RUNNER)
     page_language: str = _written_by(RUNNER)
     history: tuple[Exchange, ...] = _written_by(RUNNER)
+    # The page the visitor is reading, as the browser reported it and the API validated it; None when not given
+    page_path: str | None = _written_by(RUNNER, default=None)
+    page_title: str | None = _written_by(RUNNER, default=None)
     # Written by the stages, in pipeline order
     month_spend_eur: Decimal | None = _written_by('budget', default=None)
     knowledge: Knowledge | None = _written_by('knowledge', default=None)

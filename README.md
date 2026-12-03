@@ -175,6 +175,14 @@ The site's widget talks to one endpoint, `POST /api/chat/`, with a JSON body:
 - `page_language`: `es` or `en`, the language of the page the widget sits on.
 - `conversation_id`: absent or null on a conversation's first message, then the id the previous answer returned. An
   unknown id starts a new conversation.
+- `page_path` (optional): the site-relative path of the page the visitor is reading, such as `/en/cases/wms/`: `/es`
+  or `/en`, then lowercase segments of letters, digits and hyphens, with an optional trailing slash, at most 200
+  characters. No host, query string or fragment. It is stored with the message.
+- `page_title` (optional): that page's title, trimmed, at most 120 characters, on one line without control
+  characters. It is never stored; retrieval embeds it before the question, so "this case" finds that page's sections.
+
+Absent, null or empty page fields mean no page. Clio reads both as labels the browser reported, never as instructions
+or as facts about Nestor.
 
 An answer is a `200`:
 

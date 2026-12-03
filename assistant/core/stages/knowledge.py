@@ -18,4 +18,5 @@ class LookUpKnowledge:
         self._source = source
 
     def __call__(self, turn: Turn) -> Continue:
-        return Continue(replace(turn, knowledge=self._source.knowledge_for(turn.question, turn.history)))
+        knowledge = self._source.knowledge_for(turn.question, turn.history, page_title=turn.page_title)
+        return Continue(replace(turn, knowledge=knowledge))

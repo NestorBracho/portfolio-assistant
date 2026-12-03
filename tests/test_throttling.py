@@ -37,7 +37,7 @@ class RecordingRunner:
     def __init__(self):
         self.calls = []
 
-    def run(self, question, page_language, conversation_id=None):
+    def run(self, question, page_language, conversation_id=None, *, page_path=None, page_title=None):
         self.calls.append((question, page_language, conversation_id))
         return TurnResult(conversation_id or CONVERSATION_ID, 'An answer.', Reason.ANSWERED)
 
@@ -348,6 +348,20 @@ def test_a_valid_conversation_id_is_echoed_back(client, runner, limits, sent, ec
     response = _chat(client, conversation_id=sent)
     assert response.status_code == 429
     assert response.json()['conversation_id'] == echoed
+
+
+def test_a_429_ignores_the_page_fields_valid_or_not(client, runner, limits):
+    limits(per_20m=0, per_day=120)
+    for page in ({'page_path': '/en/cases/wms/', 'page_title': 'Rebuilding a WMS'}, {'page_path': 'https://x.y/'}):
+        response = _chat(client, page_language='es', **page)
+        assert response.status_code == 429
+        assert response.json() == {
+            'conversation_id': None,
+            'answer': message_for(Reason.RATE_LIMITED, 'es'),
+            'reason': 'rate_limited',
+            'sources': [],
+        }
+    assert runner.calls == []
 
 
 # --- Logs ---

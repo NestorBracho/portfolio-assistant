@@ -107,7 +107,12 @@ class ConversationStore(Protocol):
 
 @runtime_checkable
 class KnowledgeSource(Protocol):
-    def knowledge_for(self, question: str, history: tuple[Exchange, ...]) -> Knowledge: ...
+    def knowledge_for(
+        self, question: str, history: tuple[Exchange, ...], *, page_title: str | None = None
+    ) -> Knowledge:
+        """What fits the question and the history. `page_title`, when given, is the title of the page the visitor is
+        reading, as the browser reported it: a source may use it to find that page's sections, or ignore it."""
+        ...
 
 
 @runtime_checkable

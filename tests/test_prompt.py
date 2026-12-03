@@ -21,7 +21,7 @@ from assistant.prompts.versions import (
 REPO = Path(__file__).resolve().parent.parent
 BASE_REF = 'origin/main'
 
-EXPECTED_SLOTS = ['log', 'current_datetime', 'page_language']
+EXPECTED_SLOTS = ['log', 'current_datetime', 'page_language', 'page_path', 'page_title']
 
 TEMPLATE = '---\nversion: clio-v9\n---\n# Clio\n\n${log}\n'
 

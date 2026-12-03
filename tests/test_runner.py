@@ -271,7 +271,9 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
     store.add_message(conversation_id, 'An earlier visitor question', 'An earlier answer')
     store.fail_on_save = True
     with caplog.at_level(logging.ERROR, logger='assistant.core.runner'):
-        result = Runner(store, clock, (with_knowledge, generating)).run(QUESTION, 'en', conversation_id)
+        result = Runner(store, clock, (with_knowledge, generating)).run(
+            QUESTION, 'en', conversation_id, page_path='/en/cases/wms/', page_title='A distinctive page title'
+        )
 
     assert (result.answer, result.reason) == (ANSWER, Reason.ANSWERED)
     [line] = _log_lines(caplog)
@@ -289,7 +291,15 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
     assert fields['month_spend_eur'] == '12.34'
     assert (fields['cut_off'], fields['prompt_version'], fields['prompt_hash']) == (True, 'clio-v1', 'abc123')
     assert fields['cited_source_ids'] == ['cv/a']
-    for text in (QUESTION, ANSWER, 'An earlier visitor question', 'An earlier answer', 'Secret knowledge text'):
+    assert fields['page_path'] == '/en/cases/wms/'
+    for text in (
+        QUESTION,
+        ANSWER,
+        'An earlier visitor question',
+        'An earlier answer',
+        'Secret knowledge text',
+        'A distinctive page title',
+    ):
         assert text not in message
     assert line.exc_info is None
 
@@ -306,3 +316,26 @@ def test_a_failure_before_the_turn_exists_raises_without_a_record(clock):
     with pytest.raises(OpenFailedError):
         Runner(store, clock, (answering,)).run(QUESTION, 'en')
     assert store.saved == []
+
+
+def test_the_page_is_written_to_the_turn(store, clock):
+    spy = Spy(then=answering)
+    Runner(store, clock, (spy,)).run(QUESTION, 'en', page_path='/en/cases/wms/', page_title='Rebuilding a WMS')
+
+    [turn] = spy.turns
+    assert (turn.page_path, turn.page_title) == ('/en/cases/wms/', 'Rebuilding a WMS')
+    [record] = store.saved
+    assert record.turn.page_path == '/en/cases/wms/'
+
+
+def test_without_page_arguments_the_turn_has_no_page(store, clock):
+    spy = Spy(then=answering)
+    Runner(store, clock, (spy,)).run(QUESTION, 'en', None)
+
+    [turn] = spy.turns
+    assert (turn.page_path, turn.page_title) == (None, None)
+
+
+def test_the_page_arguments_are_keyword_only(store, clock):
+    with pytest.raises(TypeError):
+        Runner(store, clock, (answering,)).run(QUESTION, 'en', None, '/en/')
