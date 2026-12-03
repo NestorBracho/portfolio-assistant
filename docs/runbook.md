@@ -267,9 +267,9 @@ core alone, so it measured another system than production's), never a pass.
 
 ### The live check in CI
 
-`.github/workflows/evals.yml` runs the live tier as the job `live-evals`, the check `main`'s protection requires
-(FR34, FR35, story 9.3). It runs on every pull request to `main`, every Monday at 05:17 UTC on `main`, and by hand
-(Actions, Evaluations, Run workflow), when it measures the branch chosen there (`main` by default). Its first steps
+`.github/workflows/evals.yml` runs the live tier as the job `live-evals`, the check `main`'s protection will require
+once story 10.2 sets the thresholds (FR34, FR35, story 9.3; see step 3 below). It runs on every pull request to
+`main`, every Monday at 05:17 UTC on `main`, and by hand (Actions, Evaluations, Run workflow), when it measures the branch chosen there (`main` by default). Its first steps
 register each confidential term's common written forms with GitHub's log masking (as written, lower, upper and title
 case, without accents, decomposed, JSON-escaped; GitHub masks exact strings only, so another mixing or a term split
 across lines is not hidden, and `run_evals`'s own masking is what keeps the report and the summary clean, AD-24),
@@ -294,9 +294,11 @@ Setting it up, once (Nestor's task):
    (the evaluation workspace's key, never production's), `VOYAGE_API_KEY` and `CONFIDENTIAL_TERMS` (the same
    `;`-separated list as `.env`, in the same order). A missing one fails the job with an error naming it, and only
    when the job would run live.
-3. In Settings, Branches (or Rules), protect `main`: require a pull request, require the status check `live-evals`,
-   require branches to be up to date before merging, and do not allow bypassing, administrators included. The check
-   is listed once it has run on a pull request.
+3. Only after story 10.2 has set the thresholds in `evals/thresholds.yaml`: in Settings, Branches (or Rules), protect
+   `main`: require a pull request, require the status check `live-evals`, require branches to be up to date before
+   merging, and do not allow bypassing, administrators included. The check is listed once it has run on a pull
+   request. Until then every minimum is 0, so the check cannot block a regression, and it stays out of the
+   protection (Nestor's call, 2026-12-03): it still runs and reports on every pull request.
 
 When the check fails:
 

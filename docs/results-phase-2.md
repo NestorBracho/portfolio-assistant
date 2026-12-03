@@ -8,8 +8,8 @@ CV entry quote only figures measured and written down here or in
 
 **These results are reported whatever they show, including a result where retrieval does not beat the whole log.**
 
-**Status: offline sections recorded on 2026-12-02; the production range is not recorded yet (phase 2 is not
-deployed).**
+**Status: offline sections recorded on 2026-12-02; the production range is not recorded yet (phase 2 was first
+deployed on 2026-12-03).**
 
 It has three parts, which are not compared with each other:
 
@@ -99,7 +99,8 @@ Phase 3 turns both into cases in `evals/cases.yaml`, from their expected answers
 
 ## 3. Phase 2's first production range
 
-> **Template: not recorded yet.** Phase 2 is not deployed (`DEPLOY_ENABLED` is unset). Nestor fills this section
+> **Template: not recorded yet.** Phase 2 was first deployed on 2026-12-03 (`1608638`, see the
+> [journal](journal.md)). Nestor fills this section
 > once phase 2 has served real traffic, following the procedure below, and changes the status line at the top.
 
 These are the first figures from real visitors, through Cloudflare and nginx from the EC2 instance. They are the

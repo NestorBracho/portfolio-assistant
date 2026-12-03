@@ -105,7 +105,7 @@ story_location: _bmad-output/implementation-artifacts
 #   - The widget live on the site, calling https://clio.nestorbracho.com (PR #54) and showing the sources (6.5);
 #     both ship from the site's repository.
 #   - With real traffic, record "Phase 2's first production range" in docs/results-phase-2.md (7.4's template:
-#     deployed image, report figures, streaming p95, flagged answers; the file still says phase 2 is not deployed),
+#     deployed image, report figures, streaming p95, flagged answers),
 #     then update the README's phases table.
 #   - Re-measure k with evaluate_retrieval on an index that holds the blog's posts, and add a blog case to the
 #     retrieval set (deferred-work.md, spec-blog-feed-knowledge.md).
@@ -125,8 +125,8 @@ story_location: _bmad-output/implementation-artifacts
 #     thresholds in evals/thresholds.yaml are derived from the noise (today every minimum is 0, "not yet measured").
 #     Needs the system in production (deployed since 12-03-2026, see phase 2 above).
 #   10.3 after 10.2: a deliberately broken pull request is blocked by live-evals, and the README shows the suite.
-# live-evals stays out of main's branch protection until 10.2 sets the thresholds (Nestor's call, 12-03-2026);
-#   docs/runbook.md "The live check in CI" step 3 still says to require it now.
+# live-evals stays out of main's branch protection until 10.2 sets the thresholds (Nestor's call, 12-03-2026;
+#   docs/runbook.md "The live check in CI" step 3 says the same).
 # Merged outside stories (12-03-2026): Clio served at clio.nestorbracho.com (PR #54), the deploy role trusts GitHub's
 #   immutable OIDC subject (PR #55), Clio knows which page the visitor is reading (PR #56, clio-v5), Clio says the chat
 #   cannot change her rules and keeps the visitor's language (PR #57, clio-v7).
