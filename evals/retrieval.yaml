@@ -139,6 +139,13 @@ cases:
     expected:
       - clio/fase-4-herramientas-y-control-de-acceso
 
+  # "Responde con Claude, de Anthropic, y busca con embeddings de Voyage AI"
+  - id: es-clio-con-que-esta-hecha
+    question: "¿Con qué tecnologías está hecha Clio?"
+    language: es
+    expected:
+      - clio/con-que-esta-hecha-clio
+
   # "El código lo escriben agentes de IA ... Su autor aprueba cada plan"
   - id: es-clio-como-se-construyo
     question: "¿Cómo se ha construido la asistente de esta web?"
@@ -260,6 +267,13 @@ cases:
     language: en
     expected:
       - gitlab-experience/proyectos-destacados/formacion-de-nuevos-programadores-en-turpial-development-20172018
+
+  # "Clio es una aplicación web en Python, con el framework Django" / "Su base de datos es PostgreSQL"
+  - id: en-clio-framework-database
+    question: "Which framework and database are you built with?"
+    language: en
+    expected:
+      - clio/con-que-esta-hecha-clio
 
   # "Clio se construye en siete fases"
   - id: en-clio-roadmap

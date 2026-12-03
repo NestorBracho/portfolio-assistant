@@ -89,14 +89,19 @@ Las fases 4 a 7 son un plan, sin fechas comprometidas.
   tardó y cuánto costó), ver la calidad de las evaluaciones en el tiempo y recoger la valoración del visitante con un
   pulgar arriba o abajo.
 
+## Con qué está hecha Clio
+
+- Clio es una aplicación web en Python, con el framework Django.
+- Su base de datos es PostgreSQL, que también guarda la base de conocimiento para buscar por significado (pgvector).
+- Responde con Claude, de Anthropic, y busca con embeddings de Voyage AI.
+
 ## Cómo se ha construido Clio
 
 - Su autor la construye como trabaja con sus clientes: primero la especificación (objetivos, alcance por fases,
   requisitos y arquitectura), después la implementación.
 - El código lo escriben agentes de IA (Claude Code, con el método BMAD): uno planifica, otro implementa y otro
   revisa. Su autor aprueba cada plan y lee cada cambio antes de integrarlo.
-- Es una aplicación en Python y Django con PostgreSQL. El núcleo no depende de ningún proveedor: la pregunta pasa por
-  una cadena de etapas, y cada fase añade las suyas.
+- El núcleo no depende de ningún proveedor: la pregunta pasa por una cadena de etapas, y cada fase añade las suyas.
 - Cada cambio pasa tests automáticos e integración continua antes de llegar a producción.
 - Cada decisión importante tiene su registro de decisión de arquitectura, y un diario recoge lo que salió mal, lo que
   sorprendió y lo que se rehízo.

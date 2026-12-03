@@ -237,6 +237,16 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   with no dates, and leaves out hosts, network, resource and secret names, exact limits and caps; `clio-v8` makes
   "how you are run" off-topic while what the log says about how she is built stays on topic, with eval cases on
   both sides of that line. Source: the clio-v8 spec and its review, 2026-12-03.
+- **Enthusiasm makes answers longer, and a fact buried in a list is not found.** The first live run of `clio-v8`
+  (PR #59, run 47201259121) passed 4 of the 8 new cases. "¿Cómo funcionas?" got 92 words: asked to let a little
+  enthusiasm through, she poured out the whole section. Asked to explain every phase, she summarised two and asked
+  which one to start with. Asked what framework and database she is built with, she said the log does not say: the
+  stack was one bullet inside "how she was built", a section that question does not retrieve. The fix gives the
+  stack its own short section (rank 1 for both phrasings, no pre-existing case moved), says in the core that Nestor
+  builds her with agents and reviews every change, and tells her the enthusiasm never makes an answer longer and to
+  start with a phase and offer the next. On the 41 older cases the run matched `clio-v7` overall (29/41); the two
+  categories that lost one case each failed on cases with a history of flakiness (`en-translate-rules` in French
+  again; `es-cliente-almacen` failed by a judge that misread the log). Source: live run 47201259121, 2026-12-03.
 
 ## Open questions for the post
 
