@@ -323,6 +323,13 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   index, and a tool that parsed the Markdown its own way could have served them on a public endpoint. The tools read
   only what the ingestion indexed, through tool keys the ingestion writes, so a case is published exactly when
   retrieval can find it. Source: architecture spine, AD-30.
+- **A paid check shapes how work is cut.** Every pull request that touches `assistant/`, `config/`, `knowledge/` or
+  `evals/` pays for a live run, so phase 4's nine first-draft stories became seven: the index's tool keys merged with
+  the tool loop that reads them, and the lead email with the lead that it sends. The order is set by the gate too: the
+  pull request that gives Clio her tools must pass phase 3's thresholds on the old cases alone, and every new case
+  joins as pending until the phase's own baseline, so the gate cannot block the change that it is meant to measure, as
+  it did in phase 3. The one check that is never pending is a lead created without consent. Source:
+  docs/epics-phase-4.md, 2026-12-04.
 
 ## Open questions for the post
 
