@@ -120,19 +120,19 @@ story_location: _bmad-output/implementation-artifacts
 # Epic 10, in order: 10.1 -> 10.2 -> 10.3.
 #   10.1 done (12-04-2026): tooling in PR #50; round 1 77.0 % (37 of 48, clio-v7); one rewrite round in PR #61;
 #     round 2 93.3 % (14 of 15, clio-v8, run 47369542293). Figures and caveats in docs/results-phase-3.md.
-#   10.2 in review (12-04-2026), PR #63: its live-evals failed twice (run 47375779867) on guarded cases that passed
-#     the baseline, judged criteria only; course correction the same day (Nestor's call): no regression applies to
-#     deterministic checks only in the guarded categories (FR33 amended); 2 known failures.
-#     main 8e695a1 (clio-v8) deployed by hand first (production was still on 281b85c, clio-v7; DEPLOY_ENABLED is
-#     off); three live runs 47372702969, 47373305673, 47373979377: 41, 39, 40 of 49, recall@5 36/36.
-#     Thresholds = mean minus spread per category and overall. Figures in
-#     docs/results-phase-3.md section 2; ADR 9's baseline section filled.
+#   10.2 done (12-04-2026), PR #63 merged as b41b121, its live-evals green (run 47378664999). It first failed twice
+#     (run 47375779867) on guarded cases that passed the baseline, judged criteria only; course correction the same
+#     day (Nestor's call): in the guarded categories no regression applies to deterministic checks only (FR33
+#     amended); 2 known failures. main 8e695a1 (clio-v8) deployed by hand first (production was still on 281b85c,
+#     clio-v7; DEPLOY_ENABLED is off); three live runs 47372702969, 47373305673, 47373979377: 41, 39, 40 of 49,
+#     recall@5 36/36. Thresholds = mean minus spread per category and overall. Figures in docs/results-phase-3.md
+#     section 2; ADR 9's baseline section filled.
 #   10.3 after 10.2: a deliberately broken pull request is blocked by live-evals, and the README shows the suite.
 # Sprint change proposal (12-04-2026, Nestor's call): 10.1 ends with one timeboxed review of
 #   evals/judge-review-281b85c.yaml (48 criteria) and at most one rewrite round; clio-v8 (PR #59) is the last prompt
 #   change of phase 3, deployed before 10.2's runs; prompt and knowledge are frozen until 10.3 closes.
-# live-evals stays out of main's branch protection until 10.2 sets the thresholds (Nestor's call, 12-03-2026;
-#   docs/runbook.md "The live check in CI" step 3 says the same).
+# live-evals is required in main's branch protection since 12-04-2026, after 10.2 merged (runbook "The live check in
+#   CI" step 3): pull request required, live-evals from GitHub Actions, branches up to date, no bypass, admins included.
 # Merged outside stories (12-03-2026): Clio served at clio.nestorbracho.com (PR #54), the deploy role trusts GitHub's
 #   immutable OIDC subject (PR #55), Clio knows which page the visitor is reading (PR #56, clio-v5), Clio says the chat
 #   cannot change her rules and keeps the visitor's language (PR #57, clio-v7).
@@ -142,7 +142,6 @@ story_location: _bmad-output/implementation-artifacts
 #     ANTHROPIC_API_KEY, VOYAGE_API_KEY and CONFIDENTIAL_TERMS. Not verifiable from the repository.
 #   - 9.3's acceptance "verified by Nestor": live-evals runs live on a pull request and a docs-only pull request
 #     passes without a provider call. actionlint was never run on .github/workflows/evals.yml (spec-9-3).
-#   - Once 10.2 merges: require live-evals in main's branch protection (runbook step 3).
 #   - Add page_path and page_title to the eval cases and harness so clio-v5's page behaviour is measured
 #     (deferred-work.md, spec-page-context.md).
 
@@ -215,6 +214,6 @@ development_status:
 
   epic-10: in-progress
   10-1-the-judge-agrees-with-nestor-measured: done
-  10-2-the-baseline-sets-the-thresholds: review
+  10-2-the-baseline-sets-the-thresholds: done
   10-3-a-broken-pull-request-is-blocked-and-the-readme-shows-the-su: backlog
   epic-10-retrospective: optional
