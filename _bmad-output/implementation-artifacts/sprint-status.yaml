@@ -125,6 +125,9 @@ story_location: _bmad-output/implementation-artifacts
 #     thresholds in evals/thresholds.yaml are derived from the noise (today every minimum is 0, "not yet measured").
 #     Needs the system in production (deployed since 12-03-2026, see phase 2 above).
 #   10.3 after 10.2: a deliberately broken pull request is blocked by live-evals, and the README shows the suite.
+# Sprint change proposal (12-04-2026, Nestor's call): 10.1 ends with one timeboxed review of
+#   evals/judge-review-281b85c.yaml (48 criteria) and at most one rewrite round; clio-v8 (PR #59) is the last prompt
+#   change of phase 3, deployed before 10.2's runs; prompt and knowledge are frozen until 10.3 closes.
 # live-evals stays out of main's branch protection until 10.2 sets the thresholds (Nestor's call, 12-03-2026;
 #   docs/runbook.md "The live check in CI" step 3 says the same).
 # Merged outside stories (12-03-2026): Clio served at clio.nestorbracho.com (PR #54), the deploy role trusts GitHub's

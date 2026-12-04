@@ -2,7 +2,7 @@
 title: "Portfolio assistant — Phase 3 PRD (evaluations)"
 status: final
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-04
 inputs:
   - docs/brief.md (section 5, "Fase 3 — Evaluaciones")
   - docs/prd-phase-1.md (persona rules 1–9)
@@ -146,8 +146,9 @@ Requirements continue the numbering of phases 1 and 2.
 
 - **FR36** The **baseline** is the suite run three times against the commit deployed in production. Nestor judges the
   judged criteria of one of those runs by hand, and the share of criteria where he and the judge agree is recorded;
-  below 90 %, the criteria or the judge's instructions are rewritten and the agreement measured again before any
-  threshold is set. The noise is how much the pass rates and the individual cases change across the three runs. The
+  below 90 %, the criteria Nestor disagreed on (or the judge's instructions) are rewritten once and the agreement
+  measured again on those criteria; the figure after that round is recorded, and thresholds are set whatever it is,
+  quoted with it (NFR15). The noise is how much the pass rates and the individual cases change across the three runs. The
   thresholds are the baseline minus that noise, and the file says how each was derived.
 - **FR37** `docs/results-phase-3.md` records the baseline: the date, the commit, the prompt and index versions, the
   number of cases, the pass rate overall, per category and per rule for each run, the noise, the judge's agreement,
@@ -162,6 +163,10 @@ Requirements continue the numbering of phases 1 and 2.
 
 - Changing what Clio says: no prompt or knowledge change is part of this phase, except one the baseline shows is
   needed, made as its own pull request with a new prompt version.
+  *Note (2026-12-04, sprint change proposal):* `clio-v5` to `clio-v8` (page context, injection and language, talking
+  about herself) were made during the phase as exceptions, each measured on the uncalibrated gate. From the merge of
+  `clio-v8` until story 10.3 closes, no prompt or knowledge change merges. The judge's criteria and instructions are
+  not covered by this freeze: story 10.1 may rewrite them.
 - Tool selection cases (phase 4), guardrail stages and the 15 extra known attacks (phase 5), evaluating the cache and
   the router (phase 6), and sending scores to Langfuse (phase 7).
 - Comments on pull requests, a history file written by CI, and thresholds that adjust themselves.

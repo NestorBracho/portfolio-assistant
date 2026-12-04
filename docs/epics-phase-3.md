@@ -68,8 +68,8 @@ FR35: `main`'s branch protection requires the live check, up-to-date branches an
 included. A failed run blocks the merge and so the deploy; it is not re-run on the merge commit. A failed run may be
 re-run by hand once, both attempts kept; it is never re-run until green. The runbook covers it.
 FR36: The baseline is the suite run three times against the commit deployed in production. Nestor judges the judged
-criteria of one run by hand; below 90 % agreement, criteria or the judge's instructions are rewritten and agreement
-measured again before thresholds are set. The noise is the change across the three runs; thresholds are the baseline
+criteria of one run by hand; below 90 % agreement, the criteria he disagreed on (or the judge's instructions) are
+rewritten once and agreement measured again on them, and thresholds are set with the figure after that round. The noise is the change across the three runs; thresholds are the baseline
 minus the noise, and the file says how each was derived.
 FR37: `docs/results-phase-3.md` records the baseline: date, commit, prompt and index versions, cases, pass rates
 overall, per category and per rule for each run, the noise, the judge's agreement, recall@k, the cost of a run and the
@@ -517,10 +517,13 @@ disagreement with both reasons (FR36)
 **And** the filled file is committed under `evals/` (it holds only synthetic questions and masked answers), or, if
 Nestor prefers, kept outside the repository with only the figures recorded
 
-**Given** agreement below 90 %
-**When** it is recorded
-**Then** the criteria or the judge's instructions are rewritten in a pull request of their own, and the agreement is
-measured again before story 10.2 sets thresholds; each round is recorded
+**Given** Nestor's review, done in one scheduled session
+**When** the agreement is below 90 %
+**Then** only the criteria he disagreed on (or the judge's instructions, if the disagreements share a cause) are
+rewritten in one pull request of their own, and the agreement is measured once more on a fresh run, on those criteria
+only
+**And** the figure after that round is recorded, and story 10.2 proceeds whatever it is (sprint change proposal,
+2026-12-04)
 
 ### Story 10.2: The baseline sets the thresholds
 
@@ -530,8 +533,8 @@ So that the gate blocks real regressions and not noise, and the figures I quote 
 
 **Acceptance Criteria:**
 
-**Given** the commit deployed in production and its index (phase 2's, once deployed; otherwise what is deployed, said
-so)
+**Given** the commit deployed in production and its index: `clio-v8` once PR #59 merges and is deployed (otherwise
+what is deployed, said so)
 **When** Nestor runs the live tier three times by hand (his task; about 1.5 EUR)
 **Then** the three reports are kept, and the noise is computed per category and overall as the spread of pass rates
 across runs, with the cases whose result changed between runs listed
