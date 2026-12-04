@@ -251,8 +251,8 @@ development_status:
   11-2-tool-selection-is-measured-by-its-own-cases: backlog
   epic-11-retrospective: optional
 
-  epic-12: backlog
-  12-1-anyone-s-mcp-client-can-ask-about-nestor: backlog
+  epic-12: in-progress
+  12-1-anyone-s-mcp-client-can-ask-about-nestor: review
   12-2-clio-offers-free-slots-from-nestor-s-calendar: backlog
   epic-12-retrospective: optional
 

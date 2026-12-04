@@ -251,6 +251,37 @@ is down), the response is a `503`:
 
 Every response carries `Cache-Control: no-store`.
 
+## MCP server
+
+Anyone can ask about Nestor's work from their own MCP client. `https://clio.nestorbracho.com/mcp` is a public,
+anonymous, read-only [Model Context Protocol](https://modelcontextprotocol.io) server with two tools:
+
+- `get_case_study(slug, language?)`: every published section of one case study (`local-development-portal`,
+  `participatory-monitoring-app`, `e3-django-dynamic-forms`, `mid-term-rental-crm`, `this-site`).
+- `get_stack(area, language?)`: every published section about `backend`, `frontend`, `infra` or `ai`.
+
+Both read the same index Clio retrieves from, in Spanish and English or in the `language` asked for (`es` or `en`),
+and return sections with their ids, titles and public URLs. They call no model, write nothing and serve no draft or
+excluded case. The server speaks MCP's stateless Streamable HTTP (revision 2026-07-28, and the stateless path of
+earlier revisions) through the official Python SDK, and it is rate-limited per IP address. It is meant for MCP
+clients that run outside a browser: CORS admits only the site's own pages, so a web page on another origin cannot
+call it.
+
+To add it to Claude Code:
+
+```bash
+claude mcp add --transport http nestor-portfolio https://clio.nestorbracho.com/mcp
+```
+
+Any other client that takes a remote server by URL works the same way, for example:
+
+```json
+{"mcpServers": {"nestor-portfolio": {"type": "http", "url": "https://clio.nestorbracho.com/mcp"}}}
+```
+
+The design is in [ADR 10](docs/adr/0010-tools-and-mcp-on-both-sides.md) and AD-31 of the
+[spine](docs/architecture-spine.md).
+
 ## Content rules
 
 The repository is public. It never holds secrets or client data, and the knowledge base only contains what is
