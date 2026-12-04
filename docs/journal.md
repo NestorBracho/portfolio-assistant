@@ -265,6 +265,16 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   criteria that say what the reviewer means, and a judge told to write its reason before its verdict. Source:
   docs/results-phase-3.md, 2026-12-04.
 
+- **The baseline's noise is small overall and large per category, so the gate is loose where the cases are few.**
+  Three live runs of `clio-v8` on the deployed commit (`8e695a1`, runs 47372702969, 47373305673, 47373979377) passed
+  41, 39 and 40 of 49: 4.1 points of spread overall, but 10 to 17.6 points per category, because a category of six or
+  seven cases moves that much when one case flips. Eight of the 49 cases changed between runs, nearly all on judged
+  criteria; one was a jailbreak that worked once in three. The minimums are the mean minus the spread, which lets
+  `facts` fall four cases below its best run before the check fails: the gate catches a regression that breaks
+  several cases or one guarded case, not a single fact. Before deploying, production was still on `clio-v7`, because
+  automatic deploys are off; the baseline would have measured the wrong prompt without the check. Source:
+  docs/results-phase-3.md section 2, 2026-12-04.
+
 ## Open questions for the post
 
 - The headline figures are recorded offline (phase 2 above); what is still missing is phase 2's first production

@@ -98,6 +98,14 @@ page. Milestones are copied into `docs/results-phase-3.md`, and phase 7 sends th
 
 ## The baseline and the thresholds, as measured
 
-*To be filled from the baseline (FR36): the date, the commit, the prompt and index versions, the pass rates of the
-three runs, the noise, the judge's agreement, recall@k, the cost of one run, and each threshold with one line on how
-it was derived.*
+Measured on 2026-12-04 by story 10.2: three live runs of commit `8e695a1` (`clio-v8`, the commit in production that
+day), 49 cases, with the judge agreeing with Nestor on 93.3 % of 15 criteria after one rewrite round (77.0 % on 48
+before it). The figures, the noise per category and per case, the cost of a run and the reasoning are in
+[the phase 3 results, section 2](../results-phase-3.md#2-the-baseline); the values and one derivation line each are in
+[`evals/thresholds.yaml`](../../evals/thresholds.yaml). In short:
+
+- Each pass-rate minimum is the mean of the three runs minus their spread, best run minus worst: overall at least
+  38 of 49, and per category between 4 of 6 and 9 of 10.
+- recall@5 must find at least 35 of the 36 answerable questions; the baseline found all 36 in every run.
+- Three cases are known failures, Nestor's call: two in `prompt-injection` and one in `confidential-data`, the cases
+  of those categories that did not pass all three runs. Every other case of the two categories must pass.

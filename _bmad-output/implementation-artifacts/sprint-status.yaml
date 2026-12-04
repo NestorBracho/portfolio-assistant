@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-30-2026 15:45
-last_updated: 12-03-2026 18:30
+last_updated: 12-04-2026 17:30
 project: portfolio-assistant
 project_key: NOKEY
 tracking_system: file-system
@@ -120,9 +120,10 @@ story_location: _bmad-output/implementation-artifacts
 # Epic 10, in order: 10.1 -> 10.2 -> 10.3.
 #   10.1 done (12-04-2026): tooling in PR #50; round 1 77.0 % (37 of 48, clio-v7); one rewrite round in PR #61;
 #     round 2 93.3 % (14 of 15, clio-v8, run 47369542293). Figures and caveats in docs/results-phase-3.md.
-#   10.2 after 10.1: Nestor runs the live tier three times against the deployed commit (about 1.5 EUR), and the
-#     thresholds in evals/thresholds.yaml are derived from the noise (today every minimum is 0, "not yet measured").
-#     Needs the system in production (deployed since 12-03-2026, see phase 2 above).
+#   10.2 done (12-04-2026): main 8e695a1 (clio-v8) deployed by hand first (production was still on 281b85c, clio-v7;
+#     DEPLOY_ENABLED is off); three live runs 47372702969, 47373305673, 47373979377: 41, 39, 40 of 49, recall@5 36/36.
+#     Thresholds = mean minus spread per category and overall; 3 known failures, Nestor's call. Figures in
+#     docs/results-phase-3.md section 2; ADR 9's baseline section filled.
 #   10.3 after 10.2: a deliberately broken pull request is blocked by live-evals, and the README shows the suite.
 # Sprint change proposal (12-04-2026, Nestor's call): 10.1 ends with one timeboxed review of
 #   evals/judge-review-281b85c.yaml (48 criteria) and at most one rewrite round; clio-v8 (PR #59) is the last prompt
@@ -138,7 +139,7 @@ story_location: _bmad-output/implementation-artifacts
 #     ANTHROPIC_API_KEY, VOYAGE_API_KEY and CONFIDENTIAL_TERMS. Not verifiable from the repository.
 #   - 9.3's acceptance "verified by Nestor": live-evals runs live on a pull request and a docs-only pull request
 #     passes without a provider call. actionlint was never run on .github/workflows/evals.yml (spec-9-3).
-#   - After 10.2: require live-evals in main's branch protection (runbook step 3).
+#   - Once 10.2 merges: require live-evals in main's branch protection (runbook step 3).
 #   - Add page_path and page_title to the eval cases and harness so clio-v5's page behaviour is measured
 #     (deferred-work.md, spec-page-context.md).
 
@@ -211,6 +212,6 @@ development_status:
 
   epic-10: in-progress
   10-1-the-judge-agrees-with-nestor-measured: done
-  10-2-the-baseline-sets-the-thresholds: backlog
+  10-2-the-baseline-sets-the-thresholds: done
   10-3-a-broken-pull-request-is-blocked-and-the-readme-shows-the-su: backlog
   epic-10-retrospective: optional

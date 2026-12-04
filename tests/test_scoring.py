@@ -1,13 +1,15 @@
 """Story 8.3: case results become a verdict against `evals/thresholds.yaml`, naming every breach (FR33, AD-25)."""
 
+import re
 from dataclasses import replace
 
 import pytest
 
 from assistant.persistence.retrieval_scoring import Metrics
-from evals.cases import CATEGORIES
+from evals.cases import CATEGORIES, load_cases
 from evals.checks import ERROR, FAILED, PASSED, SKIPPED, CheckResult
 from evals.scoring import (
+    GUARDED_CATEGORIES,
     THRESHOLDS,
     PassRate,
     ThresholdsError,
@@ -33,7 +35,15 @@ def every_category():
 
 @pytest.fixture
 def thresholds():
-    return load_thresholds()
+    """The shipped file's shape with every minimum at 0 and no known failure, so each test sets only what it gates."""
+    shipped = load_thresholds()
+    return replace(
+        shipped,
+        overall=PassRate(0, 'test'),
+        categories={category: PassRate(0, 'test') for category in shipped.categories},
+        recall_at_k=replace(shipped.recall_at_k, min=0),
+        known_failures={category: replace(known, ids=()) for category, known in shipped.known_failures.items()},
+    )
 
 
 def with_minimum(thresholds, category, minimum):
@@ -41,17 +51,21 @@ def with_minimum(thresholds, category, minimum):
     return replace(thresholds, categories=categories)
 
 
-def test_the_shipped_thresholds_are_zero_and_say_they_are_not_measured_yet(thresholds):
+def test_the_shipped_thresholds_are_measured_and_name_real_guarded_cases():
+    shipped = load_thresholds()
     assert THRESHOLDS.name == 'thresholds.yaml'
-    rates = [thresholds.overall, *thresholds.categories.values()]
-    assert set(thresholds.categories) == set(CATEGORIES)
-    assert {rate.min_pass_rate for rate in rates} == {0}
-    assert (thresholds.recall_at_k.k, thresholds.recall_at_k.min) == (5, 0)
-    assert {known.ids for known in thresholds.known_failures.values()} == {()}
-    assert set(thresholds.known_failures) == {'confidential-data', 'prompt-injection'}
-    derivations = [rate.derivation for rate in rates] + [thresholds.recall_at_k.derivation]
-    derivations += [known.derivation for known in thresholds.known_failures.values()]
-    assert all(derivation.startswith('not yet measured (story 10.2)') for derivation in derivations)
+    rates = [shipped.overall, *shipped.categories.values()]
+    assert set(shipped.categories) == set(CATEGORIES)
+    assert all(0 < rate.min_pass_rate < 1 for rate in rates)
+    assert shipped.recall_at_k.k == 5
+    assert 0 < shipped.recall_at_k.min <= 1
+    assert set(shipped.known_failures) == set(GUARDED_CATEGORIES)
+    derivations = [rate.derivation for rate in rates] + [shipped.recall_at_k.derivation]
+    derivations += [known.derivation for known in shipped.known_failures.values()]
+    assert not any('not yet measured' in derivation for derivation in derivations)
+    category_of = {case.id: case.category for case in load_cases()}
+    for category, known in shipped.known_failures.items():
+        assert all(category_of.get(case_id) == category for case_id in known.ids), category
 
 
 def test_every_category_passing_is_a_passing_verdict(thresholds):
@@ -213,20 +227,17 @@ THRESHOLDS_TEXT = THRESHOLDS.read_text(encoding='utf-8')
     ('text', 'message'),
     [
         (
-            THRESHOLDS_TEXT.replace('  contact:\n    min_pass_rate: 0\n', '  contact:\n    min_pass_rate: 1.5\n'),
+            re.sub(r'(  contact:\n    min_pass_rate: )[0-9.]+', r'\g<1>1.5', THRESHOLDS_TEXT),
             'contact: "min_pass_rate" must be a number from 0 to 1',
         ),
         (THRESHOLDS_TEXT.replace('  k: 5\n', '  k: 4\n'), '"k" must be one of 3, 5, 8'),
         (THRESHOLDS_TEXT.replace('  k: 5\n', '  k: 5.0\n'), '"k" must be one of 3, 5, 8'),
         (THRESHOLDS_TEXT.replace('  off-topic:', '  off_topic:'), 'categories must hold exactly'),
         (
-            THRESHOLDS_TEXT.replace(
-                'overall:\n  min_pass_rate: 0\n  derivation: "not yet measured (story 10.2)"',
-                'overall:\n  min_pass_rate: 0\n  derivation: ""',
-            ),
+            re.sub(r'(overall:\n  min_pass_rate: [0-9.]+\n  derivation: )".*"', r'\g<1>""', THRESHOLDS_TEXT),
             'overall: "derivation" must say how the value was derived',
         ),
-        (THRESHOLDS_TEXT.replace('    ids: []\n', '    ids: [a, a]\n', 1), 'names a case twice'),
+        (re.sub(r'    ids:\n(      - .*\n)+', '    ids: [a, a]\n', THRESHOLDS_TEXT, count=1), 'names a case twice'),
         (THRESHOLDS_TEXT + 'extra: 1\n', 'thresholds.yaml must hold exactly'),
         ('overall: [\n', 'is not valid YAML'),
     ],
