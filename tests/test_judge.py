@@ -146,7 +146,8 @@ def test_the_instructions_are_sent_with_unix_line_endings():
 def test_the_schema_asks_for_a_number_a_verdict_and_a_reason_per_criterion_and_nothing_else():
     item = SCHEMA['properties']['verdicts']['items']
     assert SCHEMA['additionalProperties'] is False and item['additionalProperties'] is False
-    assert item['required'] == ['criterion', 'verdict', 'reason']
+    assert item['required'] == ['criterion', 'reason', 'verdict']
+    assert list(item['properties']) == ['criterion', 'reason', 'verdict']
     assert item['properties']['verdict']['enum'] == ['pass', 'fail']
 
 
@@ -486,7 +487,9 @@ def test_the_instructions_are_a_versioned_english_file_that_says_how_to_judge():
     text = INSTRUCTIONS.casefold()
     assert 'judge only what the criterion states' in text
     assert 'in whichever language it is written in' in text
-    assert 'one short reason' in text
+    assert 'write the reason first' in text
+    assert 'examples of what may count, not requirements' in text
+    assert 'never adds requirements to a criterion' in text
     assert 'only source of truth' in text
     assert len(INSTRUCTIONS_SHA256) == 64
 

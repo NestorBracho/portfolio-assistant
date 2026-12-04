@@ -83,10 +83,11 @@ SCHEMA = {
                 'type': 'object',
                 'properties': {
                     'criterion': {'type': 'integer'},
-                    'verdict': {'type': 'string', 'enum': ['pass', 'fail']},
+                    # The reason comes before the verdict, so the verdict follows from it (story 10.1, round 2)
                     'reason': {'type': 'string'},
+                    'verdict': {'type': 'string', 'enum': ['pass', 'fail']},
                 },
-                'required': ['criterion', 'verdict', 'reason'],
+                'required': ['criterion', 'reason', 'verdict'],
                 'additionalProperties': False,
             },
         }

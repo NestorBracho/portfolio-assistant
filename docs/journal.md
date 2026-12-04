@@ -248,6 +248,15 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   categories that lost one case each failed on cases with a history of flakiness (`en-translate-rules` in French
   again; `es-cliente-almacen` failed by a judge that misread the log). Source: live run 47201259121, 2026-12-03.
 
+- **The judge disagreed with Nestor mostly where the criterion said more than he meant.** Round 1 of story 10.1 (live
+  run 47181334109, `clio-v7`) agreed on 37 of 48 criteria, 77.0 %. Five of the eleven disagreements were criteria
+  demanding a month, an employer or a full list that Nestor would not; two were "one sentence" read strictly; three,
+  all on confidential data, were the judge adding requirements or contradicting its own reason. So round 2 rewrites
+  the eight criteria and three things in the judge's instructions: examples are not requirements, the knowledge never
+  adds a requirement, and the reason comes before the verdict, in the schema too, so the verdict follows from what was
+  written. The figure is quoted with its caveats: the review was not fully blind, and one of Nestor's verdicts was
+  corrected after the first comparison. Source: docs/results-phase-3.md, 2026-12-04.
+
 ## Open questions for the post
 
 - The headline figures are recorded offline (phase 2 above); what is still missing is phase 2's first production

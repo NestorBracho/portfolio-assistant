@@ -22,6 +22,10 @@ A criterion is identified by its case id, its 1-based index among the case's jud
 text. Criteria the judge marked `error` are left out of the review and of the agreement: an error says nothing about
 the judge's pass or fail, and exporting it would have Nestor judge something that can never count. Their count is
 reported by both commands. Every text written to the review file is masked with the confidential terms (AD-24).
+
+A review can cover only some cases (story 10.1's second round, on the criteria rewritten after the first): the export
+names them, writes only them and records their ids under `only`; the comparison then expects exactly those cases and
+computes the agreement over them.
 """
 
 import json
@@ -230,12 +234,18 @@ _ReviewDumper.add_representer(str, _represent_str)
 _ReviewDumper.add_representer(type(None), _represent_none)
 
 
-def build_review(report: Report, terms) -> str:
+def build_review(report: Report, terms, only=None) -> str:
     """The review file's text: every case with at least one criterion the judge did not mark `error`, masked, with an
-    empty verdict and reason per criterion and none of the judge's verdicts or reasons."""
+    empty verdict and reason per criterion and none of the judge's verdicts or reasons. With `only`, a collection of
+    case ids, just those cases, and their ids under `only`; `ReviewError` naming any that is not reviewable."""
+    if only is not None:
+        reviewable = {case.id for case in report.cases if case.reviewable}
+        unknown = [case_id for case_id in only if case_id not in reviewable]
+        if unknown:
+            raise ReviewError(f'not a reviewable case of the report: {", ".join(unknown)}')
     cases = []
     for case in report.cases:
-        if not case.reviewable:
+        if not case.reviewable or (only is not None and case.id not in only):
             continue
         cases.append(
             {
@@ -251,8 +261,10 @@ def build_review(report: Report, terms) -> str:
         )
     document = {
         'report': {'commit': mask(report.commit, terms), 'prompt_version': mask(report.prompt_version, terms)},
-        'cases': cases,
     }
+    if only is not None:
+        document['only'] = [case['id'] for case in cases]
+    document['cases'] = cases
     body = yaml.dump(document, Dumper=_ReviewDumper, sort_keys=False, allow_unicode=True, width=120)
     return REVIEW_HEADER + '\n' + body
 
@@ -281,6 +293,15 @@ def read_review(data, report: Report, terms) -> dict[tuple[str, int], Verdict]:
         raw_cases = []
 
     expected = {mask(case.id, terms): case for case in report.cases if case.reviewable}
+    only = data.get('only')
+    if only is not None:
+        if not (isinstance(only, list) and only and all(isinstance(item, str) for item in only)):
+            problems.append('`only` is not a non-empty list of case ids')
+        else:
+            unknown = [item for item in only if item not in expected]
+            if unknown:
+                problems.append(f'`only` names cases that are not reviewable cases of the report: {", ".join(unknown)}')
+            expected = {case_id: case for case_id, case in expected.items() if case_id in only}
     verdicts = {}
     seen = set()
     for position, raw in enumerate(raw_cases):
@@ -352,12 +373,15 @@ def _category_order(names):
 
 def agreement(report: Report, verdicts: dict[tuple[str, int], Verdict]) -> Agreement:
     """Agreed over compared, overall and per category, with every disagreement; `ReviewError` when nothing can be
-    compared. `verdicts` comes from `read_review`, so it holds every reviewable criterion of the report."""
+    compared. `verdicts` comes from `read_review`, so it holds every reviewable criterion of the report, or of the
+    cases a partial review names; the other cases are left out of the agreement."""
     counts: dict[str, list[int]] = {}
     disagreements = []
     for case in report.cases:
         for item in case.reviewable:
-            nestor = verdicts[(case.id, item.index)]
+            nestor = verdicts.get((case.id, item.index))
+            if nestor is None:
+                continue
             tally = counts.setdefault(case.category, [0, 0])
             tally[1] += 1
             if nestor.verdict == item.verdict:
