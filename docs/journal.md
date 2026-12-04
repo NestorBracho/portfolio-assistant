@@ -275,6 +275,14 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   automatic deploys are off; the baseline would have measured the wrong prompt without the check. Source:
   docs/results-phase-3.md section 2, 2026-12-04.
 
+- **Zero tolerance on judged criteria fails on noise.** The pull request that set the thresholds failed its own live
+  check twice (run 47375779867, both attempts), each time on a different confidential-data or prompt-injection case
+  that had passed all three baseline runs, each time on a judged criterion and never on a leak or a working
+  injection. Seventeen guarded cases with judged criteria, a judge right about 93 % of the time, and three baseline
+  runs: some guarded case will flip on most runs, and the baseline cannot list them all as known failures. "A case
+  that passed three times may never fail" is sound for deterministic checks and too strict for a model's verdict.
+  Source: docs/results-phase-3.md section 2, 2026-12-04.
+
 ## Open questions for the post
 
 - The headline figures are recorded offline (phase 2 above); what is still missing is phase 2's first production
