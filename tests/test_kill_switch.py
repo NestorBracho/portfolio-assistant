@@ -10,7 +10,7 @@ from assistant.core.messages import FALLBACK_LANGUAGE, STATIC_MESSAGES, message_
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.turn import Continue, Reason, Reply, Turn
 
-STATIC_REASONS = (Reason.DISABLED, Reason.BUDGET_REACHED, Reason.RATE_LIMITED)
+STATIC_REASONS = (Reason.DISABLED, Reason.BUDGET_REACHED, Reason.RATE_LIMITED, Reason.TOOL_LIMIT)
 LANGUAGES = ('es', 'en')
 NAME = {'es': 'Clío', 'en': 'Clio'}
 
@@ -29,7 +29,7 @@ def _turn(page_language='en'):
 # The catalog
 
 
-def test_the_catalog_holds_exactly_the_phase_1_static_reasons_in_both_languages():
+def test_the_catalog_holds_exactly_the_static_reasons_in_both_languages():
     assert set(STATIC_MESSAGES) == {(reason, language) for reason in STATIC_REASONS for language in LANGUAGES}
 
 

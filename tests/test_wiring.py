@@ -13,14 +13,16 @@ from assistant.adapters.anthropic_model import AnthropicModel
 from assistant.adapters.django_store import DjangoConversationStore
 from assistant.adapters.file_knowledge import SOURCE_ID
 from assistant.adapters.pgvector_knowledge import PgvectorKnowledge
+from assistant.adapters.pgvector_lookup import PgvectorLookup
 from assistant.adapters.system_clock import SystemClock
-from assistant.core.ports import Usage
+from assistant.core.ports import Completion, Knowledge, ToolUse, Usage
 from assistant.core.pricing import cost_eur
 from assistant.core.runner import Runner
 from assistant.core.stages.budget import Budget
 from assistant.core.stages.generate import Generate
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
+from assistant.core.tools import CASE_STUDY_SPEC, STACK_SPEC
 from assistant.core.turn import Reason
 from assistant.persistence import knowledge_search
 from assistant.persistence.ingestion import stored_index_version
@@ -28,7 +30,14 @@ from assistant.persistence.models import KnowledgeChunk, Message
 from assistant.persistence.voyage_embeddings import EmbeddingError, VoyageEmbeddings
 from assistant.prompts.versions import load_current, read_log
 from config import wiring
-from tests.fakes import FakeClock, FakeConversationStore, FakeEmbeddings, FakeKnowledgeSource, FakeLanguageModel
+from tests.fakes import (
+    FakeClock,
+    FakeConversationStore,
+    FakeEmbeddings,
+    FakeKnowledgeLookup,
+    FakeKnowledgeSource,
+    FakeLanguageModel,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -65,7 +74,7 @@ def test_generate_uses_the_cheap_model_the_system_clock_and_the_current_prompt(s
     *_, generate = wiring.build_runner()._stages
     assert isinstance(generate._model, AnthropicModel)
     assert isinstance(generate._clock, SystemClock)
-    prompt = load_current()
+    prompt = wiring.current_prompt()
     assert (generate._system_prompt.version, generate._system_prompt.hash) == (prompt.version, prompt.hash)
     assert generate._system_prompt.template == prompt.template
 
@@ -74,7 +83,7 @@ def test_generate_uses_the_cheap_model_the_system_clock_and_the_current_prompt(s
 def test_a_wired_turn_gives_the_model_the_log_and_records_its_source(monkeypatch):
     # Only the network is faked: `generate` renders an empty log if `knowledge` has not run before it
     model = FakeLanguageModel(text='Nestor works on Clio.')
-    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args: model)
+    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args, **kwargs: model)
     result = wiring.get_runner().run('Who is Nestor?', 'en', None)
     system_prompt, _, question = model.calls[0]
     assert question == 'Who is Nestor?'
@@ -108,7 +117,7 @@ def test_without_a_voyage_key_knowledge_has_no_embedder_and_startup_goes_on(capl
 @pytest.mark.django_db
 def test_a_wired_turn_without_a_voyage_key_answers_from_the_core_and_records_no_key(monkeypatch):
     model = FakeLanguageModel(text='Nestor works on Clio.')
-    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args: model)
+    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args, **kwargs: model)
 
     result = wiring.get_runner().run('Who is Nestor?', 'en', None)
 
@@ -143,7 +152,7 @@ def test_a_wired_turn_whose_embedding_fails_answers_through_the_api_from_the_cor
     monkeypatch.setattr(wiring, 'VoyageEmbeddings', lambda *args: embedder)
     # A marker citing a chunk the turn never retrieved: stripped, and nothing is cited
     model = FakeLanguageModel(text='He built a CRM.\n\n[sources: acme/first]')
-    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args: model)
+    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args, **kwargs: model)
     _index_one_chunk(embedder, question, settings.EMBEDDING_MODEL)
 
     with caplog.at_level(logging.DEBUG):
@@ -176,7 +185,7 @@ def test_a_wired_turn_whose_search_fails_keeps_the_embedding_in_the_cost(monkeyp
     monkeypatch.setattr(wiring, 'VoyageEmbeddings', lambda *args: embedder)
     answer_usage = Usage(settings.ANTHROPIC_MODEL_CHEAP, input_tokens=2000, output_tokens=100, stop_reason='end_turn')
     model = FakeLanguageModel(text='He built a CRM.', usage=answer_usage)
-    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args: model)
+    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args, **kwargs: model)
     _index_one_chunk(embedder, question, settings.EMBEDDING_MODEL)
 
     def broken_search(vector, k):
@@ -203,7 +212,7 @@ def test_a_wired_turn_retrieves_sections_after_the_core_and_records_them(monkeyp
     monkeypatch.setattr(wiring, 'VoyageEmbeddings', lambda *args: embedder)
     answer_usage = Usage(settings.ANTHROPIC_MODEL_CHEAP, input_tokens=2000, output_tokens=100, stop_reason='end_turn')
     model = FakeLanguageModel(text='He built a CRM.', usage=answer_usage)
-    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args: model)
+    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args, **kwargs: model)
     vector = embedder.vector(question)
     for chunk_id, sign in (('acme/first', 1), ('acme/second', 0.5), ('other/far', -1)):
         KnowledgeChunk.objects.create(
@@ -244,7 +253,7 @@ def test_a_wired_answer_through_the_api_lists_only_the_retrieved_sections_it_cit
     embedder = FakeEmbeddings(dimensions=settings.EMBEDDING_DIMENSIONS, model=settings.EMBEDDING_MODEL)
     monkeypatch.setattr(wiring, 'VoyageEmbeddings', lambda *args: embedder)
     model = FakeLanguageModel(text=f'He built a CRM.\n\n[sources: made/up, {SOURCE_ID}, acme/first, acme/second]')
-    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args: model)
+    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args, **kwargs: model)
     vector = embedder.vector(question)
     for chunk_id, url in (('acme/first', '/en/cases/'), ('acme/second', '')):
         KnowledgeChunk.objects.create(
@@ -286,7 +295,7 @@ def test_the_kill_switch_takes_the_settings_flag(settings, enabled):
 def test_a_wired_turn_switched_off_never_calls_the_model(monkeypatch, settings):
     settings.ASSISTANT_ENABLED = False
     model = FakeLanguageModel()
-    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args: model)
+    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args, **kwargs: model)
     result = wiring.get_runner().run('Who is Nestor?', 'en', None)
     assert result.reason is Reason.DISABLED
     assert model.calls == []
@@ -304,7 +313,7 @@ def test_budget_reads_the_runners_store_against_the_settings_cap(settings):
 def test_a_wired_turn_at_the_cap_never_calls_the_model(monkeypatch, settings):
     settings.ANTHROPIC_MONTHLY_BUDGET_EUR = Decimal('0')
     model = FakeLanguageModel()
-    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args: model)
+    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args, **kwargs: model)
     result = wiring.get_runner().run('Who is Nestor?', 'en', None)
     assert result.reason is Reason.BUDGET_REACHED
     assert model.calls == []
@@ -361,3 +370,90 @@ def test_build_runner_is_compose_with_production_adapters(monkeypatch):
     monkeypatch.setattr(wiring, 'compose', lambda **kwargs: calls.append(kwargs) or 'runner')
     assert wiring.build_runner() == 'runner'
     assert calls == [{}]
+
+
+# Story 11.1: the tools
+
+
+def test_clios_tools_are_fixed_and_their_definitions_join_spec_and_description():
+    assert wiring.CLIO_TOOLS == ('get_case_study', 'get_stack')
+    definitions = wiring.tool_definitions()
+    assert [definition.name for definition in definitions] == ['get_case_study', 'get_stack']
+    assert [definition.input_schema for definition in definitions] == [
+        CASE_STUDY_SPEC.input_schema,
+        STACK_SPEC.input_schema,
+    ]
+    assert all(definition.description.strip() for definition in definitions)
+
+
+def test_generate_runs_the_tools_over_the_index_with_the_settings_cap_and_prices(settings):
+    settings.ANTHROPIC_MONTHLY_BUDGET_EUR = Decimal('4.5')
+    *_, generate = wiring.build_runner()._stages
+    assert list(generate._tools) == ['get_case_study', 'get_stack']
+    assert generate._definitions == wiring.tool_definitions()
+    assert (generate._cap_eur, generate._prices) == (Decimal('4.5'), settings.MODEL_PRICES)
+    assert generate._budget_seconds == 60
+
+
+def test_the_model_is_built_with_the_settings_output_cap(monkeypatch, settings):
+    settings.ANTHROPIC_MAX_TOKENS = 2048
+    *_, generate = wiring.build_runner()._stages
+    assert generate._model._max_tokens == 2048
+
+
+def test_the_prompt_hash_covers_the_tools_as_sent():
+    *_, generate = wiring.build_runner()._stages
+    with_tools = load_current(tools=[definition.as_sent() for definition in wiring.tool_definitions()])
+    assert generate._system_prompt.hash == with_tools.hash != load_current().hash
+
+
+def test_production_tools_read_the_index_through_pgvector_lookup(monkeypatch):
+    built = []
+    monkeypatch.setattr(wiring, 'PgvectorLookup', lambda: built.append('lookup') or PgvectorLookup())
+    wiring.build_runner()
+    assert built == ['lookup']
+
+
+TOOL_SECTION_URL = '/en/cases/local-development-portal/'
+
+
+@pytest.mark.django_db
+def test_a_wired_turn_runs_a_tool_stores_its_call_and_lists_its_section_as_a_source():
+    lookup = FakeKnowledgeLookup(
+        cases={
+            'local-development-portal': [
+                ('home-cases/caso-1/en', 'Caso 1 › EN', TOOL_SECTION_URL, 'en', 'A local development portal.')
+            ]
+        }
+    )
+    usage = Usage('claude-haiku-5-5', 1000, 50, 'tool_use')
+    model = FakeLanguageModel(
+        script=[
+            Completion('', usage, (ToolUse('toolu_1', 'get_case_study', {'slug': 'local-development-portal'}),)),
+            Completion(
+                'It is a local development portal.\n\n[sources: home-cases/caso-1/en]',
+                Usage('claude-haiku-5-5', 1500, 40, 'end_turn'),
+            ),
+        ]
+    )
+    knowledge = FakeKnowledgeSource(Knowledge(text='The core.', source_ids=('knowledge/log.md',)))
+    runner = wiring.compose(model=model, knowledge=knowledge, lookup=lookup)
+
+    result = runner.run('What is the local development portal?', 'en', None)
+
+    assert lookup.calls == [('case_study', 'local-development-portal', None)]
+    assert (result.answer, result.reason) == ('It is a local development portal.', Reason.ANSWERED)
+    assert [(source.id, source.url) for source in result.sources] == [('home-cases/caso-1/en', TOOL_SECTION_URL)]
+    message = Message.objects.get(conversation_id=result.conversation_id)
+    assert message.tool_calls == [
+        {
+            'name': 'get_case_study',
+            'outcome': 'ok',
+            'section_ids': ['home-cases/caso-1/en'],
+            'arguments': {'slug': 'local-development-portal'},
+            'lead_id': None,
+        }
+    ]
+    assert message.cited_source_ids == ['home-cases/caso-1/en']
+    assert (message.input_tokens, message.output_tokens) == (2500, 90)
+    assert len(model.calls) == 2

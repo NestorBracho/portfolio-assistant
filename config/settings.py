@@ -211,6 +211,13 @@ MODEL_PRICES = Prices(
     },
     usd_to_eur=_decimal('ANTHROPIC_USD_TO_EUR', '1.00', positive=True),
 )
+# The output cap of each model call (FR5, AD-28): above ADR 7's 300 tokens, so a tool call's arguments fit; the prompt
+# still asks for short answers
+ANTHROPIC_MAX_TOKENS = _positive_int('ANTHROPIC_MAX_TOKENS', '1024')
+if ANTHROPIC_MAX_TOKENS <= 300:
+    raise ImproperlyConfigured(
+        f'ANTHROPIC_MAX_TOKENS must be above 300, so a tool call fits, not {ANTHROPIC_MAX_TOKENS}'
+    )
 # The spending cap (FR11, ADR 2): once the month's spend in UTC reaches it, every turn gets the static
 # `budget_reached` reply and the model is never called. 0 blocks every turn
 ANTHROPIC_MONTHLY_BUDGET_EUR = _decimal('ANTHROPIC_MONTHLY_BUDGET_EUR', '10', positive=False)

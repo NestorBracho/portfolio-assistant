@@ -4,6 +4,10 @@ language: es
 source: gitlab.com/nestorbracho (perfil revisado el 2026-11-25)
 status: REVISADO — confirmaciones de Nestor aplicadas el 2026-11-25
 visibility: público (lo leerá el asistente de nestorbracho.com)
+stack:
+  backend: [Tecnologías que aparecen en estos repositorios]
+  frontend: [Tecnologías que aparecen en estos repositorios]
+  infra: [Tecnologías que aparecen en estos repositorios]
 ---
 
 # Experiencia en GitLab (2016–2024)

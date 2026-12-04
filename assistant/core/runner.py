@@ -8,7 +8,7 @@ from datetime import timedelta
 from uuid import UUID
 
 from assistant.core.ports import Clock, ConversationStore, Section, TurnRecord
-from assistant.core.turn import Continue, Reason, Reply, Stage, Turn
+from assistant.core.turn import Continue, Reason, Reply, Stage, StageFailed, Turn
 
 HISTORY_LIMIT = 10
 
@@ -24,7 +24,8 @@ class TurnResult:
     conversation_id: UUID
     answer: str
     reason: Reason
-    # The retrieved sections the answer cites, in cited order; empty for a static reply (story 6.5)
+    # The sections the answer cites, retrieved or returned by a tool, in cited order; empty for a static reply
+    # (story 6.5, AD-20)
     sources: tuple[Section, ...] = ()
 
 
@@ -73,6 +74,11 @@ class Runner:
                     raise NoAnswerError('The stages ran out without an answer')
                 answer, reason = turn.answer, Reason.ANSWERED
                 sources = _sources(turn)
+        except StageFailed as failed:
+            # The stage's own turn holds calls it billed before failing; callers see the original exception
+            cause = failed.__cause__ if failed.__cause__ is not None else failed
+            self._record(failed.turn, Reason.ERROR, None, type(cause).__name__)
+            raise cause from None
         except BaseException as error:
             # `turn` is the last turn a stage returned, so it holds the usage already billed
             self._record(turn, Reason.ERROR, None, type(error).__name__)
@@ -93,10 +99,12 @@ class Runner:
 
 
 def _sources(turn):
-    """The sections `generate` found cited, built only from the turn's retrieved chunks, never from model text."""
-    if turn.knowledge is None:
-        return ()
-    by_id = {section.id: section for section in turn.knowledge.sections}
+    """The sections `generate` found cited, built only from the turn's retrieved chunks and the sections its tools
+    returned, never from model text (AD-20)."""
+    retrieved = () if turn.knowledge is None else turn.knowledge.sections
+    by_id = {}
+    for section in (*retrieved, *turn.tool_sections):
+        by_id.setdefault(section.id, section)
     return tuple(by_id[source_id] for source_id in turn.cited_source_ids if source_id in by_id)
 
 
@@ -124,6 +132,8 @@ def _loggable_fields(record, save_error_kind):
         'knowledge_usages': [] if knowledge is None else [_loggable_usage(usage) for usage in knowledge.usages],
         'cut_off': turn.cut_off,
         'cited_source_ids': list(turn.cited_source_ids),
+        # Names, outcomes, section ids and the read-only tools' arguments only: never a result (AD-34)
+        'tool_calls': [record.as_dict() for record in turn.tool_calls],
         'prompt_version': turn.prompt_version,
         'prompt_hash': turn.prompt_hash,
     }

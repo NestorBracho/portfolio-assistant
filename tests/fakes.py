@@ -9,22 +9,32 @@ from decimal import Decimal
 
 import httpx2
 
-from assistant.core.ports import Completion, Exchange, Knowledge, TurnRecord, Usage
+from assistant.core.ports import Completion, Exchange, Knowledge, LookedUpSection, Lookup, Section, TurnRecord, Usage
 from assistant.core.turn import Reason
 
 DEFAULT_USAGE = Usage(model_id='fake-model', input_tokens=10, output_tokens=5, stop_reason='end_turn')
 
 
 class FakeLanguageModel:
-    """Answers every call with the same text and usage, and keeps the calls it received."""
+    """Answers every call with the same text and usage, and keeps the calls it received as (system prompt, history,
+    question); the tools, steps and timeout of each call go to `requests`. `script`, when given, is the completions
+    (or exceptions to raise) of the calls in order, and the last one repeats."""
 
-    def __init__(self, text='A fake answer.', usage=DEFAULT_USAGE):
+    def __init__(self, text='A fake answer.', usage=DEFAULT_USAGE, script=None):
         self.completion = Completion(text=text, usage=usage)
+        self.script = list(script or ())
         self.calls = []
+        self.requests = []
 
-    def complete(self, system_prompt, history, question):
+    def complete(self, system_prompt, history, question, *, tools=(), steps=(), timeout=None):
         self.calls.append((system_prompt, history, question))
-        return self.completion
+        self.requests.append({'tools': tools, 'steps': steps, 'timeout': timeout})
+        if not self.script:
+            return self.completion
+        answer = self.script[min(len(self.requests), len(self.script)) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
 
 @dataclass(frozen=True)
@@ -103,6 +113,40 @@ class FakeKnowledgeSource:
         self.calls.append((question, history))
         self.page_titles.append(page_title)
         return self.knowledge
+
+
+class FakeKnowledgeLookup:
+    """The published cases and stack areas in memory: `cases[slug]` and `areas[area]` are lists of
+    (id, title, url, language, text). Keeps every call; `error`, when set, is raised instead of answering."""
+
+    def __init__(self, cases=None, areas=None, error=None):
+        self.cases = dict(cases or {})
+        self.areas = dict(areas or {})
+        self.error = error
+        self.calls = []
+
+    def _lookup(self, table, key, language):
+        if self.error is not None:
+            raise self.error
+        rows = table.get(key, [])
+        if language is not None and any(row[3] == language for row in rows):
+            rows = [row for row in rows if row[3] == language]
+        if not rows:
+            return Lookup(sections=(), known=tuple(sorted(key for key, rows in table.items() if rows)))
+        return Lookup(
+            sections=tuple(
+                LookedUpSection(section=Section(id=row_id, title=title, url=url), language=row_language, text=text)
+                for row_id, title, url, row_language, text in sorted(rows, key=lambda row: (row[3], row[0]))
+            )
+        )
+
+    def case_study(self, slug, language=None):
+        self.calls.append(('case_study', slug, language))
+        return self._lookup(self.cases, slug, language)
+
+    def stack(self, area, language=None):
+        self.calls.append(('stack', area, language))
+        return self._lookup(self.areas, area, language)
 
 
 class FakeClock:

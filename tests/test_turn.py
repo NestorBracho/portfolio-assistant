@@ -56,6 +56,12 @@ def test_stage_written_fields_start_empty():
     assert turn.cited_source_ids == ()
     assert turn.prompt_version is None
     assert turn.prompt_hash is None
+    assert (turn.tool_calls, turn.tool_sections) == ((), ())
+
+
+def test_only_generate_writes_the_tool_calls_and_their_sections():
+    writers = {field.name: field.metadata['writer'] for field in dataclasses.fields(Turn)}
+    assert (writers['tool_calls'], writers['tool_sections']) == ('generate', 'generate')
 
 
 def test_only_generate_writes_the_cited_source_ids():
@@ -69,7 +75,14 @@ def test_the_turn_is_frozen():
 
 
 def test_reason_is_a_closed_set():
-    assert {reason.value for reason in Reason} == {'answered', 'disabled', 'budget_reached', 'rate_limited', 'error'}
+    assert {reason.value for reason in Reason} == {
+        'answered',
+        'disabled',
+        'budget_reached',
+        'rate_limited',
+        'tool_limit',
+        'error',
+    }
 
 
 @pytest.mark.parametrize('reason', [reason for reason in Reason if reason is not Reason.ERROR])

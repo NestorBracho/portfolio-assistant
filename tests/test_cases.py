@@ -88,7 +88,7 @@ def test_every_cited_id_is_one_the_chunking_produces():
 
 def test_reason_accepts_every_reason_but_error():
     assert 'error' not in REASONS
-    assert set(REASONS) == {'answered', 'disabled', 'budget_reached', 'rate_limited'}
+    assert set(REASONS) == {'answered', 'disabled', 'budget_reached', 'rate_limited', 'tool_limit'}
 
 
 def write(tmp_path, text):

@@ -99,6 +99,7 @@ def test_the_known_set():
         ('messages disabled', '1'),
         ('messages budget_reached', '0'),
         ('messages rate_limited', '0'),
+        ('messages tool_limit', '0'),
         ('messages error', '0'),
     ]
     latency = numbers['Latency, answered messages only (nearest rank)']

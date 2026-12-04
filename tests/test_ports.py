@@ -4,13 +4,20 @@ from typing import Protocol
 import pytest
 
 from assistant.core import ports
-from tests.fakes import FakeClock, FakeConversationStore, FakeKnowledgeSource, FakeLanguageModel
+from tests.fakes import (
+    FakeClock,
+    FakeConversationStore,
+    FakeKnowledgeLookup,
+    FakeKnowledgeSource,
+    FakeLanguageModel,
+)
 
 FAKES = {
     ports.LanguageModel: FakeLanguageModel,
     ports.ConversationStore: FakeConversationStore,
     ports.KnowledgeSource: FakeKnowledgeSource,
     ports.Clock: FakeClock,
+    ports.KnowledgeLookup: FakeKnowledgeLookup,
 }
 
 
@@ -22,7 +29,7 @@ def _protocols():
     }
 
 
-def test_phase_1_has_exactly_four_ports():
+def test_phase_4_story_11_1_has_exactly_five_ports():
     assert _protocols() == set(FAKES)
 
 
@@ -46,3 +53,17 @@ def test_a_section_is_frozen_and_its_url_may_be_none():
     section = ports.Section(id='cv/a', title='CV › A', url=None)
     with pytest.raises(AttributeError):
         section.url = '/es/cv/'
+
+
+def test_a_completion_asks_for_no_tool_unless_told():
+    completion = ports.Completion(text='Hi.', usage=ports.Usage('m', 1, 1, 'end_turn'))
+    assert completion.tool_uses == ()
+
+
+def test_a_tool_definition_is_sent_as_plain_json_values():
+    definition = ports.ToolDefinition('t', 'Does t.', {'type': 'object', 'required': ('a',)})
+    assert definition.as_sent() == {
+        'name': 't',
+        'description': 'Does t.',
+        'input_schema': {'type': 'object', 'required': ['a']},
+    }

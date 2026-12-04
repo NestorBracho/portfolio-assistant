@@ -15,6 +15,12 @@ urls:
   Caso 3 · e3-django-dynamic-forms: /{lang}/cases/e3-django-dynamic-forms/
   Caso 4 · CRM de media estancia: /{lang}/cases/mid-term-rental-crm/
   Caso 7 · Este sitio: /{lang}/cases/this-site/
+cases:
+  local-development-portal: Caso 1 · Portal de desarrollo local
+  participatory-monitoring-app: Caso 2 · App móvil de monitoreo participativo
+  e3-django-dynamic-forms: Caso 3 · e3-django-dynamic-forms
+  mid-term-rental-crm: Caso 4 · CRM de media estancia
+  this-site: Caso 7 · Este sitio
 skip_text:
   - '`slug`:'
   - '`captura`:'

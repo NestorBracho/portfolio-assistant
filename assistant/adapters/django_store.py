@@ -73,6 +73,8 @@ class DjangoConversationStore:
             knowledge_degraded_kind=knowledge.degraded_kind if knowledge is not None else None,
             # Only an answered turn cites; an empty list when it cited nothing, null for any other reason
             cited_source_ids=list(turn.cited_source_ids) if record.reason == Reason.ANSWERED else None,
+            # One entry per tool call, never a result or a lead's details (AD-34); null when the turn called none
+            tool_calls=[call.as_dict() for call in turn.tool_calls] if turn.tool_calls else None,
         )
 
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:

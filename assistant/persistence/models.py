@@ -78,6 +78,10 @@ class Message(models.Model):
     # The site-relative path of the page the visitor was reading, as the API validated it; null when the request gave
     # none. The page's title is never stored. Nullable (AD-14)
     page_path = models.CharField(max_length=200, null=True, blank=True)
+    # The tools the turn called, one entry per call: its name, outcome, the ids of the sections it returned, the
+    # read-only tools' arguments and a lead's id (AD-34). Null when the turn called none or the message predates
+    # phase 4. Nullable (AD-14)
+    tool_calls = models.JSONField(null=True, blank=True)
     # A bad or invented answer, flagged by Nestor in the admin with a short note (story 4.2). Kept when the purge
     # empties the texts (AD-9). Database defaults too, so an image that predates the columns keeps inserting (AD-14)
     bad_answer = models.BooleanField(default=False, db_default=False)
@@ -123,6 +127,11 @@ class KnowledgeChunk(models.Model):
     content_hash = models.CharField(max_length=64)
     embedding_model = models.CharField(max_length=128)
     embedding = VectorField(dimensions=settings.EMBEDDING_DIMENSIONS)
+    # The tool keys from the file's front matter (AD-18, AD-30): the slug of the case the chunk belongs to, empty when
+    # none, and the stack areas it describes. Database defaults too, so an image that predates the columns keeps
+    # inserting (AD-14)
+    case_slug = models.CharField(max_length=100, blank=True, default='', db_default='', db_index=True)
+    stack_areas = models.JSONField(default=list, db_default=[], blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

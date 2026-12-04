@@ -5,8 +5,10 @@
     python manage.py count_messages --conversation <uuid> --since 2026-11-30T10:00:00Z
 
 It prints how many messages match, how many of them by reason, how many name a model and how many have a cost
-above zero: a static reply has neither, so a `disabled` or `budget_reached` test that shows a model or a cost called
-it. Read-only: it selects no text field (no question, answer or error) and changes no row.
+above zero: a static reply has neither, so a `disabled` test that shows a model or a cost called it. So does a
+`budget_reached` test whose turn the `budget` stage stopped; from phase 4, a turn the cap stops mid-way through the
+tool loop keeps the calls it already made, so its message names a model and has a cost. Read-only: it selects no
+text field (no question, answer or error) and changes no row.
 """
 
 import json

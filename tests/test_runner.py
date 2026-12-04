@@ -10,7 +10,7 @@ from assistant.core.messages import message_for
 from assistant.core.ports import Exchange, Knowledge, Section, Usage
 from assistant.core.runner import HISTORY_LIMIT, NoAnswerError, Runner
 from assistant.core.stages.kill_switch import KillSwitch
-from assistant.core.turn import Continue, Reason, Reply
+from assistant.core.turn import Continue, Reason, Reply, StageFailed, ToolCallRecord
 from tests.fakes import FakeClock, FakeConversationStore
 
 QUESTION = 'What did Nestor build last year?'
@@ -150,6 +150,37 @@ def test_an_answer_carries_the_sections_it_cites_in_cited_order(store, clock):
     assert store.saved[0].turn.cited_source_ids == ('case/b', 'cv/a')
 
 
+TOOL_SECTION = Section('home-cases/portal/en', 'Portal › EN', '/en/cases/portal/')
+
+
+def citing_a_tool_section(turn):
+    knowledge = Knowledge(text='Core.', source_ids=('log', 'cv/a'), sections=(SECTION_A,))
+    return Continue(
+        replace(
+            turn,
+            knowledge=knowledge,
+            answer=ANSWER,
+            tool_sections=(TOOL_SECTION,),
+            cited_source_ids=('home-cases/portal/en', 'cv/a'),
+        )
+    )
+
+
+def test_sources_are_built_from_retrieved_and_tool_sections_in_cited_order(store, clock):
+    result = Runner(store, clock, (citing_a_tool_section,)).run(QUESTION, 'en')
+
+    assert result.sources == (TOOL_SECTION, SECTION_A)
+
+
+def test_a_tool_section_alone_can_be_a_source(store, clock):
+    def no_knowledge(turn):
+        return Continue(
+            replace(turn, answer=ANSWER, tool_sections=(TOOL_SECTION,), cited_source_ids=('home-cases/portal/en',))
+        )
+
+    assert Runner(store, clock, (no_knowledge,)).run(QUESTION, 'en').sources == (TOOL_SECTION,)
+
+
 def test_an_answer_citing_nothing_has_no_sources(store, clock):
     assert Runner(store, clock, (answering,)).run(QUESTION, 'en').sources == ()
 
@@ -264,7 +295,15 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
 
     def generating(turn):
         return answering(
-            replace(turn, cut_off=True, prompt_version='clio-v1', prompt_hash='abc123', cited_source_ids=('cv/a',))
+            replace(
+                turn,
+                cut_off=True,
+                prompt_version='clio-v1',
+                prompt_hash='abc123',
+                cited_source_ids=('cv/a',),
+                tool_calls=(ToolCallRecord('get_stack', 'ok', ('cv/a',), {'area': 'ai'}),),
+                tool_sections=(Section('cv/a', 'CV › A', None),),
+            )
         )
 
     conversation_id = store.add_conversation()
@@ -291,6 +330,9 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
     assert fields['month_spend_eur'] == '12.34'
     assert (fields['cut_off'], fields['prompt_version'], fields['prompt_hash']) == (True, 'clio-v1', 'abc123')
     assert fields['cited_source_ids'] == ['cv/a']
+    assert fields['tool_calls'] == [
+        {'name': 'get_stack', 'outcome': 'ok', 'section_ids': ['cv/a'], 'arguments': {'area': 'ai'}, 'lead_id': None}
+    ]
     assert fields['page_path'] == '/en/cases/wms/'
     for text in (
         QUESTION,
@@ -339,3 +381,22 @@ def test_without_page_arguments_the_turn_has_no_page(store, clock):
 def test_the_page_arguments_are_keyword_only(store, clock):
     with pytest.raises(TypeError):
         Runner(store, clock, (answering,)).run(QUESTION, 'en', None, '/en/')
+
+
+def test_a_stage_failing_after_billing_calls_is_recorded_with_them_and_the_cause_re_raised(store, clock):
+    record = ToolCallRecord('get_stack', 'ok', ('cv/a',), {'area': 'ai'})
+
+    def failing_after_a_call(turn):
+        billed = replace(turn, usages=(USAGE,), tool_calls=(record,))
+        try:
+            raise StageFailedError('the second call failed')
+        except StageFailedError as error:
+            raise StageFailed(billed) from error
+
+    with pytest.raises(StageFailedError):
+        Runner(store, clock, (failing_after_a_call,)).run(QUESTION, 'en')
+
+    [saved] = store.saved
+    assert (saved.reason, saved.error_kind, saved.answer) == (Reason.ERROR, 'StageFailedError', None)
+    assert saved.turn.usages == (USAGE,)
+    assert saved.turn.tool_calls == (record,)

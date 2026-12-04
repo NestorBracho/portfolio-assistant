@@ -1,6 +1,9 @@
 ---
 indexed: true
 language: es
+stack:
+  backend: [Con qué está hecha Clio]
+  ai: [Con qué está hecha Clio]
 ---
 # Clio por dentro
 
