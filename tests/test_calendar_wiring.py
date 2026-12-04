@@ -38,6 +38,7 @@ def _slots_tool(runner):
 
 
 def test_production_reads_the_calendar_from_the_settings_through_redis(settings, monkeypatch):
+    settings.ANTHROPIC_API_KEY = 'test-only-key'  # build_runner builds the model too; CI has no key
     settings.GOOGLE_CALENDAR_MCP_URL = 'https://mcp.example.com/mcp'
     settings.GOOGLE_OAUTH_TOKEN_URL = 'https://oauth.example.com/token'
     settings.GOOGLE_OAUTH_CLIENT_ID = 'id'
