@@ -118,7 +118,7 @@ Each phase is done only when it meets its definition of done and its metrics are
 | # | Phase                        | What it adds                                                                 | Status      |
 |---|------------------------------|------------------------------------------------------------------------------|-------------|
 | 1 | Model, prompt and logging    | `POST /api/chat/`, a versioned system prompt, every message logged with tokens, latency and cost; rate limit, spending cap, kill switch, retention and backups | built; never deployed on its own, measured offline |
-| 2 | RAG                          | Knowledge base ingestion into pgvector, retrieval and cited sources          | built, [measured offline](docs/results-phase-2.md); not deployed yet |
+| 2 | RAG                          | Knowledge base ingestion into pgvector, retrieval and cited sources          | done: in production since 2026-12-03, [measured offline](docs/results-phase-2.md); its first production range is not recorded yet |
 | 3 | Evaluations                  | A suite of evaluation cases in CI that blocks regressions                    | done: a required check on `main`, [measured](docs/results-phase-3.md); see [Evaluations](#evaluations) |
 | 4 | Tools and access control     | `get_case_study`, `get_stack`, `create_contact_request`, an admin panel       | planned     |
 | 5 | Guardrails                   | Prompt injection and off-topic detection, checks on confidential data        | planned     |
