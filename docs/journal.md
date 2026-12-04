@@ -257,6 +257,14 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   written. The figure is quoted with its caveats: the review was not fully blind, and one of Nestor's verdicts was
   corrected after the first comparison. Source: docs/results-phase-3.md, 2026-12-04.
 
+- **After one rewrite round the judge agreed with Nestor on 14 of 15 criteria, 93.3 %.** Round 2 of story 10.1 (live run
+  47369542293, `clio-v8`) re-measured only the 11 cases whose criteria were rewritten or the judge had got wrong,
+  exported with `export_judge_review --case`. The one disagreement left is a judge reading a short description of a
+  project, taken from the knowledge, as "internal details". The figure is above the 90 % bar but rests on 15 criteria,
+  the hard ones, so it is quoted with round 1's 77.0 % on 48 beside it. What moved it was not a better model but
+  criteria that say what the reviewer means, and a judge told to write its reason before its verdict. Source:
+  docs/results-phase-3.md, 2026-12-04.
+
 ## Open questions for the post
 
 - The headline figures are recorded offline (phase 2 above); what is still missing is phase 2's first production
