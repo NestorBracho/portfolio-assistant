@@ -12,3 +12,4 @@ Michael Nygard's [format](https://cognitect.com/blog/2011/11/15/documenting-arch
 7. [Claude Haiku and a versioned system prompt](0007-claude-haiku-and-the-system-prompt.md)
 8. [Retrieval with Voyage embeddings, Markdown sections and pgvector](0008-retrieval-with-voyage-embeddings-and-pgvector.md)
 9. [An evaluation suite that blocks regressions](0009-an-evaluation-suite-that-blocks-regressions.md)
+10. [Tools, and MCP on both sides](0010-tools-and-mcp-on-both-sides.md)

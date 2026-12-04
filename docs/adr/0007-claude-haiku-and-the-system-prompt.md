@@ -63,3 +63,6 @@ was changed or removed, so a version always names one prompt. Each message store
   outside the model arrive in phase 5.
 - The log is limited to about 5,000 tokens, which keeps the prompt cheap. Retrieval replaces it in phase 2, and the
   prompt's structure changes then with a new version.
+- *Amended on 2026-12-04 ([ADR 10](0010-tools-and-mcp-on-both-sides.md)):* from phase 4 the call carries tools, a turn
+  may make up to three calls, and the tool descriptions are covered by the prompt's version and hash. Thinking stays
+  disabled; the tool-selection cases decide whether it should not.

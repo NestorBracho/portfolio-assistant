@@ -312,6 +312,17 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   turn (AD-15), and the turn needs a ceiling on calls of its own. The other surprise is ADR 7's choice to disable
   thinking: with thinking off, a model can write a tool call as text instead of making it, so the tool-selection
   cases have to measure that before it reaches visitors. Source: docs/prd-phase-4.md, sections 4 and 8.
+- **The protocol's newest revision made MCP fit a plain Django view.** Revision 2026-07-28 of MCP is stateless: no
+  session, no stream to hold open, just a POST. So the public MCP server is one more view in the same gunicorn, built
+  on the official Python SDK, and not a second ASGI service with its own nginx upstream and database connection. The
+  third-party package that already does this was passed over: it is alpha, has one maintainer, has had no release in
+  three months, and does not declare the Django version in use. On the consuming side, Google ships an official
+  Calendar MCP server, and a grant with only the free/busy scope makes Google itself refuse any write, so "read-only"
+  is enforced by the provider, not only by our adapter. Source: ADR 10, 2026-12-04.
+- **"Published" needed one definition.** The knowledge base keeps drafts and an excluded anonymous case out of the
+  index, and a tool that parsed the Markdown its own way could have served them on a public endpoint. The tools read
+  only what the ingestion indexed, through tool keys the ingestion writes, so a case is published exactly when
+  retrieval can find it. Source: architecture spine, AD-30.
 
 ## Open questions for the post
 
