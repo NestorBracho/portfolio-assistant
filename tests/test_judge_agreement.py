@@ -404,3 +404,48 @@ def test_a_rate_just_under_90_never_prints_as_90():
 
     assert share.rate == 0.8996
     assert _share(share) == '89.9 % (2249 of 2500 criteria)'
+
+
+# A partial review (story 10.1's second round)
+
+
+def test_a_partial_export_writes_only_the_named_cases_and_lists_them(files):
+    report, review = files
+
+    output = run('export_judge_review', report, review, '--case', 'en-contact')
+
+    data = yaml.safe_load(review.read_text(encoding='utf-8'))
+    assert data['only'] == ['en-contact']
+    assert [case['id'] for case in data['cases']] == ['en-contact']
+    assert 'Wrote 1 judged criteria from 1 cases' in output
+
+
+def test_a_partial_export_refuses_a_case_that_is_not_reviewable(files):
+    report, review = files
+
+    with pytest.raises(CommandError, match='not a reviewable case of the report: en-errors-only'):
+        run('export_judge_review', report, review, '--case', 'en-errors-only')
+    assert not review.exists()
+
+
+def test_a_partial_review_is_compared_on_its_cases_only(files):
+    report, review = files
+    run('export_judge_review', report, review, '--case', 'es-hechos')
+    fill(review, {('es-hechos', 1): 'pass', ('es-hechos', 2): 'pass'})
+
+    output = run('compare_judge_review', report, review)
+
+    assert 'Agreement: 50.0 % (1 of 2 criteria)' in output
+    assert 'contact' not in output.split('Disagreements')[0]
+    assert 'es-hechos (facts), criterion 2' in output
+
+
+def test_a_partial_review_still_lists_a_named_case_that_is_missing(files):
+    report, review = files
+    run('export_judge_review', report, review, '--case', 'es-hechos', '--case', 'en-contact')
+    data = fill(review, JUDGE)
+    del data['cases'][1]
+    review.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding='utf-8')
+
+    with pytest.raises(CommandError, match='case en-contact is missing'):
+        run('compare_judge_review', report, review)
