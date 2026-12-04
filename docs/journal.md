@@ -296,6 +296,23 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   The lesson for the post: a gate is shown working by a break big enough to clear its noise, and the first break
   you think of may not be one. Source: docs/results-phase-3.md section 3, 2026-12-04.
 
+## Phase 4: tools, MCP and access control
+
+- **The brief named three tools; the phase turned into a lesson in MCP from both sides.** Planning started from the
+  brief's `get_case_study`, `get_stack` and `create_contact_request`, and phase 1's lead criteria already promised a
+  booking link. Nestor wanted the phase to use MCP, so the read-only tools are also served as a public MCP server of
+  the project's own (anyone's MCP client can ask about Nestor, at no model cost to him), and the booking slots come
+  from Google Calendar's MCP server. What does not go over MCP says as much: the API's MCP connector has Anthropic call
+  the server, outside the pipeline, so a tool that needs the visitor's IP for its limits, or validation in our own
+  server, cannot live there. `create_contact_request` stays a plain client tool, and Clio's read-only tools run in the
+  pipeline too, sharing their code with the MCP server instead of calling it over the internet. Source:
+  docs/prd-phase-4.md, 2026-12-04.
+- **A tool call is a second model call.** With tools, one visitor turn can mean two or three Haiku calls, each
+  sending the whole system prompt again; the spending cap still holds only because every call is a `Usage` of the
+  turn (AD-15), and the turn needs a ceiling on calls of its own. The other surprise is ADR 7's choice to disable
+  thinking: with thinking off, a model can write a tool call as text instead of making it, so the tool-selection
+  cases have to measure that before it reaches visitors. Source: docs/prd-phase-4.md, sections 4 and 8.
+
 ## Open questions for the post
 
 - The headline figures are recorded offline (phase 2 above); what is still missing is phase 2's first production
