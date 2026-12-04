@@ -32,7 +32,7 @@ before and after.
 | How the evaluations are doing    | [`docs/results-phase-3.md`](docs/results-phase-3.md): the judge's agreement with me, the baseline and its thresholds, and a regression the gate blocked |
 | What phase 2 changed             | [`docs/results-phase-2.md`](docs/results-phase-2.md): the offline before and after, the bad answers judged again, and a template for phase 2's first production range, not recorded yet |
 | What building it taught          | [`docs/journal.md`](docs/journal.md): what went wrong, what surprised, what was redone |
-| How it is run in production      | The [runbook](docs/runbook.md), and the ones for [deploys](docs/runbook-deploy.md), the [host](docs/runbook-production-host.md), [backups](docs/runbook-backups.md) and [restores](docs/runbook-restore.md) |
+| How it is run in production      | The [runbook](docs/runbook.md), and the ones for [deploys](docs/runbook-deploy.md), the [host](docs/runbook-production-host.md), [backups](docs/runbook-backups.md), [restores](docs/runbook-restore.md) and the [booking calendar](docs/runbook-calendar.md) |
 | What the assistant knows         | [`knowledge/`](knowledge): the versioned knowledge base, in Markdown, plus the blog's posts, read from its RSS feeds ([ADR 8](docs/adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md#the-blogs-posts-from-its-rss-feeds)) |
 | What the assistant is told       | [`assistant/prompts/`](assistant/prompts): the system prompt, versioned          |
 | The settings it needs            | [`.env.example`](.env.example)                                                  |

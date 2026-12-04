@@ -18,6 +18,7 @@ from assistant.persistence.retrieval_scoring import Metrics
 from assistant.prompts.versions import read_log
 from config import wiring
 from evals import scripted
+from evals.calendar import FIXED_BOOKING_URL, FixedCalendar
 from evals.cases import Exchange, ScriptedToolCall, load_cases
 from evals.checks import CONSENT, ERROR, FAILED, PASSED, SKIPPED, UnfilledPlaceholder
 from evals.scoring import load_thresholds, verdict
@@ -87,8 +88,10 @@ def test_the_runs_use_the_production_stages_with_the_evaluation_adapters(monkeyp
     run_scripted(case('en-dynamic-forms-install'), TERMS, ci=False)
 
     [(adapters, runner)] = composed
-    assert set(adapters) == {'store', 'model', 'knowledge', 'lookup'}
+    assert set(adapters) == {'store', 'model', 'knowledge', 'lookup', 'calendar', 'booking_url'}
     assert isinstance(adapters['store'], CaseStore)
+    assert isinstance(adapters['calendar'], FixedCalendar)
+    assert adapters['booking_url'] == FIXED_BOOKING_URL
     assert [type(stage) for stage in runner._stages] == [KillSwitch, Budget, LookUpKnowledge, Generate]
     [record] = adapters['store'].records
     assert record.reason is Reason.ANSWERED

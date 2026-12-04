@@ -4,14 +4,17 @@ Every value comes from the environment (AD-11): this is the only module that rea
 repository root is read when present; variables already set in the environment take precedence.
 """
 
+from datetime import time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from zoneinfo import ZoneInfoNotFoundError
 
 import environ
 from django.core.exceptions import ImproperlyConfigured
 
 from assistant.core.confidential import parse_terms
 from assistant.core.pricing import ModelPrice, Prices, UnknownModelError
+from assistant.core.slots import SlotPolicy
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -202,6 +205,39 @@ RETRIEVAL_K = _positive_int('RETRIEVAL_K', '5')
 BLOG_FEED_URL_ES = env.str('BLOG_FEED_URL_ES', default='https://nestorbracho.com/es/feed.xml').strip()
 BLOG_FEED_URL_EN = env.str('BLOG_FEED_URL_EN', default='https://nestorbracho.com/en/feed.xml').strip()
 BLOG_FEED_TIMEOUT_SECONDS = _positive_int('BLOG_FEED_TIMEOUT_SECONDS', '5')
+
+# The booking calendar (FR43, AD-32), read through Google's Calendar MCP server with a free/busy-only grant. The
+# endpoints, the OAuth client, its refresh token and the calendar's id live only in the instance's .env, never in CI:
+# with any of them empty, `get_available_slots` returns the booking page alone. docs/runbook-calendar.md says how
+GOOGLE_CALENDAR_MCP_URL = env.str('GOOGLE_CALENDAR_MCP_URL', default='').strip()
+GOOGLE_OAUTH_TOKEN_URL = env.str('GOOGLE_OAUTH_TOKEN_URL', default='').strip()
+GOOGLE_OAUTH_CLIENT_ID = env.str('GOOGLE_OAUTH_CLIENT_ID', default='').strip()
+GOOGLE_OAUTH_CLIENT_SECRET = env.str('GOOGLE_OAUTH_CLIENT_SECRET', default='').strip()
+GOOGLE_CALENDAR_REFRESH_TOKEN = env.str('GOOGLE_CALENDAR_REFRESH_TOKEN', default='').strip()
+GOOGLE_CALENDAR_ID = env.str('GOOGLE_CALENDAR_ID', default='').strip()
+# Nestor's Google booking page, where the visitor books. Empty: the tool says booking is unavailable
+CALENDAR_BOOKING_URL = env.str('CALENDAR_BOOKING_URL', default='').strip()
+
+
+def _slot_policy():
+    """How free periods become slots (AD-32), checked at startup."""
+    try:
+        return SlotPolicy(
+            zone=env.str('CALENDAR_TIME_ZONE', default='Europe/Madrid').strip(),
+            day_start=time.fromisoformat(env.str('CALENDAR_DAY_START', default='09:00').strip()),
+            day_end=time.fromisoformat(env.str('CALENDAR_DAY_END', default='18:00').strip()),
+            slot_minutes=_positive_int('CALENDAR_SLOT_MINUTES', '30'),
+            horizon_days=_positive_int('CALENDAR_HORIZON_DAYS', '7'),
+            count=_positive_int('CALENDAR_SLOT_COUNT', '3'),
+        )
+    except (ValueError, ZoneInfoNotFoundError) as error:
+        raise ImproperlyConfigured(
+            f'The calendar settings are not valid ({error}): CALENDAR_TIME_ZONE must be an IANA zone and '
+            'CALENDAR_DAY_START and CALENDAR_DAY_END times such as 09:00 and 18:00, the start first'
+        ) from None
+
+
+CALENDAR_SLOT_POLICY = _slot_policy()
 
 MODEL_PRICES = Prices(
     per_model={

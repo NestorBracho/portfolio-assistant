@@ -7,14 +7,17 @@ gunicorn from booting. Anything else (tests, management commands) builds it on f
 import threading
 
 from django.conf import settings
+from django.core.cache import caches
 
 from assistant.adapters.anthropic_model import AnthropicModel
 from assistant.adapters.django_store import DjangoConversationStore
+from assistant.adapters.google_calendar import GoogleCalendar
 from assistant.adapters.pgvector_knowledge import PgvectorKnowledge
 from assistant.adapters.pgvector_lookup import PgvectorLookup
 from assistant.adapters.system_clock import SystemClock
 from assistant.core import tools
 from assistant.core.ports import (
+    Calendar,
     Clock,
     ConversationStore,
     KnowledgeLookup,
@@ -31,7 +34,8 @@ from assistant.persistence.voyage_embeddings import VoyageEmbeddings
 from assistant.prompts.versions import CurrentPrompt, load_current, read_tool_descriptions
 
 # Clio's tools, fixed here (AD-29): the order they are sent in, and in which the prompt hash covers them
-CLIO_TOOLS = (tools.GET_CASE_STUDY, tools.GET_STACK)
+CLIO_TOOLS = (tools.GET_CASE_STUDY, tools.GET_STACK, tools.GET_AVAILABLE_SLOTS)
+# The tools that read the index, built from the lookup alone
 _TOOL_FACTORIES = {tools.GET_CASE_STUDY: tools.get_case_study, tools.GET_STACK: tools.get_stack}
 
 
@@ -55,6 +59,20 @@ def build_knowledge() -> PgvectorKnowledge:
     return PgvectorKnowledge(embedder, settings.RETRIEVAL_K, model=settings.EMBEDDING_MODEL)
 
 
+def build_calendar() -> GoogleCalendar:
+    """Nestor's booking calendar through Google's Calendar MCP server (AD-32). It reads nothing until the tool runs, and
+    with a setting missing it reads nothing at all."""
+    return GoogleCalendar(
+        mcp_url=settings.GOOGLE_CALENDAR_MCP_URL,
+        token_url=settings.GOOGLE_OAUTH_TOKEN_URL,
+        client_id=settings.GOOGLE_OAUTH_CLIENT_ID,
+        client_secret=settings.GOOGLE_OAUTH_CLIENT_SECRET,
+        refresh_token=settings.GOOGLE_CALENDAR_REFRESH_TOKEN,
+        calendar_id=settings.GOOGLE_CALENDAR_ID,
+        cache=caches['default'],
+    )
+
+
 def compose(
     *,
     store: ConversationStore | None = None,
@@ -62,10 +80,13 @@ def compose(
     knowledge: KnowledgeSource | None = None,
     clock: Clock | None = None,
     lookup: KnowledgeLookup | None = None,
+    calendar: Calendar | None = None,
+    booking_url: str | None = None,
 ) -> Runner:
     """The pipeline composition, written once (AD-3, AD-22): each adapter left as None is production's. The
-    evaluations pass their own store, and offline also their own model, knowledge and lookup; the stages, their
-    order, the prompt and the tools are always these."""
+    evaluations pass their own store and calendar with its booking page (so no run reads Nestor's calendar), and
+    offline also their own model, knowledge and lookup; the stages, their order, the prompt and the tools are always
+    these."""
     clock = SystemClock() if clock is None else clock
     definitions = tool_definitions()
     prompt = current_prompt(definitions)
@@ -81,6 +102,14 @@ def compose(
     if lookup is None:
         # Touches no database until a tool runs
         lookup = PgvectorLookup()
+    if calendar is None:
+        calendar = build_calendar()
+    if booking_url is None:
+        booking_url = settings.CALENDAR_BOOKING_URL
+    built = {name: factory(lookup) for name, factory in _TOOL_FACTORIES.items()}
+    built[tools.GET_AVAILABLE_SLOTS] = tools.get_available_slots(
+        calendar, clock, settings.CALENDAR_SLOT_POLICY, booking_url
+    )
     # The pipeline composition: `kill_switch` first, so a disabled turn spends nothing, not even a query; `budget`
     # next, so a turn over the cap reaches neither knowledge nor the model; `generate` renders the core and
     # sections that `knowledge` writes to the turn, then runs the tool loop, checking the cap before every call
@@ -92,7 +121,7 @@ def compose(
             model,
             clock,
             SystemPrompt(prompt.version, prompt.hash, prompt.template),
-            tools=tuple(_TOOL_FACTORIES[name](lookup) for name in CLIO_TOOLS),
+            tools=tuple(built[name] for name in CLIO_TOOLS),
             definitions=definitions,
             prices=settings.MODEL_PRICES,
             cap_eur=settings.ANTHROPIC_MONTHLY_BUDGET_EUR,

@@ -428,11 +428,15 @@ flowchart LR
   answer
 - **Rule:** the `google_calendar` adapter of the `Calendar` port is an MCP client from the official `mcp` SDK, calling
   Google's Calendar MCP server with an OAuth grant that holds only the free/busy scope, so Google itself refuses a
-  write. It reads one calendar that Nestor dedicates to bookings and returns its busy intervals over a window, never
-  any other field. The core tool turns them into free slots with settings for the horizon in days, the slot length,
-  the working hours and their zone, and how many to offer. The adapter holds a refresh token and exchanges it for
-  an access token at Google's token endpoint, caching that token in Redis until shortly before it expires. The whole call has a 5 s budget; on a timeout or any error the adapter returns no slots and
-  the tool still returns the booking URL. The grant and the calendar's id are settings (AD-11), absent from CI.
+  write. It reads one calendar that Nestor dedicates to bookings and returns its free periods over a window, start and
+  end only, never any other field. *(Amended by story 12.2: the rule first said busy intervals, but Google's server has
+  no tool that returns them; the one tool a free/busy grant can call, `suggest_time`, returns free periods. A
+  calendar the server reports as omitted counts as a failure.)* The core tool turns the periods into slots with settings
+  for the horizon in days, the slot length, the working hours and their zone, and how many to offer. The adapter holds
+  a refresh token and exchanges it for an access token at Google's token endpoint, caching that token in Redis until
+  shortly before it expires; a token whose granted scopes go beyond free/busy is refused and never cached. The whole
+  call has a 5 s budget; on a timeout or any error the adapter returns no slots and the tool still returns the booking
+  URL. The grant, the calendar's id and the two endpoints are settings (AD-11), absent from CI.
 
 ### AD-33 — Leads have their own store, and their limits fail closed
 

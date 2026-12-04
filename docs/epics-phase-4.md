@@ -437,7 +437,8 @@ So that I can book a call without leaving the conversation for long.
 **Then** it calls Google's Calendar MCP server through the `mcp` SDK's client (added here if 12.1 has not merged),
 with an access token obtained from the stored refresh token at Google's token endpoint and cached in Redis until
 shortly before it expires (AD-32)
-**And** it returns busy intervals of the one booking calendar and nothing else from any event
+**And** it returns busy intervals of the one booking calendar and nothing else from any event *(amended by story
+12.2: free periods, start and end only, since Google's server returns no busy intervals to a free/busy grant; AD-32)*
 **And** the whole call has a 5 s budget; a timeout, an auth error or any other failure returns no intervals and is
 logged by kind only (AD-12)
 **And** the grant, the calendar id and the booking URL are settings (AD-11), listed in `.env.example` without values
