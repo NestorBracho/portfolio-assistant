@@ -127,7 +127,9 @@ story_location: _bmad-output/implementation-artifacts
 #     clio-v7; DEPLOY_ENABLED is off); three live runs 47372702969, 47373305673, 47373979377: 41, 39, 40 of 49,
 #     recall@5 36/36. Thresholds = mean minus spread per category and overall. Figures in docs/results-phase-3.md
 #     section 2; ADR 9's baseline section filled.
-#   10.3 after 10.2: a deliberately broken pull request is blocked by live-evals, and the README shows the suite.
+#   10.3 done (12-04-2026): demonstration PR #65 closed unmerged; attempt 1 (English-only prompt) passed, attempt 2
+#     (CV file deleted) was refused before any call, attempt 3 (the log's core emptied) failed at 33/49, blocked
+#     (run 47383926509). README section and Evaluations badge; docs/results-phase-3.md section 3. Phase 3 done.
 # Sprint change proposal (12-04-2026, Nestor's call): 10.1 ends with one timeboxed review of
 #   evals/judge-review-281b85c.yaml (48 criteria) and at most one rewrite round; clio-v8 (PR #59) is the last prompt
 #   change of phase 3, deployed before 10.2's runs; prompt and knowledge are frozen until 10.3 closes.
@@ -212,8 +214,8 @@ development_status:
   9-3-the-live-check-blocks-the-merge-of-a-pull-request-that-makes: done
   epic-9-retrospective: optional
 
-  epic-10: in-progress
+  epic-10: done
   10-1-the-judge-agrees-with-nestor-measured: done
   10-2-the-baseline-sets-the-thresholds: done
-  10-3-a-broken-pull-request-is-blocked-and-the-readme-shows-the-su: backlog
+  10-3-a-broken-pull-request-is-blocked-and-the-readme-shows-the-su: done
   epic-10-retrospective: optional
