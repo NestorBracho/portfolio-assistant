@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-30-2026 15:45
-last_updated: 12-04-2026 17:30
+last_updated: 12-04-2026 21:30
 project: portfolio-assistant
 project_key: NOKEY
 tracking_system: file-system
@@ -147,6 +147,32 @@ story_location: _bmad-output/implementation-artifacts
 #   - Add page_path and page_title to the eval cases and harness so clio-v5's page behaviour is measured
 #     (deferred-work.md, spec-page-context.md).
 
+# ORDER AND DEPENDENCIES (phase 4, docs/epics-phase-4.md; agreed with Nestor 12-04-2026):
+# ======================================================================================
+# Planning: PRD (PR #68), architecture AD-28..AD-36 and ADR 10 (PR #69), epics and this block (this PR).
+# Readiness gate (12-04-2026): PASS. Seven stories, cut so each is one coherent pull request: every change to
+#   assistant/, config/, knowledge/ or evals/ pays a live-evals run.
+# Epics run in order: 11 -> 12 and 13 -> 14.
+#   11.1 first: tool keys in the index, KnowledgeLookup, core/tools, the bounded loop in generate, get_case_study and
+#     get_stack, tool calls recorded and cited. Its live check must pass every existing threshold on the 49 existing
+#     cases (FR58); new cases do not exist yet.
+#   11.2 after 11.1: the tools category, pending and consent fields, tool criteria, scripted tool calls offline. Every
+#     new case is pending; the consent check applies from the first run, pending cases included.
+#   After 11.1, in parallel: 12.1 (public MCP server), 12.2 (slots from Google Calendar's MCP server) and 13.1 (leads,
+#     limits, outbox, purge). Whichever of 12.1 and 12.2 merges first adds and pins the mcp SDK; the other rebases.
+#     12.2 and 13.1 each bring a prompt version: the second to merge rebases and takes the next version.
+#   13.1 also needs 11.2 merged (the consent check and the contact cases' fields).
+#   13.2 after 13.1 (the Lead model).
+#   14.1 last, after Epics 11-13 are merged and deployed by hand (DEPLOY_ENABLED is off).
+# Deferred to Nestor (outside the repository):
+#   - The booking calendar and its Google booking page; a Google Cloud project with the Calendar MCP API, an OAuth
+#     client with a free/busy-only grant and its refresh token (12.2's runbook).
+#   - The Gmail app password, the destination, the limits and the outbox heartbeat check in the instance's .env (13.1).
+#   - The widget's privacy notice in the site's repository, live before 13.1 is deployed (NFR16).
+#   - Reviewing every new case (11.2, 13.1); the manual deploys; the production proofs recorded in 14.1.
+# Carried over, still open: phase 2's first production range (docs/results-phase-2.md section 3); README "Live demo:
+#   coming soon"; the epic 10 retrospective (optional).
+
 development_status:
   epic-1: done
   1-1-a-project-that-runs-locally-and-guards-its-own-layers: done
@@ -219,3 +245,22 @@ development_status:
   10-2-the-baseline-sets-the-thresholds: done
   10-3-a-broken-pull-request-is-blocked-and-the-readme-shows-the-su: done
   epic-10-retrospective: optional
+
+  epic-11: backlog
+  11-1-clio-looks-up-a-case-or-the-stack-with-tools-in-a-bounded-lo: backlog
+  11-2-tool-selection-is-measured-by-its-own-cases: backlog
+  epic-11-retrospective: optional
+
+  epic-12: backlog
+  12-1-anyone-s-mcp-client-can-ask-about-nestor: backlog
+  12-2-clio-offers-free-slots-from-nestor-s-calendar: backlog
+  epic-12-retrospective: optional
+
+  epic-13: backlog
+  13-1-a-lead-is-created-with-consent-under-limits-and-reaches-nest: backlog
+  13-2-nestor-reviews-leads-in-an-admin-only-he-can-reach: backlog
+  epic-13-retrospective: optional
+
+  epic-14: backlog
+  14-1-the-baseline-sets-the-tool-thresholds-and-production-proves: backlog
+  epic-14-retrospective: optional
