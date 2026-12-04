@@ -1,10 +1,11 @@
-"""The per-visitor rate limit of POST /api/chat/ (FR9, AD-6, ADR 5).
+"""The per-visitor rate limits of POST /api/chat/ (FR9, AD-6, ADR 5) and of POST /mcp (FR47, AD-31).
 
-Each limit in `settings.CHAT_RATE_LIMITS` is a fixed window: the 20-minute windows start at multiples of 20 minutes
-since the epoch, the day at 00:00 UTC. A window is one integer per visitor in the `default` cache (Redis), raised
-with `add` and `incr`, which are atomic there, so every gunicorn worker and thread counts in the same place and
-parallel requests never admit more than the limit. DRF's `SimpleRateThrottle` is not used: it reads a list of
-timestamps and writes it back, so parallel requests from one visitor each admit themselves.
+Each throttle reads its own limits from settings, `CHAT_RATE_LIMITS` or `MCP_RATE_LIMITS`, and keeps its own
+counters, so a flood of one never uses up the other. Each limit is a fixed window, aligned to the epoch: a 20-minute
+window starts at a multiple of 20 minutes since the epoch, a day at 00:00 UTC. A window is one integer per visitor in
+the `default` cache (Redis), raised with `add` and `incr`, which are atomic there, so every gunicorn worker and thread
+counts in the same place and parallel requests never admit more than the limit. DRF's `SimpleRateThrottle` is not
+used: it reads a list of timestamps and writes it back, so parallel requests from one visitor each admit themselves.
 
 A refused request takes back its increments, so it costs the visitor nothing. When the cache cannot be reached the
 request is let through, and the increments it already made are taken back: Clio stays up and the monthly cap still
@@ -52,9 +53,12 @@ def client_key(request):
     return salted_hmac(_KEY_SALT, str(address), algorithm='sha256').hexdigest()
 
 
-class ChatRateThrottle(BaseThrottle):
-    """Counts each POST of one visitor in every window of `settings.CHAT_RATE_LIMITS`; other methods pass free."""
+class WindowRateThrottle(BaseThrottle):
+    """Counts each POST of one visitor in every window of the settings named by `limits_setting`; other methods pass
+    free. A subclass names its settings and the prefix of its counters."""
 
+    limits_setting = None
+    key_prefix = None
     # The time source, replaced by tests
     clock = staticmethod(time.time)
 
@@ -70,9 +74,9 @@ class ChatRateThrottle(BaseThrottle):
         counted = []
         refused = []
         try:
-            for name, limit, seconds in settings.CHAT_RATE_LIMITS:
+            for name, limit, seconds in getattr(settings, self.limits_setting):
                 start = int(now // seconds) * seconds
-                key = f'chat-rate:{name}:{start}:{visitor}'
+                key = f'{self.key_prefix}:{name}:{start}:{visitor}'
                 cache.add(key, 0, timeout=seconds + _EXPIRY_MARGIN_SECONDS)
                 # Checked after its own increment: of parallel requests, only those within the limit see a count
                 # within it
@@ -91,7 +95,7 @@ class ChatRateThrottle(BaseThrottle):
         self._wait = max(1, math.ceil(ends - now))
         # Which bucket, never the address: a flood in `unknown` means requests are bypassing Cloudflare
         bucket = UNKNOWN_CLIENT if visitor == UNKNOWN_CLIENT else 'visitor'
-        logger.info('rate limited', extra={'window': window, 'bucket': bucket})
+        logger.info('rate limited', extra={'window': window, 'bucket': bucket, 'throttle': self.key_prefix})
         return False
 
     def wait(self):
@@ -106,3 +110,17 @@ class ChatRateThrottle(BaseThrottle):
                 cache.decr(key)
             except _CACHE_ERRORS as error:
                 logger.error('rate limit unavailable', extra={'error_kind': type(error).__name__})
+
+
+class ChatRateThrottle(WindowRateThrottle):
+    """The chat's limits (FR9)."""
+
+    limits_setting = 'CHAT_RATE_LIMITS'
+    key_prefix = 'chat-rate'
+
+
+class McpRateThrottle(WindowRateThrottle):
+    """The public MCP server's limits, apart from the chat's (AD-31)."""
+
+    limits_setting = 'MCP_RATE_LIMITS'
+    key_prefix = 'mcp-rate'

@@ -23,6 +23,8 @@ def _load_settings(monkeypatch, **variables):
         'EVAL_JUDGE_PRICE_OUTPUT_USD_PER_MTOK',
         'EVAL_RUN_BUDGET_EUR',
         'CI',
+        'MCP_RATE_LIMIT_PER_MINUTE',
+        'MCP_RATE_LIMIT_PER_DAY',
     ):
         monkeypatch.delenv(name, raising=False)
     for name, value in variables.items():

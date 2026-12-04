@@ -520,7 +520,7 @@ flowchart LR
 | Redis | `redis:8.12` |
 | nginx | `nginx:1.30` |
 | supercronic | 0.2.51 |
-| mcp (Python SDK) | 2.x, the release current when the first phase 4 story adds it (2.3.0 on 2026-12-04); server and client of MCP revision 2026-07-28 |
+| mcp (Python SDK) | 2.3.0, added by story 12.1 (the release current on 2026-12-04); server and client of MCP revision 2026-07-28. Checked in the installed package before use: its low-level `Server` takes the tool handlers, and its `StreamableHTTPSessionManager` in stateless JSON mode serves one ASGI exchange per request, a fresh manager each time, so a sync view under gunicorn's `gthread` workers bridges to it with asgiref (`assistant/api/mcp`) |
 
 ## Structural Seed
 

@@ -275,6 +275,7 @@ def test_nginx_refuses_the_admin_and_static_files_before_django():
         ('/healthz', False),
         ('/api/chat/', False),
         ('/api/chat/?a=1..2', False),
+        ('/mcp', False),
     ],
 )
 def test_nginx_dot_segment_pattern(raw, refused):
@@ -282,6 +283,17 @@ def test_nginx_dot_segment_pattern(raw, refused):
     pattern = re.search(r'~\* "(.*)"\)$', directive).group(1)
     # nginx's ~* is a case-insensitive PCRE; this one is plain enough for Python's re
     assert bool(re.search(pattern, raw, re.IGNORECASE)) is refused
+
+
+def test_nginx_passes_the_mcp_server_like_the_chat():
+    """/mcp (story 12.1) reaches the api through the one proxied location, as /api/chat/ does: no location of its
+    own that could drop the server's headers or limits, and no refusing prefix that matches it."""
+    locations = [directive for _, directive in _named('location')]
+    assert locations == ['location ^~ /admin', 'location ^~ /static', 'location /']
+    refusing = [location.split()[-1] for location in locations if location.startswith('location ^~')]
+    assert not any('/mcp'.startswith(prefix) for prefix in refusing)
+    start = _nginx_directives().index((1, 'location /'))
+    assert (2, 'proxy_pass http://api') in _nginx_directives()[start:]
 
 
 def test_nginx_passes_the_host_and_https_but_never_x_forwarded_for():

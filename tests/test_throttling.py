@@ -304,6 +304,7 @@ def test_the_counters_live_in_redis_at_redis_url(monkeypatch):
         }
     }
     assert module.CHAT_RATE_LIMITS == (('20m', 40, 1200), ('day', 120, 86400))
+    assert module.MCP_RATE_LIMITS == (('minute', 30, 60), ('day', 1000, 86400))
 
 
 # --- The 429 body ---
@@ -374,7 +375,8 @@ def test_a_429_is_counted_in_the_logs_without_ip_or_visitor_text(client, runner,
     [counted] = [line for line in lines if line['message'] == 'rate limited']
     assert counted['logger'] == 'assistant.api.throttling'
     assert (counted['window'], counted['bucket']) == ('20m', 'visitor')
-    assert set(counted) == {'time', 'level', 'logger', 'message', 'window', 'bucket'}
+    assert counted['throttle'] == 'chat-rate'
+    assert set(counted) == {'time', 'level', 'logger', 'message', 'window', 'bucket', 'throttle'}
     [access] = [line for line in lines if line['logger'] == 'assistant.api.requests']
     assert (access['status'], access['conversation_id']) == (429, str(CONVERSATION_ID))
     assert VISITOR not in log_lines.raw()

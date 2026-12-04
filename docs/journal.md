@@ -368,6 +368,22 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   "This site" case names Cloudflare in its stack, so when retrieval handed Clio that case she sometimes listed it while
   declining correctly, and the deterministic check failed three of four recent runs on unrelated pull requests (#72,
   #74). The exclusion now keeps only what is not public (the host, EC2, the limits). Source: CI of stories 12.1, 12.2.
+- **A stateless protocol still needs a bridge to a sync server.** The official SDK (pinned at 2.3.0, the release
+  current on 2026-12-04) is ASGI only, and the API runs on gunicorn's sync `gthread` workers. Reading the installed
+  package rather than guessing settled the shape: the SDK's session manager, in stateless JSON mode, answers one ASGI
+  exchange per request, and it can only be started once, so the `/mcp` view builds a fresh manager per request and
+  runs it with asgiref's `async_to_sync`. The tool itself is sent back to the request thread with
+  `sync_to_async(thread_sensitive=True)`, because Django refuses database queries from inside an event loop and its
+  connections belong to a thread. The same manager also answers older clients through their `initialize` handshake,
+  without keeping a session, so the test runs the SDK's own client against the live server three ways: auto
+  (discovery), pinned to 2026-07-28, and legacy. Two details only a real request showed: a 2026-07-28 request must
+  repeat its method in an `Mcp-Method` header, and the SDK logs two INFO lines per request, now kept at WARNING.
+  Source: story 12.1.
+- **The public server is Clio's tools under a different description.** It runs the same specs, validators and
+  lookup through the same `execute`, so an excluded case is unknown on `/mcp` exactly as it is in the chat. What
+  differs is the text a client's model reads: Clio's descriptions speak of the visitor and the chat's log and are
+  hashed with her prompt, so the MCP server has its own, and editing it never moves Clio's prompt version. It has its
+  own per-IP counters too, so a client looping on `/mcp` never uses up a visitor's chat. Source: story 12.1, AD-31.
 
 ## Open questions for the post
 

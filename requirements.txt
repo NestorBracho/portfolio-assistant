@@ -11,3 +11,4 @@ boto3==1.44.15
 PyYAML==6.0.4
 pgvector==0.5.1
 httpx2==2.17.0  # already installed through anthropic; pinned because voyage_embeddings calls it directly
+mcp==2.3.0  # the official MCP SDK: the public MCP server at /mcp (ADR 10, AD-31)
