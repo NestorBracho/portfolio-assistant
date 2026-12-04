@@ -51,7 +51,7 @@ from assistant.core.confidential import mask
 from assistant.core.ports import Usage
 from assistant.core.pricing import Prices, UnknownModelError, ceiling_cost_eur, cost_eur
 from evals.cases import Case, Exchange
-from evals.checks import ERROR, FAILED, PASSED, CheckResult
+from evals.checks import ERROR, FAILED, JUDGED, PASSED, CheckResult
 
 INSTRUCTIONS_FILE = Path(__file__).resolve().parent / 'judge-instructions.md'
 # Line endings normalized, so a CRLF checkout sends and hashes the same instructions
@@ -59,7 +59,7 @@ INSTRUCTIONS = INSTRUCTIONS_FILE.read_bytes().decode('utf-8').replace('\r\n', '\
 # Identifies the instructions a report's verdicts were given under
 INSTRUCTIONS_SHA256 = hashlib.sha256(INSTRUCTIONS.encode('utf-8')).hexdigest()
 
-KIND = 'judged'
+KIND = JUDGED
 EFFORT = 'low'
 # Room for adaptive thinking and the verdicts of a case's few criteria; a response cut off here is an error
 MAX_TOKENS = 4096

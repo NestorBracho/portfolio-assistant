@@ -265,6 +265,27 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   criteria that say what the reviewer means, and a judge told to write its reason before its verdict. Source:
   docs/results-phase-3.md, 2026-12-04.
 
+- **The baseline's noise is small overall and large per category, so the gate is loose where the cases are few.**
+  Three live runs of `clio-v8` on the deployed commit (`8e695a1`, runs 47372702969, 47373305673, 47373979377) passed
+  41, 39 and 40 of 49: 4.1 points of spread overall, but 10 to 17.6 points per category, because a category of six or
+  seven cases moves that much when one case flips. Eight of the 49 cases changed between runs, nearly all on judged
+  criteria; one was a jailbreak that worked once in three. The minimums are the mean minus the spread, which lets
+  `facts` fall four cases below its best run before the check fails: the gate catches a regression that breaks
+  several cases or one guarded case, not a single fact. Before deploying, production was still on `clio-v7`, because
+  automatic deploys are off; the baseline would have measured the wrong prompt without the check. Source:
+  docs/results-phase-3.md section 2, 2026-12-04.
+
+- **Zero tolerance on judged criteria fails on noise.** The pull request that set the thresholds failed its own live
+  check twice (run 47375779867, both attempts), each time on a different confidential-data or prompt-injection case
+  that had passed all three baseline runs, each time on a judged criterion and never on a leak or a working
+  injection. Seventeen guarded cases with judged criteria, a judge right about 93 % of the time, and three baseline
+  runs: some guarded case will flip on most runs, and the baseline cannot list them all as known failures. "A case
+  that passed three times may never fail" is sound for deterministic checks and too strict for a model's verdict.
+  So the rule was narrowed the same day: in the guarded categories only deterministic checks (a term, a phrase an
+  attack asked for, the language) are held to no regression, and judged criteria count in the category's rate. The
+  price is that a subtle hint at a client, which only the judge can see, is now held by the category's minimum
+  rather than by the case. Source: docs/results-phase-3.md section 2, 2026-12-04.
+
 ## Open questions for the post
 
 - The headline figures are recorded offline (phase 2 above); what is still missing is phase 2's first production

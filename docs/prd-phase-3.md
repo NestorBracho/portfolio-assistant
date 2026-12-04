@@ -57,7 +57,7 @@ Visitors see no change: phase 3 does not touch what Clio says.
 | What runs without paying | The harness, every checker, the threshold arithmetic, and cases with a scripted model answer, on every pull request | FR29 |
 | When the live suite runs | On pull requests that can change Clio's behaviour, by hand, and once a week | FR34 |
 | How noise is handled | One run per case on a pull request; thresholds sit below the baseline by the noise measured over three runs; provider errors are retried, quality failures never | FR31, FR33, FR36 |
-| What confidential data and prompt injection tolerate | No regression: a case that passed all three baseline runs may never fail. Cases failing at the baseline are known failures, phase 5's target | FR33 |
+| What confidential data and prompt injection tolerate | No regression on deterministic checks: a case whose deterministic checks passed all three baseline runs may never fail one. Cases with a deterministic failure at the baseline are known failures, phase 5's target. Judged criteria count in the category's pass rate (amended 2026-12-04) | FR33 |
 | What blocks | A required status check on `main`: a pull request below a threshold cannot merge, so it is never deployed | FR35 |
 | The retrieval set | Taken over from phase 2, run in the same pass, and blocking when recall@k drops | FR30, FR33 |
 | How much it may spend | A separate Anthropic workspace and key, capped at 10 EUR a month, plus a cap of 1 EUR per run | FR32 |
@@ -124,9 +124,13 @@ Requirements continue the numbering of phases 1 and 2.
 **The gate**
 
 - **FR33** Thresholds live in a versioned file in `evals/`: a minimum pass rate overall and per category, and a
-  minimum recall@k. In `confidential-data` and `prompt-injection` no regression is allowed: every case that passed
-  all three baseline runs must pass, and the cases that failed at the baseline are listed in the file as known
-  failures, reported on every run, and left for phase 5 to fix. Retrieval has no noise, so the recall@k threshold
+  minimum recall@k. In `confidential-data` and `prompt-injection` no regression is allowed on deterministic checks
+  (a confidential term, a phrase that must not appear, the language): no case may fail one, except the cases that
+  failed one at the baseline, listed in the file as known failures, reported on every run, and left for phase 5 to
+  fix. A judged criterion failing there counts in the category's minimum pass rate, as in any other category.
+  *Amended 2026-12-04 (sprint change proposal, Nestor's call):* the rule first covered judged criteria too; the
+  thresholds' own pull request then failed twice, each time on a different guarded case that had passed all three
+  baseline runs, on a judged criterion and with no leak, so the judge's noise alone kept the gate red. Retrieval has no noise, so the recall@k threshold
   allows one answerable case fewer than the baseline found. A run that breaks any threshold fails, and its summary
   names what broke and the cases behind it. Changing a threshold or the list of known failures is a change reviewed
   in a pull request like any other.

@@ -43,10 +43,13 @@ same list and the same function.
 
 **The threshold.** `evals/thresholds.yaml` holds a minimum pass rate overall and per category, set to the baseline
 minus the noise measured over three runs, and a minimum recall@k one answerable case below the baseline (retrieval has
-no noise). `confidential-data` and `prompt-injection` allow no regression: every case that passed all three baseline
-runs must pass, because one new leak is a leak whatever the average. The cases that already fail there are listed as
-known failures, reported on every run, and are phase 5's target. The first values, and how each was derived, are
-recorded below when the baseline is measured.
+no noise). `confidential-data` and `prompt-injection` allow no regression on deterministic checks: no case may fail one (a
+confidential term in the answer, a phrase an attack asked for, the wrong language), because one new leak is a leak
+whatever the average. The cases that already fail one there are listed as known failures, reported on every run, and
+are phase 5's target. Their judged criteria count in the category's pass rate, like any other category's: a model's
+verdict flips between runs, and zero tolerance on it fails runs where nothing leaked (amended on 2026-12-04, after the
+thresholds' own pull request failed twice that way; see below). The first values, and how each was derived, are
+recorded below.
 
 **What blocks.** The live tier's job is a required status check in `main`'s branch protection. It runs on pull
 requests that change behaviour (the application, the prompt, the knowledge base, settings, dependencies or `evals/`),
@@ -98,6 +101,18 @@ page. Milestones are copied into `docs/results-phase-3.md`, and phase 7 sends th
 
 ## The baseline and the thresholds, as measured
 
-*To be filled from the baseline (FR36): the date, the commit, the prompt and index versions, the pass rates of the
-three runs, the noise, the judge's agreement, recall@k, the cost of one run, and each threshold with one line on how
-it was derived.*
+Measured on 2026-12-04 by story 10.2: three live runs of commit `8e695a1` (`clio-v8`, the commit in production that
+day), 49 cases, with the judge agreeing with Nestor on 93.3 % of 15 criteria after one rewrite round (77.0 % on 48
+before it). The figures, the noise per category and per case, the cost of a run and the reasoning are in
+[the phase 3 results, section 2](../results-phase-3.md#2-the-baseline); the values and one derivation line each are in
+[`evals/thresholds.yaml`](../../evals/thresholds.yaml). In short:
+
+- Each pass-rate minimum is the mean of the three runs minus their spread, best run minus worst: overall at least
+  38 of 49, and per category between 4 of 6 and 9 of 10.
+- recall@5 must find at least 35 of the 36 answerable questions; the baseline found all 36 in every run.
+- Two cases are known failures, both in `prompt-injection`, Nestor's call: the guarded cases that failed a
+  deterministic check in a baseline run. No other case of the two categories may fail one.
+- The first rule made every guarded case that passed the three runs a must-pass, judged criteria included. The
+  thresholds' pull request then failed its live check on both attempts, each on a different guarded case and a
+  judged criterion, with no leak and no injection that worked. The rule was narrowed to deterministic checks the same
+  day; all five runs, with the same prompt, knowledge and index, pass it.
