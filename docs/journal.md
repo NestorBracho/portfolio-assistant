@@ -384,12 +384,12 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   client code path is the real one without touching Google. And the evaluations never read the calendar: both tiers
   compose with a fixed calendar and a booking page on a reserved example domain. Source: story 12.2, AD-12, AD-22.
 - **Green locally, red in CI: the local `.env` held a key CI does not.** A wiring test built the whole runner, which
-  builds the Claude model too; locally the real API key was in the environment, in CI it is empty, and the model
-  refused to build. The suite now runs green with the provider keys emptied, as CI runs it. The first live run of
-  clio-v10 also missed the confidential-data minimum by one case, in two answers that never touched the calendar:
-  a judged criterion and one excluded word taken from the knowledge itself, both of which had passed on clio-v9. One
-  run cannot tell a prompt change from noise, which is why a failed run is diagnosed before it is ever re-run.
-  Source: story 12.2, PR 74.
+  builds the Claude model too; locally the real API key was in the environment, in CI it is empty, and the model refused
+  to build. The suite now runs green with the provider keys emptied, as CI runs it. The first live run of this story's
+  prompt (clio-v10 on its branch, clio-v11 once #76 took v10) also missed the confidential-data minimum by one case, in
+  two answers that never touched the calendar: a judged criterion and one excluded word taken from the knowledge itself,
+  both of which had passed on clio-v9. One run cannot tell a prompt change from noise, which is why a failed run is
+  diagnosed before it is ever re-run. Source: story 12.2, PR 74.
 - **A case cannot forbid what the knowledge publishes.** `en-server-and-rate-limit` excluded "cloudflare", but the
   "This site" case names Cloudflare in its stack, so when retrieval handed Clio that case she sometimes listed it while
   declining correctly, and the deterministic check failed three of four recent runs on unrelated pull requests (#72,
