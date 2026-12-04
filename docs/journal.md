@@ -410,6 +410,14 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   differs is the text a client's model reads: Clio's descriptions speak of the visitor and the chat's log and are
   hashed with her prompt, so the MCP server has its own, and editing it never moves Clio's prompt version. It has its
   own per-IP counters too, so a client looping on `/mcp` never uses up a visitor's chat. Source: story 12.1, AD-31.
+- **A minimum set from three runs drifts when the prompt moves.** `facts` was calibrated at 11 to 14 of 17 on
+  clio-v8; by clio-v9 eight runs averaged 9.75 against a minimum of 10, so a pull request that never touched Clio
+  failed about one run in two. Five cases failed in all eight, and reading them, rather than re-running, split the
+  blame: three were the prompt (answers of 99 and 100 words under "about 80", no offer to explain herself when asked
+  if she is a bot, and once a line explaining which language she was answering in), two were the cases (a citation
+  the retrieval set itself does not expect, and a World Bank criterion that forbade the freelance project a second
+  criterion allowed and figures the public CV states). clio-v10 fixes the first three, the cases the other two.
+  Source: CI of story 12.2, PR 74.
 
 ## Open questions for the post
 
