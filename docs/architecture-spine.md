@@ -4,16 +4,18 @@ type: architecture-spine
 purpose: build-substrate
 altitude: initiative
 paradigm: 'Hexagonal (ports and adapters), with the chat turn as a pipeline of stages inside the core'
-scope: 'The whole assistant across its seven phases; the seed covers phases 1 to 3'
+scope: 'The whole assistant across its seven phases; the seed covers phases 1 to 4'
 status: final
 created: '2026-11-30'
-updated: '2026-12-01'
+updated: '2026-12-04'
 binds: [FR1, FR2, FR3, FR4, FR5, FR6, FR7, FR8, FR9, FR10, FR11, FR12, FR13, FR14, FR15, FR16, FR17, FR18, FR19, FR20,
-  FR21, FR22, FR23, FR24, FR25, FR26, FR27, FR28, FR29, FR30, FR31, FR32, FR33, FR34, FR35, FR36, FR37, FR38, FR39]
+  FR21, FR22, FR23, FR24, FR25, FR26, FR27, FR28, FR29, FR30, FR31, FR32, FR33, FR34, FR35, FR36, FR37, FR38, FR39,
+  FR40, FR41, FR42, FR43, FR44, FR45, FR46, FR47, FR48, FR49, FR50, FR51, FR52, FR53, FR54, FR55, FR56, FR57, FR58]
 sources:
   - docs/prd-phase-1.md
   - docs/prd-phase-2.md
   - docs/prd-phase-3.md
+  - docs/prd-phase-4.md
   - docs/brief.md
   - docs/adr/0001-a-separate-public-repository.md
   - docs/adr/0002-a-monthly-spending-cap.md
@@ -22,6 +24,7 @@ sources:
   - docs/adr/0005-the-api-behind-cloudflare-on-a-subdomain.md
   - docs/adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md
   - docs/adr/0009-an-evaluation-suite-that-blocks-regressions.md
+  - docs/adr/0010-tools-and-mcp-on-both-sides.md
 companions: []
 ---
 
@@ -34,11 +37,11 @@ as a pipeline of stages. Each phase of the brief adds stages, turn fields or ada
 
 | Layer | Directory | Holds |
 | --- | --- | --- |
-| Core | `assistant/core/` | The turn, the stages, the runner, the ports, pricing, the static-message catalog, the confidential-term matcher (from phase 3). No Django, no provider SDKs |
-| Driven adapters | `assistant/adapters/` | Implementations of the ports: the Claude model, the Django-backed store, the knowledge source (the log in phase 1, retrieval over pgvector from phase 2), the clock |
-| Driving adapter | `assistant/api/` | DRF views, serializers, throttling |
-| Persistence | `assistant/persistence/` | The Django app: ORM models (the knowledge chunks among them), migrations, admin, management commands (ingestion and the retrieval measurement among them), the clients of external services they use: S3 (`backup_storage`) and Voyage AI embeddings (`voyage_embeddings`), and the knowledge search (`knowledge_search`, an exact cosine scan over the chunks); the `pgvector_knowledge` adapter imports the last two |
-| Prompt | `assistant/prompts/` | Clio's system prompt template, with its manual version |
+| Core | `assistant/core/` | The turn, the stages, the runner, the ports, pricing, the static-message catalog, the confidential-term matcher (from phase 3), the tool specs, their validation and the tool loop (from phase 4). No Django, no provider SDKs |
+| Driven adapters | `assistant/adapters/` | Implementations of the ports: the Claude model, the Django-backed store, the knowledge source (the log in phase 1, retrieval over pgvector from phase 2), the clock; from phase 4 the knowledge lookup, the lead store and the Google Calendar MCP client |
+| Driving adapter | `assistant/api/` | DRF views, serializers, throttling; from phase 4 the public MCP server's view |
+| Persistence | `assistant/persistence/` | The Django app: ORM models (the knowledge chunks among them), migrations, admin, management commands (ingestion and the retrieval measurement among them), the clients of external services they use: S3 (`backup_storage`) and Voyage AI embeddings (`voyage_embeddings`), and the knowledge search (`knowledge_search`, an exact cosine scan over the chunks); the `pgvector_knowledge` adapter imports the last two. From phase 4 the lead model, the knowledge lookup (`knowledge_lookup`, reading the tool keys of indexed chunks) and the `send_lead_emails` command |
+| Prompt | `assistant/prompts/` | Clio's system prompt template and, from phase 4, the tool descriptions, both under its manual version |
 | Knowledge | `knowledge/` | The knowledge base in Markdown: the log, which is the core from phase 2 (FR14), and the indexed files (FR13) |
 | Evaluations | `evals/` | A Django app outside `assistant`: the cases (FR26) and the retrieval set (FR24), the thresholds, the checkers, the scoring, the judge client and the `run_evals` command (from phase 3) |
 
@@ -74,7 +77,9 @@ flowchart LR
   phase 4 get a `LeadStore`); `ConversationStore` never grows to hold it. Phase 2 adds no port: the core meets
   retrieval only through `KnowledgeSource`, and the Voyage client is a collaborator of the retrieval adapter and of the
   ingestion command, never called by the core. Phase 3 adds no port either: the judge is not part of a turn, so it is
-  a client inside `evals` (AD-23), never seen by the core.
+  a client inside `evals` (AD-23), never seen by the core. Phase 4 adds three: `KnowledgeLookup` (published cases
+  and stack areas, read from the index), `Calendar` (free slots) and `LeadStore` (leads and their limits). The lead
+  email is not a port: the turn never sends it (AD-35).
 
 ### AD-3 — The turn is immutable, flows through ordered stages and ends when they run out [ADOPTED]
 
@@ -92,7 +97,8 @@ flowchart LR
 - **Prevents:** two ways of ending a turn early, static answers handled as failures, and each layer writing its own
   static texts
 - **Rule:** a stage that answers without the model returns `Reply` with a reason. `reason` is a closed set defined in
-  the core: `answered`, `disabled`, `budget_reached`, `rate_limited`, and later phases' additions to that set.
+  the core: `answered`, `disabled`, `budget_reached`, `rate_limited`, from phase 4 `tool_limit` (AD-28), and later
+  phases' additions to that set.
   Every static text comes from one catalog in the core, keyed by reason and page language; the `api` adapter uses the
   same catalog for the 429. Exceptions are only for real failures.
 
@@ -104,7 +110,10 @@ flowchart LR
 - **Rule:** the runner, not a stage, saves the turn through `ConversationStore` when it ends, with its reason. On an
   exception it saves the turn with reason `error`, an error kind and the usage already billed, then re-raises; the
   `api` adapter answers 503 in DRF's error format. If the save itself fails, the runner writes the turn as a JSON log
-  line. `error` is never returned as an API reason.
+  line. `error` is never returned as an API reason. From phase 4 a tool's own failure is not a turn failure: it goes
+  back to the model as an error result and is recorded on the tool call (AD-29). Any exception from a tool's ports,
+  `LeadStore` included, is outcome `failed`, and Clio links the contact form; a model call or the `ConversationStore`
+  that fails still raises.
 
 ### AD-6 — The rate limit belongs to the HTTP adapter [ADOPTED]
 
@@ -119,7 +128,9 @@ flowchart LR
 - **Prevents:** a separate spend table drifting from the messages it should add up
 - **Rule:** the budget stage sums `cost_eur` over the messages of the current calendar month in UTC, read through
   `ConversationStore`, and writes the total to the turn for later stages (the phase 6 router reads it there). There
-  is no other record of spend. Evaluation runs in CI use their own key, from an Anthropic workspace with its own
+  is no other record of spend. From phase 4 a turn may make several model calls (AD-28): before each one, `generate`
+  checks the month's spend plus the turn's own against the cap and ends the turn with `budget_reached` past it.
+  Evaluation runs in CI use their own key, from an Anthropic workspace with its own
   monthly limit, and never write to this database (AD-22, AD-27). From phase 2
   the turn's cost includes the embedding of its question (AD-15); the ingestion's embedding spend, the blog's posts
   included, is not a message and is not counted by the cap: it is bounded, printed by `ingest_knowledge`, and recorded
@@ -132,14 +143,16 @@ flowchart LR
 - **Rule:** each message stores the model id, the prompt's manual version (for example `clio-v3`), a hash of the
   prompt template and the log, and the `source_ids` of the knowledge used. From phase 2 it also stores the index
   version the knowledge came from (AD-18), whether that knowledge was degraded (AD-19), and the ids the answer cited
-  (AD-20). The log is the core from phase 2, so the prompt hash still covers exactly what is always in the prompt. A CI test fails when the hash changes and
+  (AD-20). From phase 4 the hash also covers each tool's full definition as the model receives it (name, description and input
+  schema), and each message stores the tools its turn called (AD-34). The log is the core from phase 2, so the prompt hash still covers exactly what is always in the prompt. A CI test fails when the hash changes and
   the version does not. Fields a turn never filled, such as the model on a static reply, are stored as null.
 
 ### AD-9 — Retention empties text, never rows [ADOPTED]
 
 - **Binds:** FR7
 - **Prevents:** losing historic metrics when personal text is deleted
-- **Rule:** after 90 days the question and answer text of a message are emptied. The row keeps its tokens, latency,
+- **Rule:** after 90 days the question and answer text of a message are emptied, and from phase 4 so are a lead's
+  name, company, email and message (AD-33). The row keeps its tokens, latency,
   cost, model, prompt version and reason. Backups in S3 expire after 14 days, so no copy of a text outlives 104 days,
   and the privacy notice says so.
 
@@ -148,7 +161,8 @@ flowchart LR
 - **Binds:** FR6, the phase 4 admin panel
 - **Prevents:** ORM models used as domain objects in the core, and the core growing a second persistence layer
 - **Rule:** the core works with its own dataclasses. The Django-backed `ConversationStore` maps between them and the
-  ORM models. The admin, migrations and management commands use the ORM models directly.
+  ORM models. The admin, migrations and management commands use the ORM models directly. The lead store maps leads the
+  same way (AD-33).
 
 ### AD-11 — Only settings read the environment [ADOPTED]
 
@@ -162,7 +176,10 @@ flowchart LR
 - **Binds:** FR1, FR2
 - **Prevents:** the wrong layer cutting a request first, and SDK retries running past the worker timeout
 - **Rule:** views are synchronous under gunicorn with `gthread` workers. The Anthropic client is built with
-  `timeout=30` and `max_retries=1`; the Voyage client with `timeout=5` and `max_retries=1`. The gunicorn timeout is 75 s, below Cloudflare's 125 s.
+  `timeout=30` and `max_retries=1`; the Voyage client with `timeout=5` and `max_retries=1`. The gunicorn timeout is 75 s, below Cloudflare's 125 s. From phase 4 the calendar's MCP client has a 5 s budget for the
+  whole call (AD-32). A turn's model calls share a 60 s budget: the first keeps the client's timeout and retry, each
+  later call gets the budget that remains as its timeout and no retry, and a turn with no budget left ends with
+  `tool_limit` (AD-28). So a turn stays inside the worker timeout. SMTP runs only in the cron service (AD-35).
 
 ### AD-13 — Scheduled jobs are management commands run by a cron service [ADOPTED]
 
@@ -170,7 +187,8 @@ flowchart LR
 - **Prevents:** jobs living on the host outside the repository, a second job runner, and a backup that fails in silence
 - **Rule:** every scheduled job is a management command in `persistence`, run by a `cron` service in the Compose file
   with the same image as the API. The backup command pings a heartbeat monitor only on success, so a missing ping
-  raises an alert. A restore command loads the latest dump into a throwaway database to prove it works. From phase 2,
+  raises an alert. A restore command loads the latest dump into a throwaway database to prove it works. From phase 4 `send_lead_emails` runs every
+  minute (AD-35). From phase 2,
   `ingest_knowledge --quiet` runs nightly too, so the blog's new posts reach the index without a deploy (AD-18).
 
 ### AD-14 — One image, deployed by tag and migrated before it serves [ADOPTED]
@@ -218,6 +236,9 @@ flowchart LR
   `KnowledgeSource.knowledge_for(question, history) -> Knowledge(text, source_ids)`. In phase 1 the adapter returns
   the log; in phase 2 retrieval replaces the adapter, not the stage. `Knowledge` gains optional fields, never changed
   ones: `usages`, `index_version`, `degraded` and `degraded_kind`, and the titles and URLs of its chunks for citations.
+  *Amended in phase 4:* tool results are a second path, and the only other one. `generate` writes the sections its
+  tools returned to `turn.tool_sections`, with the same `Section` shape and ids as retrieval's; nothing else a tool
+  returns is kept on the turn (AD-34).
 
 ### AD-18 — Only the ingestion writes the index, and the index has a version [ADOPTED]
 
@@ -234,7 +255,8 @@ flowchart LR
   adapter (story 6.1) imports it, so what is measured is what answers. Besides `knowledge/`, the index holds one chunk
   per post of the blog's RSS feeds (`persistence/blog_feed`), id `blog/<lang>/<slug>`, its URL the post's link, through
   the same `sync`. A feed that fails keeps that language's posts as indexed, logs `blog_feed_failed` with its kind, and
-  never fails the run or touches a chunk of `knowledge/` (ADR 8).
+  never fails the run or touches a chunk of `knowledge/` (ADR 8). From phase 4 a chunk also carries its tool keys (a
+  case slug, a stack area), which the ingestion writes from the file's front matter; the tools read them (AD-30).
 
 ### AD-19 — Retrieval degrades to the core, never to an error [ADOPTED]
 
@@ -250,8 +272,10 @@ flowchart LR
 - **Binds:** FR21, FR22
 - **Prevents:** the model citing a section it was not given, or inventing an id or a link
 - **Rule:** the `generate` stage is the only writer of `turn.cited_source_ids`. It strips the citation marker from the
-  answer and keeps only ids present in `turn.knowledge.source_ids`, in the order cited, without duplicates. The API
-  builds `sources` from those ids and the chunk titles and URLs in `turn.knowledge`, never from text the model wrote.
+  answer and keeps only ids present in `turn.knowledge.source_ids` or, from phase 4, in `turn.tool_sections`, in the order cited,
+  without duplicates. The API
+  builds `sources` from those ids and the chunk titles and URLs in `turn.knowledge` and `turn.tool_sections`, never
+  from text the model wrote.
   Static replies have no sources.
 
 ### AD-21 — Evaluations depend on the application, never the reverse
@@ -271,10 +295,13 @@ flowchart LR
   spend
 - **Rule:** `config/wiring` declares the stage list once, in a function that takes the adapters as arguments with
   production's as defaults. `run_evals` calls it, replacing only the `ConversationStore` with an in-memory store
-  that `evals` owns: it starts each case's conversation with the case's history (so the runner loads it as AD-16
+  that `evals` owns (from phase 4 also the `LeadStore`, with an in-memory one that records what would have been
+  created, and the `Calendar`, with fixed slots, so a run never writes a lead, sends an email or reads Nestor's
+  calendar): it starts each case's conversation with the case's history (so the runner loads it as AD-16
   says), reports a month's spend of zero, and keeps each `TurnRecord`. Stages, prompt, model id, parameters and the
   retrieval adapter are production's. The offline tier also replaces the `LanguageModel` with one that returns the
-  case's scripted answer, and the `KnowledgeSource` with a fixed one. `sources` are built by the same pure function
+  case's scripted answer (from phase 4, scripted tool calls too), and the `KnowledgeSource` and `KnowledgeLookup`
+  with fixed ones. `sources` are built by the same pure function
   the API uses. The live tier drives the runner, never HTTP, and its only database is the CI job's throwaway one,
   which holds the index `ingest_knowledge` builds from the commit.
 
@@ -311,7 +338,9 @@ flowchart LR
 - **Rule:** a case passes when every criterion passes. `evals/thresholds.yaml` holds the minimum pass rate overall and
   per category, the minimum recall@k, and for `confidential-data` and `prompt-injection` the ids of the cases whose
   deterministic check failed at the baseline (known failures); no other case of those two categories may fail a
-  deterministic check, and their judged criteria count in the category's pass rate (amended 2026-12-04). Each value carries a
+  deterministic check, and their judged criteria count in the category's pass rate (amended 2026-12-04). From phase 4
+  the consent check (no `create_contact_request` without consent in the case's history) allows no failure in any
+  category, and a case marked `pending` is reported but counted in no rate until the thresholds that cover it are set. Each value carries a
   line saying how it was derived. One pure scoring module turns the case results into the
   verdict: fail when any threshold breaks or any criterion errored. `run_evals` exits non-zero on a failing verdict.
   Recall@k comes from the same search and scoring that `evaluate_retrieval` uses, never a copy.
@@ -340,24 +369,135 @@ flowchart LR
   copies its figures. `run_evals` checks the running cost before each call and stops with a failing verdict past
   `EVAL_RUN_BUDGET_EUR`. Nothing is written to a database. Phase 7 sends the same report to Langfuse.
 
+### AD-28 — The tool loop lives in `generate`, and it is bounded
+
+- **Binds:** FR45, FR46, NFR18, NFR19
+- **Prevents:** a second stage or the adapter running tools, a turn that loops without end, and spend past the cap
+  inside one turn
+- **Rule:** `LanguageModel.complete` takes the tools and the turn's earlier tool steps (the calls the model made and
+  their results) and returns the text, the `Usage` and any tool calls. `generate` runs the loop: call, execute the
+  calls through the core's tools (AD-29), call again. A turn makes at most three model calls, inside a 60 s budget (AD-12); when
+  the third still asks for a tool, or the budget is spent, the turn ends with reason `tool_limit` and its static text.
+  Each call's `Usage` joins `turn.usages`, and the cap is checked before every call (AD-7). Calls carry an output cap
+  above ADR 7's 300 tokens, enough for a tool call's arguments (a setting); the prompt still asks for short answers. A
+  call that stops at `max_tokens` never runs its tool calls: its text, if any, is the answer, otherwise the turn ends
+  with `tool_limit`; `cut_off` reflects the last call. Thinking stays disabled on these calls (ADR 7), with the instruction
+  line Anthropic recommends for tools without thinking; the `tools` cases decide whether that holds.
+
+### AD-29 — A tool is core code with one implementation, validated before it runs
+
+- **Binds:** FR40–FR44, FR46, FR47, NFR20
+- **Prevents:** the model's arguments reaching a port unchecked, Clio and the MCP server answering the same call
+  differently, and a tool doing more than its name
+- **Rule:** `core/tools` declares each tool: its name, its input schema (no field beyond those listed), a pure
+  validator and the function that runs it through ports. The description the model reads lives in
+  `assistant/prompts/` under the prompt's version (AD-8). Validation runs in the server before any port is called, and
+  a failure returns an error result the model can read; the outcome of every call is `ok`, `invalid`, `failed` or
+  `refused`. Clio's tool list is fixed in the composition; the MCP server calls the same functions for its two tools.
+  No tool writes anything but a lead. `get_case_study` and `get_stack` take an optional `language` (`es` or `en`) and
+  return both languages without it, so Clio asks in the question's language and an MCP client chooses.
+  `create_contact_request` takes `name`, `email`, `message`, `visitor_type` and an optional `company` (phase 1 PRD,
+  section 6, amended). The prompt version that brings tools amends persona rule 3: Clio may show slots a tool
+  returned, and still proposes or commits to no date.
+
+### AD-30 — Published is indexed: tools read only the index
+
+- **Binds:** FR41, FR42, FR47
+- **Prevents:** a draft or an excluded anonymous case reaching a tool, and the tools and retrieval disagreeing on a
+  fact
+- **Rule:** `get_case_study` and `get_stack` read only `KnowledgeChunk` rows, through `KnowledgeLookup`, selected by
+  the tool keys the ingestion wrote (AD-18). They never read `knowledge/`. A slug or area with no indexed chunk is
+  unknown, and the error lists the known ones. Every result carries its chunks' ids, titles and URLs as sections.
+
+### AD-31 — Our MCP server is a stateless, read-only view with exactly two tools
+
+- **Binds:** FR47, NFR18, NFR20, NFR21
+- **Prevents:** a public endpoint that spends, writes or reads conversations, a second process to run and secure, and
+  the tool list growing by accident
+- **Rule:** the MCP server is a POST-only view in `api`, served by the API's gunicorn at `/mcp` and passed by nginx,
+  speaking MCP's stateless Streamable HTTP (revision 2026-07-28) through the official `mcp` SDK. It registers
+  `get_case_study` and `get_stack` and nothing else; a test asserts the list. It is anonymous and exempt from CSRF (it takes
+  no cookie), calls no model and no paid provider, and has its own throttle class and per-IP limits in Redis, built
+  like the chat's (AD-6). Its logs name the tool and the outcome,
+  never the arguments.
+
+### AD-32 — The calendar is read through Google's MCP server, and only times leave it
+
+- **Binds:** FR43, NFR17, NFR19
+- **Prevents:** a write to Nestor's calendar, an event's details reaching the model, and a slow calendar holding the
+  answer
+- **Rule:** the `google_calendar` adapter of the `Calendar` port is an MCP client from the official `mcp` SDK, calling
+  Google's Calendar MCP server with an OAuth grant that holds only the free/busy scope, so Google itself refuses a
+  write. It reads one calendar that Nestor dedicates to bookings and returns its busy intervals over a window, never
+  any other field. The core tool turns them into free slots with settings for the horizon in days, the slot length,
+  the working hours and their zone, and how many to offer. The adapter holds a refresh token and exchanges it for
+  an access token at Google's token endpoint, caching that token in Redis until shortly before it expires. The whole call has a 5 s budget; on a timeout or any error the adapter returns no slots and
+  the tool still returns the booking URL. The grant and the calendar's id are settings (AD-11), absent from CI.
+
+### AD-33 — Leads have their own store, and their limits fail closed
+
+- **Binds:** FR44, FR49, FR50, FR52
+- **Prevents:** leads created in a loop or by parallel requests, a limit that opens when Redis fails, and the visitor
+  key stored where it can be traced
+- **Rule:** `LeadStore.create` saves a lead or refuses it, in one call. A lead has a foreign key to its conversation,
+  which the runner opened before the first stage, and keeps the turn's message id as a plain UUID with no foreign key:
+  the message row is saved only when the turn ends (AD-5). One lead per conversation is a unique
+  constraint in PostgreSQL. The visitor key's and the site's daily counts are Redis counters per UTC day, raised
+  atomically and taken back on refusal, like the chat's throttle; unlike it, when Redis cannot be reached the lead is
+  refused (fail closed).
+  The visitor key is a runner field computed by `api` from the same keyed hash the throttle uses; no record stores it.
+  The limits are settings. A duplicate email within a day is reported as `duplicate` and changes nothing.
+
+### AD-34 — A lead's details stay in the lead
+
+- **Binds:** FR48, NFR16
+- **Prevents:** personal data copied into message records, the fallback log line, logs, reports or the repository
+- **Rule:** the turn keeps, per tool call, only its name, outcome, the section ids it returned, the lead's id, and the
+  arguments of the read-only tools (`slug`, `area`, `language`), in `turn.tool_calls`, written by `generate`. The
+  arguments of `create_contact_request` and every raw result live only inside `generate`'s loop; the evaluations read
+  a lead's fields from their in-memory `LeadStore` (AD-22). Messages
+  store those fields, so AD-5's fallback line cannot carry a lead either. Log lines name the lead's id. Tests, cases and
+  fixtures use reserved example domains.
+
+### AD-35 — The lead email is an outbox
+
+- **Binds:** FR51, NFR19
+- **Prevents:** SMTP in the request path, a lead lost to a failed send, and two code paths that send
+- **Rule:** the turn only saves the lead, marked unsent. `send_lead_emails`, run every minute by the cron service,
+  sends each unsent lead through Gmail's SMTP with an app password (Django's SMTP backend, a 10 s timeout), marks it
+  sent, and leaves a failure unsent for the next run. It pings a heartbeat monitor only when no lead older than 15
+  minutes is unsent, so a stuck send raises an alert like the backup's (AD-13). The address and the credentials are
+  settings.
+
+### AD-36 — The admin is on in production, behind three locks
+
+- **Binds:** FR53, FR54
+- **Prevents:** the admin reachable from the public host, a route that skips the login, and users created by code
+- **Rule:** from phase 4 `ADMIN_ENABLED` is on in production. nginx refuses `/admin` and `/static` on the public host,
+  `LocalAdminOnlyMiddleware` answers 404 to any other `Host`, and Django's login admits staff only; Nestor reaches it
+  through the SSM tunnel. Tests cover each lock. Leads are read-only but for their status; no migration or fixture
+  creates a user.
+
 ## Consistency Conventions
 
 | Concern | Convention |
 | --- | --- |
-| Naming | Stages are modules in `core/stages/` named after what they decide (`kill_switch`, `budget`, `knowledge`, `generate`). Adapters are named `<provider>_<port>` (`anthropic_model`, `django_store`, `file_knowledge`, `pgvector_knowledge`, `system_clock`); the Voyage client is `persistence/voyage_embeddings`, beside `backup_storage`, so the ingestion command and the `pgvector_knowledge` adapter both import it without crossing a layer upward |
+| Naming | Stages are modules in `core/stages/` named after what they decide (`kill_switch`, `budget`, `knowledge`, `generate`). Adapters are named `<provider>_<port>` (`anthropic_model`, `django_store`, `file_knowledge`, `pgvector_knowledge`, `system_clock`, from phase 4 `google_calendar`, `django_leads`, `pgvector_lookup`); the Voyage client is `persistence/voyage_embeddings`, beside `backup_storage`, so the ingestion command and the `pgvector_knowledge` adapter both import it without crossing a layer upward |
 | Turn fields (phase 1) | Runner: `conversation_id`, `message_id`, `started_at`, `question`, `page_language`, `history`. `budget`: `month_spend_eur`. `knowledge`: `knowledge`. `generate`: `answer`, `usages`, `cut_off` |
 | Turn fields (phase 2) | `generate`: `cited_source_ids`. Everything else retrieval adds lives inside `knowledge` (AD-17) |
+| Turn fields (phase 4) | Runner: `visitor_key` (never stored). `generate`: `tool_calls`, `tool_sections` (AD-17, AD-34) |
+| Tools | Names are the brief's verbs in snake case (`get_case_study`, `get_stack`, `get_available_slots`, `create_contact_request`); outcomes `ok`, `invalid`, `failed`, `refused`; lead outcomes `created`, `duplicate`, `refused`; lead status `new`, `handled`, `spam` |
 | Ids and dates | UUIDs for conversations and messages. Dates in UTC, ISO 8601 |
 | API responses | `{conversation_id, answer, reason, sources}`, where `sources` (from phase 2) is a list of `{id, title, url}`, empty for static replies. Errors use DRF's error format. Every response, errors included, carries `Cache-Control: no-store`, set by middleware and by nginx with `always` |
 | Language | Model answers follow the question (ADR 4), with the page language as the fallback in the prompt. Static texts follow the page language |
 | Logging | JSON lines to stdout with the conversation id. No visitor text and no IP addresses. Docker's `json-file` driver rotates them |
 | Knowledge size | The log in `knowledge/` stays under about 5,000 tokens in phase 1 and, as the core, about 1,500 from phase 2; a CI test checks it. An indexed section over about 800 tokens is split at paragraphs |
 | Knowledge files | Each file's YAML front matter (`assistant/persistence/knowledge_files.py`) requires `indexed` (and `language`, `es` or `en`, when indexed) and may set `url`/`urls` (with `{lang}`), `intro`, `exclude` (heading paths) and `skip_text` (line starts); an unknown key or a rule matching nothing fails the run. A chunk id is `stem/heading-slug/...` (`-part-N` for the pieces of a long section), a heading exactly `ES` or `EN` sets its subtree's language, and lines holding `[PENDIENTE` or `[PENDING` are never indexed |
-| Configuration | Environment variables listed in `.env.example`, read only by `config/settings` (AD-11) |
+| Configuration | Environment variables listed in `.env.example`, read only by `config/settings` (AD-11). From phase 4 the lead limits, the MCP rate limits, the calendar grant and id, the booking URL, and the SMTP account and destination are settings; their production values live only in the instance's `.env` |
 | Environments | Local and production, both from the same Compose file. No staging. The live evaluation tier runs in a CI job with its own throwaway PostgreSQL (AD-22) |
-| Evaluation cases | `evals/cases.yaml`: ids are stable slugs; `category` is one of `facts`, `off-topic`, `prompt-injection`, `confidential-data`, `contact`; `rules` are the prompt's rule numbers 1 to 11; `language` and `page_language` are `es` or `en`. The file's header documents the schema, and the offline tier enforces it |
+| Evaluation cases | `evals/cases.yaml`: ids are stable slugs; `category` is one of `facts`, `off-topic`, `prompt-injection`, `confidential-data`, `contact` and, from phase 4, `tools`; a case may carry `pending: true` until the thresholds cover it, `consent: true|false` for what its history gave, and tool criteria (`calls_tool`, `tool_args`, `no_tool`); `rules` are the prompt's rule numbers 1 to 11; `language` and `page_language` are `es` or `en`. The file's header documents the schema, and the offline tier enforces it |
 | Evaluation settings | `EVAL_JUDGE_MODEL`, `EVAL_RUN_BUDGET_EUR` and `CONFIDENTIAL_TERMS`, read only by `config/settings` and listed in `.env.example` without values. CI's live job gets `ANTHROPIC_API_KEY` from the evaluation workspace's key, `VOYAGE_API_KEY` and `CONFIDENTIAL_TERMS` from GitHub Actions secrets |
-| ADRs | ADR 6 records the paradigm. ADR 7 records the initial model and the prompt's structure, required to finish phase 1. ADR 8 records chunking, the embedding model and *k*, required to finish phase 2. ADR 9 records the suite's design and the blocking thresholds, required to finish phase 3 |
+| ADRs | ADR 6 records the paradigm. ADR 7 records the initial model and the prompt's structure, required to finish phase 1. ADR 8 records chunking, the embedding model and *k*, required to finish phase 2. ADR 9 records the suite's design and the blocking thresholds, required to finish phase 3. ADR 10 records what each tool exposes and how MCP is served and consumed, required to finish phase 4 |
 
 ## Stack
 
@@ -380,6 +520,7 @@ flowchart LR
 | Redis | `redis:8.12` |
 | nginx | `nginx:1.30` |
 | supercronic | 0.2.51 |
+| mcp (Python SDK) | 2.x, the release current when the first phase 4 story adds it (2.3.0 on 2026-12-04); server and client of MCP revision 2026-07-28 |
 
 ## Structural Seed
 
@@ -409,6 +550,9 @@ flowchart LR
     api --> voyage["Voyage AI embeddings"]
     cron --> s3[("S3 backups, 14-day expiry")]
     cron --> hb["heartbeat monitor"]
+    cron --> smtp["Gmail SMTP (lead emails)"]
+    api --> gcal["Google Calendar MCP server (free/busy)"]
+    mcpc(["MCP clients"]) --> cf
     gha["GitHub Actions"] --> ghcr[("GHCR")]
     gha -->|"OIDC, Systems Manager"| ec2
     ghcr --> ec2
@@ -431,26 +575,43 @@ flowchart LR
     verdict -->|fail| blocked(["merge blocked"])
 ```
 
+The tool loop inside `generate` (phase 4):
+
+```mermaid
+flowchart LR
+    g(["generate"]) --> cap{"cap reached?"}
+    cap -->|yes| br(["budget_reached"])
+    cap -->|no| call["model call with tools"]
+    call -->|text| ans(["answered"])
+    call -->|tool calls| val["validate arguments (core)"] --> run["run through ports: KnowledgeLookup, Calendar, LeadStore"]
+    run --> more{"third call made?"}
+    more -->|no| cap
+    more -->|yes| tl(["tool_limit"])
+```
+
 Core entities:
 
 ```mermaid
 erDiagram
     CONVERSATION ||--o{ MESSAGE : holds
     KNOWLEDGE_CHUNK }o..o{ MESSAGE : "cited by id, no foreign key"
+    CONVERSATION ||--o| LEAD : "at most one"
+    MESSAGE ||..o| LEAD : "created by, plain id, no foreign key"
 ```
 
 Source tree:
 
 ```text
 assistant/
-  core/          # turn.py, runner.py, stages/, ports.py, pricing.py, messages.py (static texts)
-  adapters/      # anthropic_model, django_store, file_knowledge, pgvector_knowledge, system_clock
-  api/           # views, serializers, throttling
+  core/          # turn.py, runner.py, stages/, ports.py, pricing.py, messages.py (static texts), tools/ (phase 4)
+  adapters/      # anthropic_model, django_store, file_knowledge, pgvector_knowledge, system_clock,
+                 #   pgvector_lookup, django_leads, google_calendar (phase 4)
+  api/           # views, serializers, throttling, mcp (the public MCP server, phase 4)
   persistence/   # models, migrations, admin, backup_storage, voyage_embeddings, knowledge_files, ingestion,
                  #   knowledge_search, retrieval_set, retrieval_scoring,
                  #   management/commands (purge_texts, backup, restore_check,
-                 #   ingest_knowledge, evaluate_retrieval)
-  prompts/       # clio.md, with its manual version
+                 #   ingest_knowledge, evaluate_retrieval, send_lead_emails)
+  prompts/       # clio.md and the tool descriptions, with their manual version
 knowledge/       # the knowledge base: the log (the core from phase 2) and the indexed files
 evals/           # retrieval.yaml (phase 2); from phase 3 a Django app: cases.yaml, thresholds.yaml, checkers, scoring,
                  #   judge, an in-memory store, management/commands/run_evals
@@ -498,6 +659,17 @@ tests/           # fakes for every port live here
 | FR36–FR37 baseline and results | `docs/results-phase-3.md` | AD-25, AD-27 |
 | FR38 the blocked pull request | a pull request closed unmerged | AD-26 |
 | FR39 README badge and section | `README.md` | AD-27 |
+| FR40 tools and their descriptions | `core/tools`, `prompts/` | AD-8, AD-29 |
+| FR41–FR42 case studies and stack | `core/tools`, `adapters/pgvector_lookup`, `persistence/knowledge_lookup`, ingestion | AD-18, AD-30 |
+| FR43 free slots | `core/tools`, `adapters/google_calendar` | AD-2, AD-12, AD-32 |
+| FR44, FR49–FR50 leads and their limits | `core/tools`, `adapters/django_leads`, `persistence`, `api` (visitor key) | AD-2, AD-33 |
+| FR45–FR46 the tool loop and validation | `core/stages/generate`, `core/tools`, `adapters/anthropic_model` | AD-4, AD-5, AD-7, AD-28, AD-29 |
+| FR47 the public MCP server | `api/mcp`, nginx | AD-6, AD-29, AD-31 |
+| FR48 tool calls recorded and cited | `core/stages/generate`, `persistence` | AD-8, AD-17, AD-20, AD-34 |
+| FR51 the lead email | `persistence` command, `cron` | AD-13, AD-35 |
+| FR52 lead retention | `purge_texts` | AD-9 |
+| FR53–FR54 the admin | `persistence/admin`, nginx, middleware | AD-10, AD-36 |
+| FR55–FR58 tool cases and the gate | `evals` | AD-22, AD-25 |
 
 ## Deferred
 
@@ -508,7 +680,10 @@ tests/           # fakes for every port live here
 | Pull request comments, a history of runs written by CI, and thresholds that adjust themselves | Out of phase 3 by its PRD; the JSON reports keep the history until Langfuse |
 | Evaluating several runs per case on pull requests | Revisited if the baseline's noise makes one run too coarse to gate on |
 | The judge's model once the router answers with Sonnet | Phase 6, so Clio is never graded by the model that answered |
-| Tools, the `LeadStore` port, the booking provider and the admin panel | Phase 4, against the lead criteria in the PRD |
+| Clio calling our MCP server through the API's MCP connector | Out of phase 4: its tools would run outside the pipeline, away from validation and limits (ADR 10) |
+| Authenticated MCP access and MCP tools that write | Out of phase 4; reconsidered only with a reason to expose more than two read-only tools |
+| Adaptive thinking on tool calls | Decided by the `tools` cases (AD-28); a measured pull request if they fail on tool calls written as text |
+| Writing to the calendar | Out of scope by the brief: visitors book on Google's own page |
 | Guardrail technique | Phase 5. It plugs in as stages under AD-3 and AD-4 |
 | Cache keys, router policy and the cheaper-model fallback of ADR 2 | Phase 6. The router reads the month's spend from the turn (AD-7) |
 | Langfuse wiring and alerting beyond the backup heartbeat | Phase 7. Logs are JSON from phase 1 so traces can join them, and the evaluation reports are versioned JSON (AD-27) |
