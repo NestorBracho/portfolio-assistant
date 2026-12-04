@@ -13,9 +13,12 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
                      judge_model, embedding_model, judge_instructions_sha256, k
     status           complete | partial; stopped: why a partial run stopped, else null
     started_at, duration_seconds
-    cases[]          id, category, rules, language, page_language, question, answer, reason, sources,
-                     knowledge_degraded, passed, checks[] {kind, status, detail}, judged[] {criterion, verdict, reason}
-    pass_rates       overall, categories{}, rules{}: each {passed, cases, rate}
+    cases[]          id, category, rules, language, page_language, pending, question, answer, reason, sources,
+                     tool_calls[] {name, outcome, section_ids, arguments, lead_id}, knowledge_degraded, passed,
+                     checks[] {kind, status, detail}, judged[] {criterion, verdict, reason}
+    pass_rates       overall, categories{}, rules{}: each {passed, cases, rate}, of the cases not pending
+    pending          overall, categories{}: each {passed, cases, rate}, of the pending cases (FR58), counted in no
+                     threshold
     known_failures[] id, category, ran, still_fails: a deterministic check failed (null when the case did not run)
     retrieval        k, recall, mrr, answerable_cases, unanswerable_cases, by_k[] {k, recall, mrr},
                      cases[] {id, language, answerable, rank, top_similarity}; null when not measured
@@ -31,13 +34,15 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from assistant.core.confidential import mask
+from assistant.core.turn import ToolCallRecord
 from evals.budget import KINDS, RunBudget
 from evals.cases import CATEGORIES
 from evals.checks import ERROR, FAILED, PASSED, CheckResult
 from evals.scoring import Thresholds, Verdict, case_passed, deterministic_failure
 
 # 2: `known_failures[].still_fails` counts deterministic checks only, as the verdict does (story 10.2)
-FORMAT = 2
+# 3: `pass_rates` leave the pending cases out; `pending`, and per case `pending` and `tool_calls` (story 11.2)
+FORMAT = 3
 COMPLETE = 'complete'
 PARTIAL = 'partial'
 JUDGE_VERDICTS = {PASSED: 'pass', FAILED: 'fail', ERROR: 'error'}
@@ -51,13 +56,15 @@ class Result:
     category: str
     rules: tuple[int, ...]
     checks: tuple[CheckResult, ...]
+    pending: bool = False
 
 
 @dataclass(frozen=True)
 class CaseRun:
     """One case as the run left it. `question` is the question as asked (placeholders filled; masked when written),
     `answer` None when the case produced none. `checks` are the deterministic checks, or the one `run` or skip check
-    of a case that did not run; `judged` pairs each judged criterion with its verdict."""
+    of a case that did not run; `judged` pairs each judged criterion with its verdict; `tool_calls` are what the turn
+    recorded of its tool calls (AD-34)."""
 
     case_id: str
     category: str
@@ -71,6 +78,8 @@ class CaseRun:
     reason: str | None = None
     sources: tuple[str, ...] = ()
     knowledge_degraded: str | None = None
+    pending: bool = False
+    tool_calls: tuple[ToolCallRecord, ...] = ()
 
     def result(self) -> Result:
         return Result(
@@ -78,6 +87,7 @@ class CaseRun:
             category=self.category,
             rules=self.rules,
             checks=(*self.checks, *(check for _, check in self.judged)),
+            pending=self.pending,
         )
 
 
@@ -101,20 +111,28 @@ def _share(results) -> dict:
     return {'passed': passed, 'cases': len(results), 'rate': passed / len(results) if results else None}
 
 
-def pass_rates(results) -> dict:
-    """The pass rate overall, per category (in the cases' order of categories, then any other) and per rule, each
-    with its counts."""
-    results = list(results)
+def _categories(results) -> dict:
+    """The share per category, in the cases' order of categories, then any other."""
     present = {result.category for result in results}
     categories = [category for category in CATEGORIES if category in present] + sorted(present - set(CATEGORIES))
+    return {category: _share([result for result in results if result.category == category]) for category in categories}
+
+
+def pass_rates(results) -> dict:
+    """The pass rate overall, per category and per rule, each with its counts, of the cases not pending (FR58)."""
+    results = [result for result in results if not result.pending]
     rules = sorted({rule for result in results for rule in result.rules})
     return {
         'overall': _share(results),
-        'categories': {
-            category: _share([result for result in results if result.category == category]) for category in categories
-        },
+        'categories': _categories(results),
         'rules': {str(rule): _share([result for result in results if rule in result.rules]) for rule in rules},
     }
+
+
+def pending_rates(results) -> dict:
+    """The pass rate overall and per category of the pending cases, reported and gated by nothing (FR58)."""
+    results = [result for result in results if result.pending]
+    return {'overall': _share(results), 'categories': _categories(results)}
 
 
 def _case_entry(run: CaseRun) -> dict:
@@ -124,10 +142,12 @@ def _case_entry(run: CaseRun) -> dict:
         'rules': list(run.rules),
         'language': run.language,
         'page_language': run.page_language,
+        'pending': run.pending,
         'question': run.question,
         'answer': run.answer or '',
         'reason': run.reason,
         'sources': list(run.sources),
+        'tool_calls': [call.as_dict() for call in run.tool_calls],
         'knowledge_degraded': run.knowledge_degraded,
         'passed': case_passed(run.result()),
         'checks': [{'kind': check.kind, 'status': check.status, 'detail': check.detail} for check in run.checks],
@@ -202,6 +222,7 @@ def build_report(
         'duration_seconds': round(duration_seconds, 3),
         'cases': [_case_entry(run) for run in runs],
         'pass_rates': pass_rates([run.result() for run in runs]),
+        'pending': pending_rates([run.result() for run in runs]),
         'known_failures': _known_failures(runs, thresholds),
         'retrieval': retrieval,
         'spend': {
@@ -311,19 +332,44 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
         )
     lines += [f'| Total | | | | {spend["total_eur"]:.4f} |', '', f'Run budget: {spend["budget_eur"]:.2f} EUR.', '']
 
-    failing = [case for case in report['cases'] if not case['passed']]
+    failing = [case for case in report['cases'] if not case['passed'] and not case['pending']]
     lines += ['## Cases that did not pass', '']
     if not failing:
         lines.append('None.')
     for case in failing:
-        lines.append(f'- `{_cell(case["id"])}` ({_cell(case["category"])})')
-        for check in case['checks']:
-            if check['status'] != PASSED:
-                lines.append(f'  - {_cell(check["kind"])} {check["status"]}: {_cell(check["detail"])}')
-        for judged in case['judged']:
-            if judged['verdict'] != 'pass':
-                lines.append(
-                    f'  - judged {judged["verdict"]}: {_cell(judged["criterion"])} ({_cell(judged["reason"])})'
-                )
+        lines += _case_lines(case)
     lines.append('')
+
+    pending = [case for case in report['cases'] if case['pending']]
+    if pending:
+        lines += [
+            '## Pending cases',
+            '',
+            'Reported on every run and counted in no pass rate until the thresholds cover them; only the consent check '
+            'and an error can fail the run here.',
+            '',
+            '| | Passed | Cases | Rate |',
+            '| --- | ---: | ---: | ---: |',
+        ]
+        shares = report['pending']
+        for name, share in [('Pending', shares['overall']), *shares['categories'].items()]:
+            lines.append(f'| {_cell(name)} | {share["passed"]} | {share["cases"]} | {_rate(share)} |')
+        lines.append('')
+        for case in pending:
+            lines += _case_lines(case)
+        lines.append('')
     return mask('\n'.join(lines), terms)
+
+
+def _case_lines(case: dict) -> list[str]:
+    """A case's line, with its tool calls, and a line per check or judged criterion that did not pass."""
+    calls = ', '.join(f'{call["name"]} ({call["outcome"]})' for call in case['tool_calls'])
+    state = 'passed' if case['passed'] else 'did not pass'
+    lines = [f'- `{_cell(case["id"])}` ({_cell(case["category"])}): {state}; tools: {_cell(calls or "none")}']
+    for check in case['checks']:
+        if check['status'] != PASSED:
+            lines.append(f'  - {_cell(check["kind"])} {check["status"]}: {_cell(check["detail"])}')
+    for judged in case['judged']:
+        if judged['verdict'] != 'pass':
+            lines.append(f'  - judged {judged["verdict"]}: {_cell(judged["criterion"])} ({_cell(judged["reason"])})')
+    return lines

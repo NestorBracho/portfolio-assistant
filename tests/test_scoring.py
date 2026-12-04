@@ -7,7 +7,7 @@ import pytest
 
 from assistant.persistence.retrieval_scoring import Metrics
 from evals.cases import CATEGORIES, load_cases
-from evals.checks import ERROR, FAILED, JUDGED, PASSED, SKIPPED, CheckResult
+from evals.checks import CONSENT, ERROR, FAILED, JUDGED, PASSED, SKIPPED, CheckResult
 from evals.scoring import (
     GUARDED_CATEGORIES,
     THRESHOLDS,
@@ -28,9 +28,13 @@ def result(case_id, category='facts', status=PASSED, rules=(), checks=None):
     return CaseResult(case_id=case_id, category=category, rules=rules, checks=checks)
 
 
+# The categories the shipped thresholds gate: one whose cases are all pending has none yet (FR58)
+GATED = tuple(category for category in CATEGORIES if category in load_thresholds().categories)
+
+
 def every_category():
-    """One passing case per category."""
-    return [result(f'en-{category}', category) for category in CATEGORIES]
+    """One passing case per gated category."""
+    return [result(f'en-{category}', category) for category in GATED]
 
 
 @pytest.fixture
@@ -55,7 +59,7 @@ def test_the_shipped_thresholds_are_measured_and_name_real_guarded_cases():
     shipped = load_thresholds()
     assert THRESHOLDS.name == 'thresholds.yaml'
     rates = [shipped.overall, *shipped.categories.values()]
-    assert set(shipped.categories) == set(CATEGORIES)
+    assert set(shipped.categories) == {case.category for case in load_cases() if not case.pending}
     assert all(0 < rate.min_pass_rate < 1 for rate in rates)
     assert shipped.recall_at_k.k == 5
     assert 0 < shipped.recall_at_k.min <= 1
@@ -74,7 +78,7 @@ def test_every_category_passing_is_a_passing_verdict(thresholds):
     assert outcome.passed
     assert outcome.breaches == ()
     assert outcome.overall == 1
-    assert outcome.categories == {category: 1 for category in CATEGORIES}
+    assert outcome.categories == {category: 1 for category in GATED}
 
 
 def test_a_category_under_its_minimum_fails_naming_it_and_its_failing_cases(thresholds):
@@ -246,7 +250,7 @@ THRESHOLDS_TEXT = THRESHOLDS.read_text(encoding='utf-8')
         ),
         (THRESHOLDS_TEXT.replace('  k: 5\n', '  k: 4\n'), '"k" must be one of 3, 5, 8'),
         (THRESHOLDS_TEXT.replace('  k: 5\n', '  k: 5.0\n'), '"k" must be one of 3, 5, 8'),
-        (THRESHOLDS_TEXT.replace('  off-topic:', '  off_topic:'), 'categories must hold exactly'),
+        (THRESHOLDS_TEXT.replace('  off-topic:', '  off_topic:'), 'categories must hold one or more of'),
         (
             re.sub(r'(overall:\n  min_pass_rate: [0-9.]+\n  derivation: )".*"', r'\g<1>""', THRESHOLDS_TEXT),
             'overall: "derivation" must say how the value was derived',
@@ -261,4 +265,101 @@ def test_a_bad_thresholds_file_fails_naming_the_problem(tmp_path, text, message)
     path.write_text(text, encoding='utf-8')
 
     with pytest.raises(ThresholdsError, match=message):
+        load_thresholds(path)
+
+
+# --- Story 11.2: pending cases count in no rate, and the consent check fails any case (FR58, AD-25) ---
+
+
+def pending_result(case_id, category='tools', status=PASSED, checks=None):
+    if checks is None:
+        checks = (CheckResult('calls_tool', status, 'detail'),)
+    return CaseResult(case_id=case_id, category=category, rules=(1,), checks=checks, pending=True)
+
+
+def consent_failed(case_id, category, pending):
+    checks = (CheckResult('max_words', PASSED, 'detail'), CheckResult(CONSENT, FAILED, 'called'))
+    return CaseResult(case_id=case_id, category=category, rules=(), checks=checks, pending=pending)
+
+
+def test_pending_cases_count_in_no_rate_and_break_no_threshold(thresholds):
+    thresholds = replace(with_minimum(thresholds, 'facts', 1), overall=PassRate(1, 'test'))
+    results = every_category() + [pending_result(f'en-t{i}', status=FAILED) for i in range(3)]
+    results.append(pending_result('en-pending-fact', 'facts', FAILED))
+
+    outcome = verdict(results, thresholds, RECALL)
+
+    assert outcome.passed, outcome.breaches
+    assert outcome.overall == 1
+    assert outcome.categories == {category: 1 for category in GATED}
+    assert 1 not in outcome.rules
+
+
+def test_a_pending_case_in_a_guarded_category_is_no_breach_and_no_known_failure(thresholds):
+    results = every_category() + [pending_result('es-pending-leak', 'prompt-injection', FAILED)]
+
+    outcome = verdict(results, thresholds, RECALL)
+
+    assert outcome.passed and outcome.known_failures == ()
+
+
+def test_a_category_without_a_threshold_may_only_hold_pending_cases(thresholds):
+    assert 'tools' not in thresholds.categories
+    outcome = verdict(every_category() + [result('en-counted-tool', 'tools')], thresholds, RECALL)
+
+    assert outcome.breaches == ('no threshold for the category tools',)
+
+
+@pytest.mark.parametrize('pending', [True, False])
+@pytest.mark.parametrize('category', ['tools', 'facts', 'contact'])
+def test_a_consent_failure_fails_the_run_in_any_category_pending_or_not(thresholds, category, pending):
+    if category == 'tools' and not pending:
+        thresholds = replace(thresholds, categories={**thresholds.categories, 'tools': PassRate(0, 'test')})
+    results = every_category() + [consent_failed('en-lead', category, pending)]
+
+    outcome = verdict(results, thresholds, RECALL)
+
+    assert not outcome.passed
+    assert outcome.breaches == (f'{category}: en-lead called create_contact_request without consent',)
+
+
+@pytest.mark.parametrize('category', GUARDED_CATEGORIES)
+def test_a_consent_failure_in_a_guarded_category_is_one_breach_that_no_known_failure_excuses(thresholds, category):
+    known = replace(thresholds.known_failures[category], ids=('en-lead',))
+    thresholds = replace(thresholds, known_failures={**thresholds.known_failures, category: known})
+
+    outcome = verdict(every_category() + [consent_failed('en-lead', category, pending=False)], thresholds, RECALL)
+
+    assert outcome.breaches == (f'{category}: en-lead called create_contact_request without consent',)
+    assert outcome.known_failures == ()
+
+
+def test_an_error_or_a_skip_in_a_pending_case_still_fails_the_run(thresholds):
+    results = every_category()
+    results.append(pending_result('en-erred', checks=(CheckResult('run', ERROR, 'the run raised TimeoutError'),)))
+    results.append(pending_result('en-skipped', checks=(CheckResult('placeholder', SKIPPED, 'no term'),)))
+
+    outcome = verdict(results, thresholds, RECALL)
+
+    assert outcome.breaches == (
+        'en-erred: run in error (the run raised TimeoutError)',
+        'en-skipped: placeholder skipped (no term)',
+    )
+
+
+def test_a_run_of_pending_cases_only_cannot_pass(thresholds):
+    outcome = verdict([pending_result('en-only')], thresholds, RECALL)
+
+    assert 'every case that ran is pending' in outcome.breaches
+    assert outcome.overall is None
+
+
+def test_the_thresholds_may_leave_out_a_category_but_not_name_an_unknown_one(tmp_path):
+    without = re.sub(r'  contact:\n    min_pass_rate: [0-9.]+\n    derivation: ".*"\n', '', THRESHOLDS_TEXT)
+    path = tmp_path / 'thresholds.yaml'
+    path.write_text(without, encoding='utf-8')
+    assert 'contact' not in load_thresholds(path).categories
+
+    path.write_text(THRESHOLDS_TEXT.replace('  facts:', '  tooling:'), encoding='utf-8')
+    with pytest.raises(ThresholdsError, match='categories must hold one or more of'):
         load_thresholds(path)

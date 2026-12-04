@@ -350,6 +350,20 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   description is a new prompt version like editing the persona. The case slugs the description lists are checked
   against the slugs the knowledge declares, so a new case cannot be published without the model learning its name.
   Source: story 11.1, AD-8.
+- **A tool criterion reads what the turn did, never what the answer says.** The `tools` cases check the calls the
+  turn recorded (`calls_tool`, `tool_args`, `no_tool`), so an answer that claims "I looked it up" proves nothing and an
+  answer that hides a call cannot hide it. The consent check works the same way and needs no tool to exist: a call to
+  `create_contact_request` today is recorded as invalid under that name, so a model that invents the tool is already
+  caught, in any case not marked `consent: true`, pending or not. Source: story 11.2, FR56, AD-25.
+- **Pending is a separate count, not a softer one.** A pending case runs, is judged and is reported under its own
+  heading, but no rate, threshold or known-failure rule sees it; its errors and the consent check still fail the run,
+  and a category may go without a threshold only while every case in it is pending. That let ten new cases join the
+  gate on the pull request that wrote them without moving phase 3's thresholds. Source: story 11.2, FR58.
+- **A tool can be right and still not needed.** Each published case is one chunk per language, so retrieval often
+  hands Clio the whole case already, and the prompt tells her to call a tool only when the sections she has fall
+  short. The cases that require `get_case_study` for "the whole case" therefore measure a real choice, and their
+  pending results decide whether the prompt, the cases or the chunking should change before the baseline. Source:
+  story 11.2.
 
 ## Open questions for the post
 

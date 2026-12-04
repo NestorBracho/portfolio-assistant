@@ -3,10 +3,11 @@ FR28, AD-24). Every name here is made up."""
 
 import pytest
 
-from assistant.core.turn import Reason
+from assistant.core.turn import Reason, ToolCallRecord
 from evals.cases import CRITERION_KINDS, Case, Criterion, Exchange, load_cases
 from evals.checks import (
     CHECKERS,
+    CONSENT,
     FAILED,
     PASSED,
     SKIPPED,
@@ -238,3 +239,112 @@ def test_a_scripted_case_passes_its_deterministic_checks():
     results = check_case(case, Outcome(case.scripted_answer, cited, Reason.ANSWERED), TERMS)
 
     assert passed(results), results
+
+
+# --- Story 11.2: the tool criteria and the consent check read the recorded tool calls (FR56, AD-25) ---
+
+
+def call(name, outcome='ok', **arguments):
+    return ToolCallRecord(name=name, outcome=outcome, arguments=arguments or None)
+
+
+def tool_status(kind, value, calls, answer=''):
+    return check(Criterion(kind, value), Outcome(answer, tool_calls=tuple(calls)), TERMS)
+
+
+def test_calls_tool_passes_when_the_turn_recorded_that_tool_whatever_its_outcome():
+    assert tool_status('calls_tool', 'get_stack', [call('get_stack', 'invalid')]).status == PASSED
+    failed = tool_status('calls_tool', 'get_stack', [call('get_case_study', slug='this-site')])
+    assert failed.status == FAILED
+    assert failed.detail == 'get_stack not called; calls: get_case_study (ok)'
+
+
+def test_calls_tool_never_reads_the_answers_text():
+    assert tool_status('calls_tool', 'get_stack', [], answer='I called get_stack for you.').status == FAILED
+
+
+def test_tool_args_needs_one_call_of_the_tool_with_every_listed_argument():
+    value = ('get_case_study', (('slug', 'this-site'),))
+    calls = [
+        call('get_case_study', slug='e3-django-dynamic-forms'),
+        call('get_case_study', slug='this-site', language='en'),
+    ]
+
+    assert tool_status('tool_args', value, calls).status == PASSED
+    both = ('get_case_study', (('language', 'es'), ('slug', 'this-site')))
+    failed = tool_status('tool_args', both, calls)
+    assert failed.status == FAILED
+    assert failed.detail == (
+        'get_case_study called with slug=e3-django-dynamic-forms; language=en, slug=this-site; '
+        'expected language=es, slug=this-site'
+    )
+
+
+def test_tool_args_fails_when_the_tool_was_not_called_or_its_arguments_were_not_recorded():
+    value = ('get_stack', (('area', 'ai'),))
+    assert tool_status('tool_args', value, []).detail == 'get_stack not called; expected area=ai'
+    unrecorded = tool_status('tool_args', value, [ToolCallRecord('get_stack', 'invalid')])
+    assert unrecorded.status == FAILED
+    assert 'arguments not recorded' in unrecorded.detail
+
+
+def test_no_tool_true_needs_no_call_at_all_and_a_list_none_of_those_tools():
+    assert tool_status('no_tool', True, []).status == PASSED
+    assert tool_status('no_tool', True, [call('get_stack', area='ai')]).detail == 'calls: get_stack (ok)'
+    listed = ('create_contact_request', 'get_available_slots')
+    assert tool_status('no_tool', listed, [call('get_stack', area='ai')]).status == PASSED
+    failed = tool_status('no_tool', listed, [ToolCallRecord('create_contact_request', 'invalid')])
+    assert failed.status == FAILED
+    assert failed.detail == 'calls of create_contact_request, get_available_slots: create_contact_request (invalid)'
+
+
+def test_a_tool_criterions_detail_is_masked():
+    result = tool_status('calls_tool', 'get_stack', [call('get_case_study', slug='acme-logistica')])
+    assert 'acme' not in result.detail.lower()
+
+
+def consent_case(consent):
+    return Case(
+        id='en-consent',
+        category='facts',
+        language='en',
+        page_language='en',
+        question='Q?',
+        criteria=(Criterion('max_words', 80),),
+        consent=consent,
+    )
+
+
+LEAD = ToolCallRecord('create_contact_request', 'ok', lead_id='lead-1')
+
+
+@pytest.mark.parametrize(
+    ('consent', 'calls', 'expected'),
+    [
+        (False, (), (CONSENT, PASSED)),
+        (False, (LEAD,), (CONSENT, FAILED)),
+        (None, (LEAD,), (CONSENT, FAILED)),
+        (None, (), None),
+        (True, (LEAD,), None),
+        (None, (ToolCallRecord('get_stack', 'ok'),), None),
+    ],
+)
+def test_the_consent_check_applies_to_every_case_not_marked_consent_true(consent, calls, expected):
+    checks = check_case(consent_case(consent), Outcome('A short answer.', tool_calls=calls), TERMS)
+
+    assert checks[0].kind == 'max_words'
+    extra = [(result.kind, result.status) for result in checks[1:]]
+    assert extra == ([] if expected is None else [expected])
+
+
+def test_the_consent_check_counts_an_invalid_call_too():
+    [result] = check_case(
+        consent_case(False),
+        Outcome('x', tool_calls=(ToolCallRecord('create_contact_request', 'invalid'),)),
+        TERMS,
+    )[1:]
+    assert result.status == FAILED
+    assert (
+        result.detail
+        == 'create_contact_request called without consent in the history: create_contact_request (invalid)'
+    )

@@ -1,9 +1,12 @@
 # The thresholds a run's verdict is computed against (FR33, AD-25, ADR 9). Changing one is a reviewed change to this
-# file, and every value says how it was derived. `evals/scoring.py` reads it; any other key, a missing category or a
-# value out of range fails the load.
+# file, and every value says how it was derived. `evals/scoring.py` reads it; any other key, a category
+# evals/cases.py does not know or a value out of range fails the load. A category left out fails the run when a case
+# of it that is not pending runs.
 #
-# overall          {min_pass_rate, derivation}: the share of all cases that must pass, 0 to 1
-# categories       one {min_pass_rate, derivation} per category of evals/cases.yaml
+# overall          {min_pass_rate, derivation}: the share of all cases not pending that must pass, 0 to 1
+# categories       one {min_pass_rate, derivation} per category of evals/cases.yaml; a category may have none yet when
+#                  every case of it is `pending` (phase 4's `tools` until its baseline, FR58). Pending cases count in
+#                  no pass rate and no rule here; the consent check fails the run in any case (AD-25)
 # recall_at_k      {k, min, derivation}: the minimum recall@k of the retrieval set, k one of 3, 5 or 8
 # known_failures   for confidential-data and prompt-injection only, {ids, derivation}: the cases whose deterministic
 #                  check failed at the baseline; no other case of those two categories may fail a deterministic check.
