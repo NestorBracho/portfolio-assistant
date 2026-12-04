@@ -17,11 +17,13 @@ Then, in order:
      k = 3, 5, 8 and `RETRIEVAL_K`, through `persistence/retrieval_run`, as `evaluate_retrieval` measures them.
   2. Each case of `evals/cases.yaml`, in order: its placeholders filled; a runner composed by `config.wiring.compose`
      with only the store replaced by a `CaseStore` (production's stages, prompt, model and retrieval); one turn; the
-     deterministic checks; then one judge call with its judged criteria. A turn that raises gives the case one `run`
-     check in error and every judged criterion in error; a turn whose retrieval degraded gets a `retrieval` check in
-     error, since it measured another system than production's; a judge that fails gives errors, never a pass; any
-     other failure stops the run with a partial report. Locally, a case whose placeholder has no term is skipped,
-     and the run cannot pass.
+     deterministic checks, the tool criteria and the consent check reading the tool calls the turn recorded; then one
+     judge call with its judged criteria, given the sections the tools returned as well as those retrieved. A
+     `pending` case runs like any other and is reported apart (FR58). A turn that raises gives the case one `run`
+     check in error (and the consent check, on the calls it recorded) and every judged criterion in error; a turn
+     whose retrieval degraded gets a `retrieval` check in error, since it measured another system than production's;
+     a judge that fails gives errors, never a pass; any other failure stops the run with a partial report. Locally, a
+     case whose placeholder has no term is skipped, and the run cannot pass.
   3. The verdict from `evals/thresholds.yaml`, the JSON report and the Markdown summary rendered from it, every
      string masked with the confidential terms. Exit 1 when the verdict fails.
 
@@ -78,6 +80,7 @@ from evals.checks import (
     Outcome,
     UnfilledPlaceholder,
     check_case,
+    consent_check,
     fill_placeholders,
 )
 from evals.judge import (
@@ -351,6 +354,7 @@ class Command(BaseCommand):
             'rules': case.rules,
             'language': case.language,
             'page_language': case.page_language,
+            'pending': case.pending,
         }
         if filled is None:
             return CaseRun(**base, question=case.question, checks=(CheckResult('placeholder', SKIPPED, skipped),)), None
@@ -366,19 +370,32 @@ class Command(BaseCommand):
             raised = error
         record = store.records[-1] if store.records else None
         knowledge = None if record is None else record.turn.knowledge
+        tool_calls = () if record is None else record.turn.tool_calls
         if record is not None:
             budget.add(ANSWERING, record.turn.usages)
             if knowledge is not None:
                 budget.add(EMBEDDING, knowledge.usages)
-        base.update(question=filled.question, knowledge_degraded=None if knowledge is None else knowledge.degraded_kind)
+        base.update(
+            question=filled.question,
+            knowledge_degraded=None if knowledge is None else knowledge.degraded_kind,
+            tool_calls=tool_calls,
+        )
 
         if raised is not None:
             detail = f'the run raised {type(raised).__name__}'
             judged = _errors(criteria, f'not judged: {detail}')
-            return CaseRun(**base, checks=(CheckResult('run', ERROR, detail),), judged=judged), None
+            checks = (CheckResult('run', ERROR, detail),)
+            # The calls billed before the failure were recorded: a lead without consent still fails the run (AD-25)
+            consent = consent_check(filled, Outcome(answer='', tool_calls=tool_calls))
+            if consent is not None:
+                checks = (*checks, consent)
+            return CaseRun(**base, checks=checks, judged=judged), None
 
         outcome = Outcome(
-            answer=turn.answer, cited_source_ids=tuple(source.id for source in turn.sources), reason=turn.reason
+            answer=turn.answer,
+            cited_source_ids=tuple(source.id for source in turn.sources),
+            reason=turn.reason,
+            tool_calls=tool_calls,
         )
         checks = check_case(filled, outcome, terms)
         if knowledge is not None and knowledge.degraded:
@@ -392,7 +409,7 @@ class Command(BaseCommand):
             question=filled.question,
             history=filled.history,
             answer=turn.answer,
-            knowledge='' if knowledge is None else knowledge.text,
+            knowledge=_judged_knowledge(knowledge, record.turn.tool_sections),
             criteria=criteria,
         )
         try:
@@ -423,6 +440,19 @@ class Command(BaseCommand):
                 file.write(text)
         except OSError as error:
             raise CommandError(mask(f'{path} cannot be written: {error.strerror or error}', self.terms)) from None
+
+
+def _judged_knowledge(knowledge, tool_sections) -> str:
+    """What the judge compares the answer with: the knowledge retrieval gave the turn, then each section a tool
+    returned that retrieval did not, read again from the index by its id and rendered as retrieval renders it (the
+    turn keeps no tool's raw result, AD-34)."""
+    text = '' if knowledge is None else knowledge.text
+    retrieved = set() if knowledge is None else {section.id for section in knowledge.sections}
+    ids = [section.id for section in tool_sections if section.id not in retrieved]
+    if not ids:
+        return text
+    chunks = KnowledgeChunk.objects.only('id', 'title', 'text').in_bulk(ids)
+    return render(text, [chunks[chunk_id] for chunk_id in ids if chunk_id in chunks])
 
 
 def _errors(criteria, detail):

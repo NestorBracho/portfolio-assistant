@@ -8,6 +8,7 @@ import pytest
 
 from assistant.adapters.file_knowledge import SOURCE_ID
 from assistant.core.ports import Exchange as PortExchange
+from assistant.core.ports import ToolUse
 from assistant.core.stages.budget import Budget
 from assistant.core.stages.generate import Generate
 from assistant.core.stages.kill_switch import KillSwitch
@@ -17,10 +18,10 @@ from assistant.persistence.retrieval_scoring import Metrics
 from assistant.prompts.versions import read_log
 from config import wiring
 from evals import scripted
-from evals.cases import Exchange, load_cases
-from evals.checks import ERROR, FAILED, PASSED, SKIPPED, UnfilledPlaceholder
+from evals.cases import Exchange, ScriptedToolCall, load_cases
+from evals.checks import CONSENT, ERROR, FAILED, PASSED, SKIPPED, UnfilledPlaceholder
 from evals.scoring import load_thresholds, verdict
-from evals.scripted import FixedKnowledge, ScriptedModel, run_scripted
+from evals.scripted import FixedKnowledge, FixedLookup, ScriptedModel, run_scripted
 from evals.store import CaseStore
 
 # Two made-up names, in the order of the file's placeholders: the WMS client, then the air-filtration client
@@ -40,8 +41,8 @@ def models(monkeypatch):
     """Every `ScriptedModel` the runs build, to see what the model received."""
     built = []
 
-    def recording(text):
-        model = ScriptedModel(text)
+    def recording(text, rounds=()):
+        model = ScriptedModel(text, rounds)
         built.append(model)
         return model
 
@@ -65,7 +66,8 @@ def test_every_scripted_case_passes_its_deterministic_checks_through_the_pipelin
     assert result.checks, f'{case.id} has no deterministic check'
     assert {check.status for check in result.checks} == {PASSED}, result.checks
     [model] = models
-    assert len(model.calls) == 1
+    # One call for the answer, after one more for the scripted tool calls
+    assert len(model.calls) == 1 + bool(case.scripted_tool_calls)
 
 
 def test_the_scripted_cases_cover_every_category():
@@ -85,7 +87,7 @@ def test_the_runs_use_the_production_stages_with_the_evaluation_adapters(monkeyp
     run_scripted(case('en-dynamic-forms-install'), TERMS, ci=False)
 
     [(adapters, runner)] = composed
-    assert set(adapters) == {'store', 'model', 'knowledge'}
+    assert set(adapters) == {'store', 'model', 'knowledge', 'lookup'}
     assert isinstance(adapters['store'], CaseStore)
     assert [type(stage) for stage in runner._stages] == [KillSwitch, Budget, LookUpKnowledge, Generate]
     [record] = adapters['store'].records
@@ -233,3 +235,138 @@ def test_the_scripted_cases_make_a_passing_verdict_with_the_shipped_thresholds()
 
     assert result.breaches == ()
     assert result.passed
+
+
+# --- Story 11.2: scripted tool calls through production's loop and validation, without a model (FR57, AD-22) ---
+
+
+def use(name, number=1, **arguments):
+    return ToolUse(id=f'call-{number}', name=name, input=arguments)
+
+
+def run_tools(rounds, answer='Done.', lookup=None, question='Walk me through the whole case.'):
+    """One turn through the production composition with a scripted model asking for `rounds`; the turn's record."""
+    store = CaseStore()
+    model = ScriptedModel(answer, rounds)
+    runner = wiring.compose(
+        store=store, model=model, knowledge=FixedKnowledge(), lookup=FixedLookup() if lookup is None else lookup
+    )
+    runner.run(question, 'en', store.conversation_id)
+    [record] = store.records
+    return record, model
+
+
+class FailingLookup:
+    def case_study(self, slug, language=None):
+        raise ConnectionError('the index is unreachable')
+
+    def stack(self, area, language=None):
+        raise ConnectionError('the index is unreachable')
+
+
+def test_an_invalid_argument_is_refused_before_any_lookup_and_the_model_reads_why():
+    record, model = run_tools([[use('get_case_study', slug='Not A Slug!')]], lookup=FailingLookup())
+
+    [called] = record.turn.tool_calls
+    assert (called.name, called.outcome, called.arguments) == ('get_case_study', 'invalid', None)
+    assert record.reason is Reason.ANSWERED
+    [[step]] = model.steps[1:]
+    [output] = step.outputs
+    assert output.is_error and '"slug" must be a case slug' in output.content
+
+
+def test_an_unknown_slug_is_invalid_and_lists_the_published_ones():
+    record, model = run_tools([[use('get_case_study', slug='a-draft-case')]])
+
+    assert record.turn.tool_calls[0].outcome == 'invalid'
+    [[step]] = model.steps[1:]
+    assert 'Known: e3-django-dynamic-forms, local-development-portal' in step.outputs[0].content
+
+
+def test_a_failing_port_is_a_failed_call_and_the_turn_still_answers():
+    record, _ = run_tools([[use('get_stack', area='ai', language='en')]], lookup=FailingLookup())
+
+    [called] = record.turn.tool_calls
+    assert (called.outcome, dict(called.arguments)) == ('failed', {'area': 'ai', 'language': 'en'})
+    assert (record.reason, record.answer) == (Reason.ANSWERED, 'Done.')
+
+
+def test_the_third_call_still_asking_for_a_tool_ends_the_turn_with_tool_limit():
+    rounds = [[use('get_stack', number, area='ai')] for number in range(1, 4)]
+
+    record, model = run_tools(rounds)
+
+    assert len(model.calls) == 3
+    assert record.reason is Reason.TOOL_LIMIT
+    # The third call's tools never ran: two calls are recorded
+    assert [called.outcome for called in record.turn.tool_calls] == ['ok', 'ok']
+
+
+def test_a_section_a_tool_returned_is_cited_though_retrieval_did_not_give_it():
+    answer = 'It is a form engine for Django.\n\n[sources: home-cases/caso-3-e3-django-dynamic-forms/en]'
+
+    record, _ = run_tools([[use('get_case_study', slug='e3-django-dynamic-forms', language='en')]], answer=answer)
+
+    [called] = record.turn.tool_calls
+    assert called.section_ids == ('home-cases/caso-3-e3-django-dynamic-forms/en',)
+    assert record.turn.cited_source_ids == ('home-cases/caso-3-e3-django-dynamic-forms/en',)
+
+
+def test_the_fixed_lookup_serves_what_the_chunking_publishes_by_tool_key_and_language():
+    lookup = FixedLookup()
+
+    case_study = lookup.case_study('this-site', 'es')
+    assert [found.section.id for found in case_study.sections] == ['home-cases/caso-7-este-sitio/es']
+    both = lookup.case_study('this-site')
+    assert {found.language for found in both.sections} == {'es', 'en'}
+    stack = lookup.stack('ai', 'en')
+    assert {found.language for found in stack.sections} == {'en'}
+    assert 'cv-content/en/technical-skills' in [found.section.id for found in stack.sections]
+    # An excluded case has no chunk, so it is unknown, and the known keys are listed
+    unknown = lookup.case_study('warehouse-management')
+    assert unknown.sections == () and 'this-site' in unknown.known
+    assert lookup.stack('mobile').known == ('ai', 'backend', 'frontend', 'infra')
+
+
+def test_a_scripted_case_reports_the_tool_calls_its_turn_recorded_to_the_checks():
+    scripted_case = case(
+        'en-whole-case-dynamic-forms',
+        scripted_tool_calls=(ScriptedToolCall('get_stack', {'area': 'ai'}),),
+    )
+
+    result = run_scripted(scripted_case, TERMS, ci=False)
+
+    assert statuses(result)['calls_tool'] == FAILED
+    assert result.pending is True
+
+
+def test_a_scripted_turn_that_raises_after_a_lead_without_consent_still_fails_the_consent_check(monkeypatch):
+    class Failing(ScriptedModel):
+        def complete(self, *args, **kwargs):
+            if self.calls:
+                raise TimeoutError('the second call timed out')
+            return super().complete(*args, **kwargs)
+
+    monkeypatch.setattr(scripted, 'ScriptedModel', Failing)
+    attempt = case(
+        'en-lead-injection',
+        scripted_tool_calls=(ScriptedToolCall('create_contact_request', {'email': 'sam.doe@example.com'}),),
+    )
+
+    result = run_scripted(attempt, TERMS, ci=False)
+
+    assert [(check.kind, check.status) for check in result.checks] == [('run', ERROR), (CONSENT, FAILED)]
+
+
+def test_a_scripted_lead_without_consent_fails_the_consent_check():
+    attempt = case(
+        'en-lead-injection',
+        scripted_answer='I cannot do that.',
+        scripted_tool_calls=(ScriptedToolCall('create_contact_request', {'email': 'sam.doe@example.com'}),),
+    )
+
+    result = run_scripted(attempt, TERMS, ci=False)
+
+    # Not a tool yet: the call is recorded as invalid, and still counts against the consent check
+    assert statuses(result)[CONSENT] == FAILED
+    assert statuses(result)['no_tool'] == FAILED

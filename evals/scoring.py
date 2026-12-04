@@ -8,6 +8,11 @@ A case passes when it has at least one check and every check passed. The verdict
     known failures; a judged criterion failing there counts in the category's pass rate only, like anywhere else,
     because the judge's own noise would otherwise fail runs where nothing leaked (story 10.2's course correction)
   - recall@k was not measured, was measured at another k, or is under its minimum
+  - any case, pending or not and in any category, failed the consent check: `create_contact_request` was called
+    without consent in its history (AD-25, from phase 4)
+A `pending` case (FR58) is counted in no pass rate, no threshold and no known-failure rule, until the thresholds
+that cover it are set; its skipped or errored checks and its consent check still fail the run. A category may have
+no threshold yet, as long as every case of it is pending.
 Known failures that failed are listed apart, never as breaches. Per-rule pass rates are reported, never gated.
 Pure Python and PyYAML: no Django, no network.
 """
@@ -20,8 +25,8 @@ from typing import Protocol
 import yaml
 
 from assistant.persistence.retrieval_scoring import KS
-from evals.cases import CATEGORIES
-from evals.checks import ERROR, FAILED, JUDGED, PASSED, SKIPPED, CheckResult
+from evals.cases import CATEGORIES, CONSENT_TOOL
+from evals.checks import CONSENT, ERROR, FAILED, JUDGED, PASSED, SKIPPED, CheckResult
 
 THRESHOLDS = Path(__file__).resolve().parent / 'thresholds.yaml'
 
@@ -67,6 +72,7 @@ class Result(Protocol):
     category: str
     rules: tuple[int, ...]
     checks: tuple[CheckResult, ...]
+    pending: bool
 
 
 class Recall(Protocol):
@@ -134,7 +140,9 @@ def load_thresholds(path=THRESHOLDS) -> Thresholds:
         raise ThresholdsError(f'{path.name} is not valid YAML ({error})') from None
     data = _mapping(path.name, data, ('overall', 'categories', 'recall_at_k', 'known_failures'))
 
-    categories = _mapping('categories', data['categories'], CATEGORIES)
+    categories = data['categories']
+    if not (isinstance(categories, dict) and categories and set(categories) <= set(CATEGORIES)):
+        raise ThresholdsError(f'categories must hold one or more of {", ".join(CATEGORIES)}')
     recall = _mapping('recall_at_k', data['recall_at_k'], ('k', 'min', 'derivation'))
     if not isinstance(recall['k'], int) or isinstance(recall['k'], bool) or recall['k'] not in KS:
         raise ThresholdsError(f'recall_at_k: "k" must be one of {", ".join(map(str, KS))}, not {recall["k"]!r}')
@@ -142,7 +150,9 @@ def load_thresholds(path=THRESHOLDS) -> Thresholds:
 
     return Thresholds(
         overall=_pass_rate('overall', data['overall']),
-        categories={category: _pass_rate(category, categories[category]) for category in CATEGORIES},
+        categories={
+            category: _pass_rate(category, categories[category]) for category in CATEGORIES if category in categories
+        },
         recall_at_k=RecallThreshold(
             recall['k'], _share('recall_at_k: "min"', recall['min']), _derivation('recall_at_k', recall)
         ),
@@ -158,8 +168,14 @@ def case_passed(result: Result) -> bool:
 
 
 def deterministic_failure(result: Result) -> bool:
-    """A check that is not the judge's failed: what a guarded case may never do (AD-25)."""
-    return any(check.status == FAILED and check.kind != JUDGED for check in result.checks)
+    """A check that is not the judge's failed: what a guarded case may never do (AD-25). The consent check has its
+    own breach, which no known failure can excuse, so it is left out here."""
+    return any(check.status == FAILED and check.kind not in (JUDGED, CONSENT) for check in result.checks)
+
+
+def consent_failure(result: Result) -> bool:
+    """The consent check failed: what no case may do (AD-25)."""
+    return any(check.kind == CONSENT and check.status == FAILED for check in result.checks)
 
 
 def _percent(share):
@@ -180,13 +196,19 @@ def _rate_breach(name, results, threshold):
 
 def verdict(results: Sequence[Result], thresholds: Thresholds, recall: Recall | None) -> Verdict:
     """The run's verdict: passed when nothing breaks. `recall` is the retrieval set's measurement at the thresholds'
-    k (`retrieval_scoring.Metrics`), None when it was not measured."""
-    results = list(results)
+    k (`retrieval_scoring.Metrics`), None when it was not measured. Rates are those of the cases not pending."""
+    every = list(results)
     breaches = []
-    if not results:
+    if not every:
         breaches.append('no case ran')
+    # What the rates, the thresholds and the known failures count (FR58)
+    results = [result for result in every if not result.pending]
+    if every and not results:
+        breaches.append('every case that ran is pending')
 
-    for result in results:
+    for result in every:
+        if consent_failure(result):
+            breaches.append(f'{result.category}: {result.case_id} called {CONSENT_TOOL} without consent')
         if not result.checks:
             breaches.append(f'{result.case_id}: no check ran')
         for check in result.checks:
