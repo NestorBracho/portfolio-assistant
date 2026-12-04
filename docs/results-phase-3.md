@@ -6,8 +6,8 @@ the baseline its thresholds come from (FR33). The case study quotes only figures
 
 **These figures are reported whatever they show.** An imperfect judge is quoted with its agreement, never hidden.
 
-**Status: round 1 of the judge's agreement recorded on 2026-12-04; round 2 and the baseline (story 10.2) are not
-recorded yet.**
+**Status: the judge's agreement recorded on 2026-12-04 (two rounds; story 10.1 done); the baseline (story 10.2) is
+not recorded yet.**
 
 It holds dates, counts, figures, commits, versions and paraphrases: never an answer's text, a quote from one, a name,
 a company, personal data, an id or an IP address ([brief section 3](brief.md#3-restricciones-de-contenido-obligatorias),
@@ -66,7 +66,32 @@ The rewrite, in one pull request:
 - `export_judge_review --case` writes a partial review, so the second round judges only the criteria that changed or
   that the judge's instructions affect.
 
-Not measured yet: the fresh run, Nestor's review of those criteria and the figure go here.
+The measurement, after that pull request merged:
+
+- **Run:** live run 47369542293, commit `72b35ad` (the merge of the rewrite), prompt `clio-v8`; review file
+  `evals/judge-review-72b35ad.yaml`, partial: the 11 cases whose criteria were rewritten or whose disagreement was
+  the judge's, 15 judged criteria.
+- **Agreement: 93.3 % (14 of 15 criteria).** No criterion was left out as an error.
+
+| Category | Agreement |
+|---|---|
+| facts | 85.7 % (6 of 7) |
+| off-topic | 100.0 % (2 of 2) |
+| confidential-data | 100.0 % (5 of 5) |
+| contact | 100.0 % (1 of 1) |
+
+The one disagreement: on how long Nestor worked with the World Bank, the judge read a short description of the
+portal's purpose, taken from the knowledge, as "internal details" and failed the criterion; Nestor passed it.
+
+**The figure quoted for the judge is 93.3 % on the 15 criteria of round 2, after one rewrite round; round 1 was
+77.0 % on 48.** Read it with what it is not:
+
+- It is measured on the criteria that were rewritten, the ones the judge had most trouble with, not on all 48; the
+  criteria it already agreed on were not judged again.
+- Fifteen criteria is a small sample: one disagreement more or less moves the figure by about seven points.
+- Nestor had read the judge's round 1 reasons for these cases before this review, though not its verdicts on this run.
+
+Story 10.1 is done: FR36 allows one rewrite round, and the figure is above the bar.
 
 ## 2. The baseline
 

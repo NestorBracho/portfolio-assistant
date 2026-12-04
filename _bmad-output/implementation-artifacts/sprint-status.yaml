@@ -118,9 +118,8 @@ story_location: _bmad-output/implementation-artifacts
 #   together in PR #49. PR #45 is the README and journal update, not a story.
 # Epic 9 closed with code merged: 9.1 (PR #51), 9.2 (PR #52), 9.3 (PR #53).
 # Epic 10, in order: 10.1 -> 10.2 -> 10.3.
-#   10.1 in progress: the tooling is merged (export_judge_review, compare_judge_review, PR #50). Not done until Nestor
-#     fills the blind review of one run_evals report and the agreement is measured (90 % or better overall); the
-#     figures go to docs/results-phase-3.md, which does not exist yet.
+#   10.1 done (12-04-2026): tooling in PR #50; round 1 77.0 % (37 of 48, clio-v7); one rewrite round in PR #61;
+#     round 2 93.3 % (14 of 15, clio-v8, run 47369542293). Figures and caveats in docs/results-phase-3.md.
 #   10.2 after 10.1: Nestor runs the live tier three times against the deployed commit (about 1.5 EUR), and the
 #     thresholds in evals/thresholds.yaml are derived from the noise (today every minimum is 0, "not yet measured").
 #     Needs the system in production (deployed since 12-03-2026, see phase 2 above).
@@ -211,7 +210,7 @@ development_status:
   epic-9-retrospective: optional
 
   epic-10: in-progress
-  10-1-the-judge-agrees-with-nestor-measured: in-progress
+  10-1-the-judge-agrees-with-nestor-measured: done
   10-2-the-baseline-sets-the-thresholds: backlog
   10-3-a-broken-pull-request-is-blocked-and-the-readme-shows-the-su: backlog
   epic-10-retrospective: optional
