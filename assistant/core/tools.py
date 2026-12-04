@@ -18,15 +18,27 @@ from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
 
+from assistant.core import slots
 from assistant.core.chunking import CASE_SLUG, CASE_SLUG_MAX_CHARS, LANGUAGES, STACK_AREAS
 from assistant.core.markup import escape
-from assistant.core.ports import KnowledgeLookup, Lookup, Section, ToolDefinition, ToolOutput, ToolUse
+from assistant.core.ports import (
+    Calendar,
+    Clock,
+    KnowledgeLookup,
+    Lookup,
+    Section,
+    ToolDefinition,
+    ToolOutput,
+    ToolUse,
+)
+from assistant.core.slots import Slot, SlotPolicy
 from assistant.core.turn import ToolCallRecord
 
 logger = logging.getLogger(__name__)
 
 GET_CASE_STUDY = 'get_case_study'
 GET_STACK = 'get_stack'
+GET_AVAILABLE_SLOTS = 'get_available_slots'
 # What a turn keeps of a recorded argument or an unknown tool's name: never more than this many characters (AD-34)
 RECORDED_CHARS = 64
 SLUG_MAX_CHARS = CASE_SLUG_MAX_CHARS
@@ -34,6 +46,10 @@ SLUG_MAX_CHARS = CASE_SLUG_MAX_CHARS
 FAILED_MESSAGE = (
     'The lookup failed, so this tool returned nothing. Answer from what you already have, and point the visitor to '
     'the contact form for anything it does not cover.'
+)
+NO_BOOKING_MESSAGE = (
+    'Booking a call is not available right now, so there are no slots to show. Point the visitor to the contact form '
+    'instead.'
 )
 
 
@@ -160,7 +176,27 @@ STACK_SPEC = ToolSpec(
     recorded=('area', 'language'),
 )
 
-SPECS: Mapping[str, ToolSpec] = MappingProxyType({spec.name: spec for spec in (CASE_STUDY_SPEC, STACK_SPEC)})
+
+def _validate_no_arguments(arguments: object) -> Mapping[str, str]:
+    if arguments is None:
+        return {}
+    if not isinstance(arguments, Mapping):
+        raise InvalidArguments('This tool takes no arguments: call it with an empty object.')
+    if arguments:
+        extra = ', '.join(sorted(str(name) for name in arguments))
+        raise InvalidArguments(f'Unexpected argument {extra}: this tool takes no arguments.')
+    return {}
+
+
+SLOTS_SPEC = ToolSpec(
+    name=GET_AVAILABLE_SLOTS,
+    input_schema=_object_schema({}, ()),
+    validate=_validate_no_arguments,
+)
+
+SPECS: Mapping[str, ToolSpec] = MappingProxyType(
+    {spec.name: spec for spec in (CASE_STUDY_SPEC, STACK_SPEC, SLOTS_SPEC)}
+)
 
 
 def render(lookup: Lookup) -> str:
@@ -203,6 +239,55 @@ def get_stack(lookup: KnowledgeLookup) -> Tool:
     return Tool(STACK_SPEC, run)
 
 
+WEEKDAYS = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
+
+
+def _slot_line(slot: Slot) -> str:
+    """`- Friday 2026-12-04 09:00-09:30 (UTC+01:00)`, in English whatever the locale: the model translates."""
+    offset = slot.start.strftime('%z')
+    day = WEEKDAYS[slot.start.weekday()]
+    return f'- {day} {slot.start:%Y-%m-%d %H:%M}-{slot.end:%H:%M} (UTC{offset[:3]}:{offset[3:]})'
+
+
+def slots_text(offered: tuple[Slot, ...], policy: SlotPolicy, booking_url: str) -> str:
+    """What `get_available_slots` returns to the model: the slots with their zone, and the booking page."""
+    if not booking_url:
+        return NO_BOOKING_MESSAGE
+    if not offered:
+        return (
+            "No free slots could be read from Nestor's calendar right now. The visitor can choose a time on his "
+            f'booking page, which shows the times that are free: {booking_url}'
+        )
+    lines = '\n'.join(_slot_line(slot) for slot in offered)
+    return (
+        f"Free slots in Nestor's calendar, in the time zone {policy.zone}, {policy.slot_minutes} minutes each:\n"
+        f'{lines}\n'
+        f'The visitor books one of them, or another free time, on his booking page, which confirms it: {booking_url}'
+    )
+
+
+def get_available_slots(calendar: Calendar, clock: Clock, policy: SlotPolicy, booking_url: str) -> Tool:
+    """`get_available_slots()`: a few free slots of the coming days and the booking page (FR43, AD-32). The calendar
+    is read only when there is a booking page to send the visitor to. Whatever the calendar does, the result is the
+    booking page, with slots when there are any: a calendar failure never ends in an error the model reads."""
+
+    def run(arguments: Mapping[str, str]) -> Result:
+        if not booking_url:
+            return Result(content=NO_BOOKING_MESSAGE)
+        now = clock.now()
+        try:
+            periods = calendar.free_periods(slots.query(policy, now))
+        except Exception as error:  # The calendar's failure leaves the booking page (AD-32)
+            logger.warning(
+                'calendar failed',
+                extra={'event': 'calendar_failed', 'tool': GET_AVAILABLE_SLOTS, 'error_kind': type(error).__name__},
+            )
+            periods = ()
+        return Result(content=slots_text(slots.compute_slots(periods, policy, now), policy, booking_url))
+
+    return Tool(SLOTS_SPEC, run)
+
+
 def definitions(specs: Iterable[ToolSpec], descriptions: Mapping[str, str]) -> tuple[ToolDefinition, ...]:
     """Each spec with its description, as the model receives it. A spec without a description raises KeyError."""
     return tuple(
@@ -239,7 +324,8 @@ def execute(tools: Mapping[str, Tool], use: ToolUse) -> Executed:
             output=ToolOutput(use.id, str(error), is_error=True),
             record=ToolCallRecord(name=tool.name, outcome=Outcome.INVALID),
         )
-    record_arguments = _recorded(tool.spec, arguments)
+    # A tool with no recorded argument keeps none, as a refused call does
+    record_arguments = _recorded(tool.spec, arguments) or None
     try:
         result = tool.run(arguments)
     except InvalidArguments as error:

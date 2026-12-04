@@ -5,6 +5,7 @@ import pytest
 
 from assistant.core import ports
 from tests.fakes import (
+    FakeCalendar,
     FakeClock,
     FakeConversationStore,
     FakeKnowledgeLookup,
@@ -18,6 +19,7 @@ FAKES = {
     ports.KnowledgeSource: FakeKnowledgeSource,
     ports.Clock: FakeClock,
     ports.KnowledgeLookup: FakeKnowledgeLookup,
+    ports.Calendar: FakeCalendar,
 }
 
 
@@ -29,7 +31,7 @@ def _protocols():
     }
 
 
-def test_phase_4_story_11_1_has_exactly_five_ports():
+def test_phase_4_story_12_2_has_exactly_six_ports():
     assert _protocols() == set(FAKES)
 
 

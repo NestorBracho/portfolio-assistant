@@ -32,6 +32,7 @@ from assistant.core.ports import (
 from assistant.persistence.knowledge_files import load_chunks
 from assistant.prompts.versions import read_log
 from config.wiring import compose
+from evals.calendar import calendar_adapters
 from evals.cases import Case
 from evals.checks import (
     ERROR,
@@ -227,6 +228,7 @@ def run_scripted(case: Case, terms: Sequence[str], ci: bool) -> CaseResult:
             model=ScriptedModel(filled.scripted_answer, (tool_uses(filled),) if filled.scripted_tool_calls else ()),
             knowledge=FixedKnowledge(cited_ids(case)),
             lookup=FixedLookup(),
+            **calendar_adapters(),
         )
         turn = runner.run(filled.question, filled.page_language, store.conversation_id)
     except Exception as error:  # A case that cannot run is a result in error, never a pass (AD-25)

@@ -241,3 +241,18 @@ class FakeFeeds:
 
     def client(self):
         return httpx2.Client(transport=httpx2.MockTransport(self.handler))
+
+
+class FakeCalendar:
+    """The `Calendar` port: returns `periods` for every query, or raises `error`, and keeps the queries it got."""
+
+    def __init__(self, periods=(), error=None):
+        self.periods = tuple(periods)
+        self.error = error
+        self.queries = []
+
+    def free_periods(self, query):
+        self.queries.append(query)
+        if self.error is not None:
+            raise self.error
+        return self.periods

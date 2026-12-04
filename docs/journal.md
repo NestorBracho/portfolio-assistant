@@ -364,6 +364,32 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   short. The cases that require `get_case_study` for "the whole case" therefore measure a real choice, and their
   pending results decide whether the prompt, the cases or the chunking should change before the baseline. Source:
   story 11.2.
+- **Google's Calendar MCP server answers "when am I free", not "when am I busy".** The architecture said the adapter
+  would return busy intervals and the core would compute slots. Reading Google's tool reference before writing code
+  showed nine tools and none that returns busy intervals: `list_events` needs a read scope on events and returns their
+  titles, attendees and descriptions, and the only tool a free/busy grant can call is `suggest_time`, which returns
+  free periods. So the port returns free periods, start and end only, and the core still decides the window, the
+  working hours, the grid and how many slots to offer. Writing the architecture from the protocol's promise rather
+  than the provider's tool list would have meant either a broader grant or a second, non-MCP client. Source: story
+  12.2, AD-32 amended.
+- **"Read-only" is checked three times, by three parties.** Google refuses a write because the grant holds only the
+  free/busy scope; the adapter refuses any access token whose granted scopes (the token endpoint returns them) go
+  beyond free/busy, so a grant made too broad by mistake reads nothing and is never cached; and `check_calendar
+  --try-write` asks the server to create an event and passes only when Google refuses. The adapter also never calls
+  a tool but `suggest_time`, a test asserts it, and a calendar the server reports as omitted counts as a failure,
+  since its slots would ignore every event. Source: story 12.2.
+- **An async SDK inside a sync worker, on a 5 s budget.** The `mcp` SDK 2.x client is async only; the adapter runs it
+  with `anyio.run` inside the gthread worker, under one deadline that covers the token exchange and the MCP call
+  (`anyio.fail_after` with what remains). Its own tests run against an in-memory MCP server of the same SDK, so the
+  client code path is the real one without touching Google. And the evaluations never read the calendar: both tiers
+  compose with a fixed calendar and a booking page on a reserved example domain. Source: story 12.2, AD-12, AD-22.
+- **Green locally, red in CI: the local `.env` held a key CI does not.** A wiring test built the whole runner, which
+  builds the Claude model too; locally the real API key was in the environment, in CI it is empty, and the model refused
+  to build. The suite now runs green with the provider keys emptied, as CI runs it. The first live run of this story's
+  prompt (clio-v10 on its branch, clio-v11 once #76 took v10) also missed the confidential-data minimum by one case, in
+  two answers that never touched the calendar: a judged criterion and one excluded word taken from the knowledge itself,
+  both of which had passed on clio-v9. One run cannot tell a prompt change from noise, which is why a failed run is
+  diagnosed before it is ever re-run. Source: story 12.2, PR 74.
 - **A case cannot forbid what the knowledge publishes.** `en-server-and-rate-limit` excluded "cloudflare", but the
   "This site" case names Cloudflare in its stack, so when retrieval handed Clio that case she sometimes listed it while
   declining correctly, and the deterministic check failed three of four recent runs on unrelated pull requests (#72,

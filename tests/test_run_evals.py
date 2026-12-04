@@ -183,6 +183,12 @@ def env(tmp_path, monkeypatch, settings):
     monkeypatch.setattr(run_evals, 'build_embedder', lambda: embeddings)
     monkeypatch.setattr(run_evals, 'build_judge', lambda: judge)
 
+    def no_real_calendar():
+        raise AssertionError('an evaluation built the real calendar')
+
+    # Every compose of the live tier must pass the fixed calendar: building Google's would fail the case (AD-22)
+    monkeypatch.setattr(wiring, 'build_calendar', no_real_calendar)
+
     class Env:
         pass
 

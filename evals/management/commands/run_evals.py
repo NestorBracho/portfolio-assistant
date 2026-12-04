@@ -70,6 +70,7 @@ from assistant.persistence.voyage_embeddings import EmbeddingError
 from assistant.prompts.versions import canonical_tools, read_log
 from config.wiring import compose, current_prompt, tool_definitions
 from evals.budget import ANSWERING, EMBEDDING, JUDGING, BudgetExceeded, RunBudget, estimate_eur
+from evals.calendar import calendar_adapters
 from evals.cases import CASES, CaseFileError, load_cases
 from evals.checks import (
     ERROR,
@@ -295,7 +296,7 @@ class Command(BaseCommand):
         except IndexNotReady as error:
             raise CommandError(str(error)) from None
         try:
-            compose(store=CaseStore())
+            compose(store=CaseStore(), **calendar_adapters())
         except Exception as error:  # A composition that cannot be built would fail every case
             raise CommandError(f'The production composition cannot be built: {type(error).__name__}') from None
         if report_path.resolve() == summary_path.resolve():
@@ -364,7 +365,7 @@ class Command(BaseCommand):
         store = CaseStore(filled.history)
         raised = None
         try:
-            runner = compose(store=store)
+            runner = compose(store=store, **calendar_adapters())
             turn = runner.run(filled.question, filled.page_language, store.conversation_id)
         except Exception as error:  # A case that cannot run is a result in error, never a pass (AD-25)
             raised = error

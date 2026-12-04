@@ -1,15 +1,15 @@
 """The core's ports to external systems, and the data that crosses them (AD-2).
 
 Phase 1 has four ports: `LanguageModel`, `ConversationStore`, `KnowledgeSource` and `Clock`. Phase 4 adds ports
-where the tools meet the outside world, starting with `KnowledgeLookup` (the published cases and stack areas, read from
-the index; AD-30). Each has a fake in `tests/fakes.py`.
+where the tools meet the outside world: `KnowledgeLookup` (the published cases and stack areas, read from the index;
+AD-30) and `Calendar` (the free periods of Nestor's booking calendar; AD-32). Each has a fake in `tests/fakes.py`.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, time
 from decimal import Decimal
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 from uuid import UUID
@@ -143,6 +143,29 @@ class Lookup:
 
 
 @dataclass(frozen=True)
+class FreeTimeQuery:
+    """What the calendar is asked (AD-32): its free time over `[start, end)`, both timezone-aware, read in the IANA
+    zone `zone`, within the daily working hours `[day_start, day_end)` of that zone, on weekdays only, in free periods
+    of at least `min_minutes`, at most `limit` of them."""
+
+    start: datetime
+    end: datetime
+    zone: str
+    day_start: time
+    day_end: time
+    min_minutes: int
+    limit: int
+
+
+@dataclass(frozen=True)
+class FreePeriod:
+    """One free period of the booking calendar: its start and end, timezone-aware, and nothing else (AD-32, NFR17)."""
+
+    start: datetime
+    end: datetime
+
+
+@dataclass(frozen=True)
 class TurnRecord:
     """A finished turn as the runner saves it (AD-5). `error_kind` is set only when `reason` is `error`."""
 
@@ -216,4 +239,14 @@ class KnowledgeLookup(Protocol):
     def stack(self, area: str, language: str | None = None) -> Lookup:
         """The indexed chunks of the stack area `area`, in `language` when given and it has chunks in it, else in
         both."""
+        ...
+
+
+@runtime_checkable
+class Calendar(Protocol):
+    """The calendar Nestor dedicates to bookings, read-only (AD-32)."""
+
+    def free_periods(self, query: FreeTimeQuery) -> tuple[FreePeriod, ...]:
+        """The calendar's free periods for `query`, as start and end times only. A calendar that cannot be read
+        within its budget returns none, and logs why by kind only."""
         ...
