@@ -185,6 +185,15 @@ def _positive_int(name, default):
     return int(raw)
 
 
+# The per-IP limits on POST /mcp, the public MCP server (FR47, AD-31), as (window name, requests, window length in
+# seconds): its own counters, apart from the chat's. Each request is one tools/list or tools/call and calls no model,
+# so the limits only keep one client from tying up the API's threads; production's values live in the instance's .env
+MCP_RATE_LIMITS = (
+    ('minute', _positive_int('MCP_RATE_LIMIT_PER_MINUTE', '30'), 60),
+    ('day', _positive_int('MCP_RATE_LIMIT_PER_DAY', '1000'), 86400),
+)
+
+
 # Voyage AI embeddings (ADR 8): the key is needed by `ingest_knowledge` and by retrieval; empty, each turn gets the
 # core alone (story 6.1). The dimensions size the pgvector column, so changing them or the model needs a migration
 # and a full re-ingestion
@@ -357,7 +366,8 @@ CORS_EXPOSE_HEADERS = ('retry-after',)
 # django.request would add a second line for every 4xx and 500, and django.security one for each suspicious
 # request (with the raw Host header, for one), so both go to a NullHandler: with no handler at all, Python's
 # last-resort handler would print them, tracebacks included, to stderr. The access line records the status and
-# the exception
+# the exception. The mcp SDK logs two INFO lines for every request to /mcp (its per-request manager starting and
+# stopping), so only its warnings and errors are kept
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
@@ -371,5 +381,6 @@ LOGGING = {
         'django': {'handlers': [], 'level': 'INFO', 'propagate': True},
         'django.request': {'handlers': ['null'], 'propagate': False},
         'django.security': {'handlers': ['null'], 'propagate': False},
+        'mcp': {'handlers': [], 'level': 'WARNING', 'propagate': True},
     },
 }

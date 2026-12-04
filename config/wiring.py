@@ -15,6 +15,7 @@ from assistant.adapters.google_calendar import GoogleCalendar
 from assistant.adapters.pgvector_knowledge import PgvectorKnowledge
 from assistant.adapters.pgvector_lookup import PgvectorLookup
 from assistant.adapters.system_clock import SystemClock
+from assistant.api import mcp
 from assistant.core import tools
 from assistant.core.ports import (
     Calendar,
@@ -37,6 +38,8 @@ from assistant.prompts.versions import CurrentPrompt, load_current, read_tool_de
 CLIO_TOOLS = (tools.GET_CASE_STUDY, tools.GET_STACK, tools.GET_AVAILABLE_SLOTS)
 # The tools that read the index, built from the lookup alone
 _TOOL_FACTORIES = {tools.GET_CASE_STUDY: tools.get_case_study, tools.GET_STACK: tools.get_stack}
+# The public MCP server's tools (AD-31): exactly these two, read-only, never the calendar's or the lead's
+MCP_TOOLS = (tools.GET_CASE_STUDY, tools.GET_STACK)
 
 
 def tool_definitions() -> tuple[ToolDefinition, ...]:
@@ -147,3 +150,22 @@ def get_runner() -> Runner:
             if _runner is None:
                 _runner = build_runner()
     return _runner
+
+
+def build_mcp_server(lookup: KnowledgeLookup | None = None):
+    """The public MCP server: `MCP_TOOLS` built from the same factories and lookup as Clio's (AD-29, AD-31)."""
+    lookup = PgvectorLookup() if lookup is None else lookup
+    return mcp.build_server({name: _TOOL_FACTORIES[name](lookup) for name in MCP_TOOLS})
+
+
+_mcp_server = None
+
+
+def get_mcp_server():
+    """The process's MCP server, built on first call; it touches no database until a tool runs."""
+    global _mcp_server
+    if _mcp_server is None:
+        with _lock:
+            if _mcp_server is None:
+                _mcp_server = build_mcp_server()
+    return _mcp_server
