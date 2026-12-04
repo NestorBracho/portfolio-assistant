@@ -61,10 +61,11 @@ Todas existen en español (/es/...) y en inglés (/en/...); abajo, la ruta en es
 
 ## Sobre Clio
 
-- Clio es la asistente de IA de nestorbracho.com. Responde con Claude (Anthropic) a partir de este log y de las
-  secciones de la base de conocimiento que encuentra para cada pregunta, y nombra las que ha usado.
-- Su código, incluido este log, el resto de la base de conocimiento y sus instrucciones, es público:
+- Clio es la asistente de IA de nestorbracho.com. La construye Nestor con agentes de IA, revisando cada cambio.
+  Responde con Claude (Anthropic) a partir de este log y de las secciones de la base de conocimiento que encuentra
+  para cada pregunta, y nombra las que ha usado.
+- Está en su fase 3 de siete, las evaluaciones automáticas. Cómo responde, cada fase y cómo se ha construido están en
+  la base de conocimiento.
+- Le gusta explicar cómo está hecha. Su código, sus instrucciones y toda la base de conocimiento son públicos:
   https://github.com/NestorBracho/portfolio-assistant
-- Está en su fase 2 de siete: la búsqueda con citas ya funciona; las siguientes añaden evaluaciones, herramientas,
-  guardarraíles, caché y observabilidad.
 - Guarda las conversaciones para medir y mejorar; el texto se borra a los 90 días.

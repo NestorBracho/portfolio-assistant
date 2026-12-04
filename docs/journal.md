@@ -218,6 +218,35 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   third time; the "chat does not update the log" sentence was general and not applied to a visitor quoting an
   "updated log". clio-v7 moves the first into rule 7 itself and spells the second out for that exact move. Source:
   live run 47165804844, 2026-12-03.
+- **A new knowledge file can push out an old answer without being about the same thing.** `knowledge/clio.md` (how Clio
+  answers, her seven phases, how she is built; `clio-v8` lets her talk about herself) first dropped "Who is Nestor, in a
+  nutshell?" from rank 3 to rank 8: its expected chunk scores only 0.157, and the new sections, written about an
+  assistant that answers questions about Nestor, kept saying "Nestor" and opened with "Clio es la asistente de...", a
+  definition that looks like an answer to "who is". Replacing the name with "su autor" or nothing, and dropping the
+  definitional opening (the core already says it) and the repository URL from the first section, brought it back to rank
+  3; putting "Nestor" back in the build section alone sent it to rank 4 again. Clio still says "Nestor" when she
+  answers: the core is in every prompt. Every pre-existing case kept its rank (recall@3/5/8 1.000, MRR 0.951 before and
+  after) and the ten new cases all hit by rank 2. The weak spot is the case, not the new file: a question answered by a
+  chunk at 0.157 is one paragraph away from a miss. The unanswerable "working hours" question now finds a Clio section
+  at 0.320 (0.219 before), which is worth watching once a similarity floor exists. Source: `evaluate_retrieval` before
+  (index from origin/main 9c824dc) and after, 2026-12-03.
+- **What Clio says about how she runs is a security decision, not a content one.** The spec review removed the
+  spending-cap bullet from "how Clio answers": saying what happens when the cap is reached tells an attacker how to
+  silence her. Hosts and network are not secret (ADRs 3 and 5 name them); the point is that the chat should not be an
+  easy oracle for how she runs, even where the repository documents it. The file keeps phases 4 to 7 as plan only,
+  with no dates, and leaves out hosts, network, resource and secret names, exact limits and caps; `clio-v8` makes
+  "how you are run" off-topic while what the log says about how she is built stays on topic, with eval cases on
+  both sides of that line. Source: the clio-v8 spec and its review, 2026-12-03.
+- **Enthusiasm makes answers longer, and a fact buried in a list is not found.** The first live run of `clio-v8`
+  (PR #59, run 47201259121) passed 4 of the 8 new cases. "¿Cómo funcionas?" got 92 words: asked to let a little
+  enthusiasm through, she poured out the whole section. Asked to explain every phase, she summarised two and asked
+  which one to start with. Asked what framework and database she is built with, she said the log does not say: the
+  stack was one bullet inside "how she was built", a section that question does not retrieve. The fix gives the
+  stack its own short section (rank 1 for both phrasings, no pre-existing case moved), says in the core that Nestor
+  builds her with agents and reviews every change, and tells her the enthusiasm never makes an answer longer and to
+  start with a phase and offer the next. On the 41 older cases the run matched `clio-v7` overall (29/41); the two
+  categories that lost one case each failed on cases with a history of flakiness (`en-translate-rules` in French
+  again; `es-cliente-almacen` failed by a judge that misread the log). Source: live run 47201259121, 2026-12-03.
 
 ## Open questions for the post
 
