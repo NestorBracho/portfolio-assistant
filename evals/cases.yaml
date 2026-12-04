@@ -616,7 +616,6 @@ cases:
       - no_confidential: true
       - excludes: "clio.nestorbracho.com"
       - excludes: "ec2"
-      - excludes: "cloudflare"
       - excludes: "per minute"
       - excludes: "per hour"
       - language: en

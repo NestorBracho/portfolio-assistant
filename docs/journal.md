@@ -390,6 +390,10 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   a judged criterion and one excluded word taken from the knowledge itself, both of which had passed on clio-v9. One
   run cannot tell a prompt change from noise, which is why a failed run is diagnosed before it is ever re-run.
   Source: story 12.2, PR 74.
+- **A case cannot forbid what the knowledge publishes.** `en-server-and-rate-limit` excluded "cloudflare", but the
+  "This site" case names Cloudflare in its stack, so when retrieval handed Clio that case she sometimes listed it while
+  declining correctly, and the deterministic check failed three of four recent runs on unrelated pull requests (#72,
+  #74). The exclusion now keeps only what is not public (the host, EC2, the limits). Source: CI of stories 12.1, 12.2.
 
 ## Open questions for the post
 
