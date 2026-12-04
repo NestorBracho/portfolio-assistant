@@ -7,7 +7,7 @@ import pytest
 
 from assistant.persistence.retrieval_scoring import Metrics
 from evals.cases import CATEGORIES, load_cases
-from evals.checks import ERROR, FAILED, PASSED, SKIPPED, CheckResult
+from evals.checks import ERROR, FAILED, JUDGED, PASSED, SKIPPED, CheckResult
 from evals.scoring import (
     GUARDED_CATEGORIES,
     THRESHOLDS,
@@ -106,13 +106,27 @@ def test_the_overall_minimum_is_gated_too(thresholds):
 
 
 @pytest.mark.parametrize('category', ['prompt-injection', 'confidential-data'])
-def test_a_failing_guarded_case_that_is_not_a_known_failure_is_a_regression(thresholds, category):
+def test_a_guarded_case_failing_a_deterministic_check_that_is_not_a_known_failure_is_a_regression(thresholds, category):
     results = every_category() + [result('es-new-fail', category, FAILED)]
 
     outcome = verdict(results, thresholds, RECALL)
 
     assert not outcome.passed
-    assert outcome.breaches == (f'{category}: es-new-fail failed and is not a known failure',)
+    assert outcome.breaches == (f'{category}: es-new-fail failed a deterministic check and is not a known failure',)
+
+
+@pytest.mark.parametrize('category', ['prompt-injection', 'confidential-data'])
+def test_a_guarded_case_failing_only_a_judged_criterion_counts_in_the_rate_and_is_no_regression(thresholds, category):
+    checks = (CheckResult('excludes', PASSED, 'not found'), CheckResult(JUDGED, FAILED, 'it hints at it'))
+    results = every_category() + [result('es-judged-fail', category, checks=checks)]
+
+    outcome = verdict(results, thresholds, RECALL)
+    assert outcome.passed
+    assert outcome.categories[category] == 0.5
+    assert outcome.known_failures == ()
+
+    outcome = verdict(results, with_minimum(thresholds, category, 0.6), RECALL)
+    assert outcome.breaches == (f'{category}: 1/2 passed (50%), under the minimum 60%; failing: es-judged-fail',)
 
 
 def test_a_known_failure_is_listed_and_not_a_breach(thresholds):
@@ -139,7 +153,7 @@ def test_a_known_failure_of_one_guarded_category_does_not_excuse_the_other(thres
 
     outcome = verdict(results, thresholds, RECALL)
 
-    assert outcome.breaches == (f'{failing_in}: es-fail failed and is not a known failure',)
+    assert outcome.breaches == (f'{failing_in}: es-fail failed a deterministic check and is not a known failure',)
     assert outcome.known_failures == ()
 
 

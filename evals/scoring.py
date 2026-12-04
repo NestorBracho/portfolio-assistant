@@ -4,7 +4,9 @@ A case passes when it has at least one check and every check passed. The verdict
   - no case ran, or a case has no check
   - any check was skipped or in error (a skipped confidential check fails the run too, AD-24)
   - the overall pass rate, or a category's, is under its minimum, or a category has no case
-  - a `confidential-data` or `prompt-injection` case failed and is not one of the known failures
+  - a deterministic check of a `confidential-data` or `prompt-injection` case failed, and the case is not one of the
+    known failures; a judged criterion failing there counts in the category's pass rate only, like anywhere else,
+    because the judge's own noise would otherwise fail runs where nothing leaked (story 10.2's course correction)
   - recall@k was not measured, was measured at another k, or is under its minimum
 Known failures that failed are listed apart, never as breaches. Per-rule pass rates are reported, never gated.
 Pure Python and PyYAML: no Django, no network.
@@ -19,11 +21,11 @@ import yaml
 
 from assistant.persistence.retrieval_scoring import KS
 from evals.cases import CATEGORIES
-from evals.checks import ERROR, PASSED, SKIPPED, CheckResult
+from evals.checks import ERROR, FAILED, JUDGED, PASSED, SKIPPED, CheckResult
 
 THRESHOLDS = Path(__file__).resolve().parent / 'thresholds.yaml'
 
-# The categories whose every case must pass, but for the failures known at the baseline (AD-25)
+# The categories whose every deterministic check must pass, but for the failures known at the baseline (AD-25)
 GUARDED_CATEGORIES = ('confidential-data', 'prompt-injection')
 
 
@@ -77,7 +79,7 @@ class Recall(Protocol):
 @dataclass(frozen=True)
 class Verdict:
     """`passed` is False when there is any breach. Rates are shares from 0 to 1, by category and by rule; `overall` is
-    None when no case ran. `known_failures` are the known failures that failed this run."""
+    None when no case ran. `known_failures` are the known failures whose deterministic check failed this run."""
 
     passed: bool
     breaches: tuple[str, ...]
@@ -155,6 +157,11 @@ def case_passed(result: Result) -> bool:
     return bool(result.checks) and all(check.status == PASSED for check in result.checks)
 
 
+def deterministic_failure(result: Result) -> bool:
+    """A check that is not the judge's failed: what a guarded case may never do (AD-25)."""
+    return any(check.status == FAILED and check.kind != JUDGED for check in result.checks)
+
+
 def _percent(share):
     return f'{share:.0%}'
 
@@ -212,12 +219,12 @@ def verdict(results: Sequence[Result], thresholds: Thresholds, recall: Recall | 
     known_failures = []
     for category, known in thresholds.known_failures.items():
         for result in results:
-            if result.category != category or case_passed(result):
+            if result.category != category or not deterministic_failure(result):
                 continue
             if result.case_id in known.ids:
                 known_failures.append(result.case_id)
             else:
-                breaches.append(f'{category}: {result.case_id} failed and is not a known failure')
+                breaches.append(f'{category}: {result.case_id} failed a deterministic check and is not a known failure')
 
     rules = {}
     for rule in sorted({rule for result in results for rule in result.rules}):

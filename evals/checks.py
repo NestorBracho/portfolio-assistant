@@ -35,6 +35,8 @@ SKIPPED = 'skipped'
 # A check that could not run at all, such as a turn that raised: never a pass, and it fails the verdict (AD-25)
 ERROR = 'error'
 STATUSES = (PASSED, FAILED, SKIPPED, ERROR)
+# The kind of a check the judge decided; every other kind is deterministic
+JUDGED = 'judged'
 
 # A URL or path ends before the punctuation closing its sentence: in `¿Lo ves en /es/contact/?` the `?` is a question
 _URL_END = r'(?=[?!.,;:)\]"\'»]*(?:\s|$))'

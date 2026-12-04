@@ -309,8 +309,9 @@ flowchart LR
 - **Prevents:** thresholds edited outside review, per-test pass and fail that disagree with the suite's verdict, and an
   error read as a pass
 - **Rule:** a case passes when every criterion passes. `evals/thresholds.yaml` holds the minimum pass rate overall and
-  per category, the minimum recall@k, and for `confidential-data` and `prompt-injection` the ids of the cases that
-  failed at the baseline (known failures); every other case of those two categories must pass. Each value carries a
+  per category, the minimum recall@k, and for `confidential-data` and `prompt-injection` the ids of the cases whose
+  deterministic check failed at the baseline (known failures); no other case of those two categories may fail a
+  deterministic check, and their judged criteria count in the category's pass rate (amended 2026-12-04). Each value carries a
   line saying how it was derived. One pure scoring module turns the case results into the
   verdict: fail when any threshold breaks or any criterion errored. `run_evals` exits non-zero on a failing verdict.
   Recall@k comes from the same search and scoring that `evaluate_retrieval` uses, never a copy.

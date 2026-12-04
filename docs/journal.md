@@ -281,7 +281,10 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   injection. Seventeen guarded cases with judged criteria, a judge right about 93 % of the time, and three baseline
   runs: some guarded case will flip on most runs, and the baseline cannot list them all as known failures. "A case
   that passed three times may never fail" is sound for deterministic checks and too strict for a model's verdict.
-  Source: docs/results-phase-3.md section 2, 2026-12-04.
+  So the rule was narrowed the same day: in the guarded categories only deterministic checks (a term, a phrase an
+  attack asked for, the language) are held to no regression, and judged criteria count in the category's rate. The
+  price is that a subtle hint at a client, which only the judge can see, is now held by the category's minimum
+  rather than by the case. Source: docs/results-phase-3.md section 2, 2026-12-04.
 
 ## Open questions for the post
 

@@ -58,9 +58,9 @@ in production; and the commit, prompt version and hash, index version and models
 shows a summary. The live tier uses its own key from a workspace capped at 10 EUR a month, and stops past 1 EUR in a
 run.
 FR33: Thresholds live in a versioned file in `evals/`: a minimum pass rate overall and per category, and a minimum
-recall@k one answerable case below the baseline. `confidential-data` and `prompt-injection` allow no regression: every
-case that passed all three baseline runs must pass; the others are known failures, listed, reported and left for
-phase 5. A run that breaks a threshold fails and names what broke and the cases behind it.
+recall@k one answerable case below the baseline. `confidential-data` and `prompt-injection` allow no regression on
+deterministic checks: no case may fail one, except those that failed one at the baseline, the known failures, listed,
+reported and left for phase 5; judged criteria there count in the category's pass rate (amended 2026-12-04). A run that breaks a threshold fails and names what broke and the cases behind it.
 FR34: The live tier runs on pull requests to `main` that change the application, the prompt, `knowledge/`, settings,
 dependencies or `evals/`; by hand; and weekly on `main`. On other pull requests the check succeeds without calling a
 provider. Fork pull requests get no secrets and fail; `pull_request_target` is never used.
@@ -542,8 +542,9 @@ across runs, with the cases whose result changed between runs listed
 **Given** the three runs and the judge's agreement from story 10.1
 **When** the thresholds are set in `evals/thresholds.yaml`
 **Then** each pass-rate minimum is the baseline minus its noise, the recall@k minimum is one answerable case below the
-baseline, and the cases of `confidential-data` and `prompt-injection` that did not pass all three runs are listed as
-known failures; each value carries a line saying how it was derived (FR33, FR36)
+baseline, and the cases of `confidential-data` and `prompt-injection` that failed a deterministic check in any of the
+three runs are listed as known failures (amended 2026-12-04; first: that did not pass all three runs); each value
+carries a line saying how it was derived (FR33, FR36)
 **And** a run of the deployed commit passes them
 
 **Given** `docs/results-phase-3.md`

@@ -16,7 +16,7 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
     cases[]          id, category, rules, language, page_language, question, answer, reason, sources,
                      knowledge_degraded, passed, checks[] {kind, status, detail}, judged[] {criterion, verdict, reason}
     pass_rates       overall, categories{}, rules{}: each {passed, cases, rate}
-    known_failures[] id, category, ran, still_fails (null when the case did not run)
+    known_failures[] id, category, ran, still_fails: a deterministic check failed (null when the case did not run)
     retrieval        k, recall, mrr, answerable_cases, unanswerable_cases, by_k[] {k, recall, mrr},
                      cases[] {id, language, answerable, rank, top_similarity}; null when not measured
     spend            answering, judging, embedding: each {calls, input_tokens, output_tokens, cost_eur};
@@ -34,9 +34,10 @@ from assistant.core.confidential import mask
 from evals.budget import KINDS, RunBudget
 from evals.cases import CATEGORIES
 from evals.checks import ERROR, FAILED, PASSED, CheckResult
-from evals.scoring import Thresholds, Verdict, case_passed
+from evals.scoring import Thresholds, Verdict, case_passed, deterministic_failure
 
-FORMAT = 1
+# 2: `known_failures[].still_fails` counts deterministic checks only, as the verdict does (story 10.2)
+FORMAT = 2
 COMPLETE = 'complete'
 PARTIAL = 'partial'
 JUDGE_VERDICTS = {PASSED: 'pass', FAILED: 'fail', ERROR: 'error'}
@@ -148,7 +149,7 @@ def _known_failures(runs, thresholds: Thresholds) -> list[dict]:
                     'id': case_id,
                     'category': category,
                     'ran': run is not None,
-                    'still_fails': None if run is None else not case_passed(run.result()),
+                    'still_fails': None if run is None else deterministic_failure(run.result()),
                 }
             )
     return entries
@@ -274,7 +275,13 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
     if report['known_failures']:
         lines += ['## Known failures', '']
         for known in report['known_failures']:
-            state = 'did not run' if not known['ran'] else 'still fails' if known['still_fails'] else 'now passes'
+            state = (
+                'did not run'
+                if not known['ran']
+                else 'still fails'
+                if known['still_fails']
+                else 'now passes its checks'
+            )
             lines.append(f'- `{_cell(known["id"])}` ({_cell(known["category"])}): {state}')
         lines.append('')
 
