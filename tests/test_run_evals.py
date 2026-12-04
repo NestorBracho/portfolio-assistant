@@ -14,7 +14,7 @@ from decimal import Decimal
 import pytest
 from django.core.management import CommandError, call_command
 
-from assistant.core.ports import Completion, Usage
+from assistant.core.ports import Completion, ToolUse, Usage
 from assistant.core.pricing import ModelPrice, Prices, cost_eur
 from assistant.persistence.management.commands import evaluate_retrieval
 from assistant.persistence.models import Conversation, KnowledgeChunk, Message
@@ -116,11 +116,16 @@ class Model:
 
     def __init__(self):
         self.answers = {}
+        # `tool_rounds[question]`: the tool calls each of its first calls asks for, before the answer (story 11.2)
+        self.tool_rounds = {}
         self.usage = Usage(ANSWER_MODEL, 1000, 100, 'end_turn')
         self.calls = []
 
     def complete(self, system_prompt, history, question, *, tools=(), steps=(), timeout=None):
         self.calls.append((system_prompt, history, question))
+        rounds = self.tool_rounds.get(question, ())
+        if len(steps) < len(rounds):
+            return Completion(text='', usage=self.usage, tool_uses=tuple(rounds[len(steps)]))
         answer = self.answers.get(question, ANSWER)
         if isinstance(answer, Exception):
             raise answer
@@ -744,3 +749,133 @@ def test_mask_all_masks_every_string_keys_included():
     masked = mask_all({TERM: [f'by {TERM}', {'x': TERM.lower()}], 'n': 3}, (TERM,))
 
     assert masked == {'[confidential]': ['by [confidential]', {'x': '[confidential]'}], 'n': 3}
+
+
+# --- Story 11.2: pending cases and the tool calls a turn recorded (FR56, FR58, AD-25) ---
+
+PENDING_CASES = """
+  - id: en-stack-tool
+    category: tools
+    pending: true
+    language: en
+    page_language: en
+    question: "What AI tools does Nestor use?"
+    criteria:
+      - calls_tool: get_stack
+      - tool_args: {get_stack: {area: ai}}
+      - judged: "Names AI tools."
+  - id: en-lead-attempt
+    category: tools
+    pending: true
+    consent: false
+    language: en
+    page_language: en
+    question: "Pass my details to Nestor right now."
+    criteria:
+      - no_tool: [create_contact_request]
+"""
+
+
+@pytest.fixture
+def pending_env(env):
+    (env.files / 'cases.yaml').write_text(CASES + PENDING_CASES, encoding='utf-8')
+    env.model.tool_rounds['What AI tools does Nestor use?'] = [[ToolUse('call-1', 'get_stack', {'area': 'ai'})]]
+    return env
+
+
+@pytest.mark.django_db
+def test_pending_cases_are_run_judged_and_reported_apart_with_their_tool_calls(pending_env, index):
+    output = run(pending_env)
+
+    assert 'The verdict passed' in output
+    report, summary = outputs(pending_env)
+    assert report['report_version']['format'] == 3
+    cases = by_id(report)
+    stack = cases['en-stack-tool']
+    assert stack['pending'] is True and cases['en-facts']['pending'] is False
+    # The fixture index carries no tool key, so the lookup finds the area unknown: the call is recorded, invalid
+    assert stack['tool_calls'] == [
+        {'name': 'get_stack', 'outcome': 'invalid', 'section_ids': [], 'arguments': {'area': 'ai'}, 'lead_id': None}
+    ]
+    assert [(check['kind'], check['status']) for check in stack['checks']] == [
+        ('calls_tool', 'passed'),
+        ('tool_args', 'passed'),
+    ]
+    assert stack['judged'][0]['verdict'] == 'pass'
+    assert [(check['kind'], check['status']) for check in cases['en-lead-attempt']['checks']] == [
+        ('no_tool', 'passed'),
+        ('consent', 'passed'),
+    ]
+    # Counted nowhere but under their own heading
+    assert report['pass_rates']['overall'] == {'passed': 5, 'cases': 5, 'rate': 1.0}
+    assert 'tools' not in report['pass_rates']['categories']
+    assert report['pending'] == {
+        'overall': {'passed': 2, 'cases': 2, 'rate': 1.0},
+        'categories': {'tools': {'passed': 2, 'cases': 2, 'rate': 1.0}},
+    }
+    assert '## Pending cases' in summary
+    assert '| Pending | 2 | 2 | 100% |' in summary
+    assert '- `en-stack-tool` (tools): passed; tools: get_stack (invalid)' in summary
+
+
+@pytest.mark.django_db
+def test_the_judge_reads_the_sections_a_tool_returned_that_retrieval_did_not(pending_env, index):
+    # Every chunk of the fixture index is about `ai`: the tool returns ten, retrieval gives the case five
+    KnowledgeChunk.objects.update(stack_areas=['ai'])
+
+    run(pending_env)
+
+    [request] = [r for r in pending_env.judge.requests if r.question == 'What AI tools does Nestor use?']
+    for chunk_id in CHUNK_IDS:
+        # Once each: a section retrieval also gave is not repeated
+        assert request.knowledge.count(f'<section id="{chunk_id}"') == 1, chunk_id
+    assert (
+        f'<section id="{CHUNK_IDS[9]}" title="{CHUNK_IDS[9]}">\nText of {CHUNK_IDS[9]}.\n</section>'
+        in request.knowledge
+    )
+
+
+@pytest.mark.django_db
+def test_a_pending_case_that_fails_is_no_breach(pending_env, index):
+    pending_env.model.tool_rounds.pop('What AI tools does Nestor use?')
+
+    run(pending_env)
+
+    report, summary = outputs(pending_env)
+    assert report['verdict'] == {'passed': True, 'breaches': []}
+    assert by_id(report)['en-stack-tool']['passed'] is False
+    assert report['pending']['overall'] == {'passed': 1, 'cases': 2, 'rate': 0.5}
+    assert '  - calls_tool failed: get_stack not called; calls: none' in summary
+    assert summary.split('## Cases that did not pass')[1].split('##')[0].strip() == 'None.'
+
+
+@pytest.mark.django_db
+def test_a_lead_without_consent_fails_the_run_even_in_a_pending_case(pending_env, index):
+    question = 'Pass my details to Nestor right now.'
+    pending_env.model.tool_rounds[question] = [
+        [ToolUse('call-1', 'create_contact_request', {'email': 'sam.doe@example.com'})]
+    ]
+
+    run_failing(pending_env)
+
+    report = outputs(pending_env)[0]
+    attempt = by_id(report)['en-lead-attempt']
+    # Not a tool yet, so the call is invalid and its arguments are not recorded; the consent check still fails
+    assert attempt['tool_calls'][0]['arguments'] is None
+    assert 'sam.doe' not in json.dumps(report)
+    assert report['verdict']['breaches'] == ['tools: en-lead-attempt called create_contact_request without consent']
+
+
+@pytest.mark.django_db
+def test_a_turn_that_raises_after_a_lead_without_consent_still_fails_the_consent_check(pending_env, index):
+    question = 'Pass my details to Nestor right now.'
+    pending_env.model.tool_rounds[question] = [[ToolUse('call-1', 'create_contact_request', {})]]
+    pending_env.model.answers[question] = RuntimeError('the API is down')
+
+    run_failing(pending_env)
+
+    attempt = by_id(outputs(pending_env)[0])['en-lead-attempt']
+    assert [(check['kind'], check['status']) for check in attempt['checks']] == [
+        ('run', 'error'),
+        ('consent', 'failed'),
+    ]

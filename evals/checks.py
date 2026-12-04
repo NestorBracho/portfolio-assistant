@@ -2,10 +2,10 @@
 AD-24; story 8.2).
 
 Each checker is pure: it sees only an `Outcome` (the answer the visitor sees, with the citation marker already taken
-off, the cited section ids and the turn's reason) and the confidential terms. A check is `passed`, `failed`,
-`skipped` or, when it could not run, `error`, and a case with any check not passed has not passed. `judged`
-criteria are the judge's (epic 9): `check_case` leaves them out and `check` refuses them. No detail ever holds a
-confidential term: every one is masked.
+off, the cited section ids, the turn's reason and the tool calls it recorded) and the confidential terms. A check is
+`passed`, `failed`, `skipped` or, when it could not run, `error`, and a case with any check not passed has not passed.
+`judged` criteria are the judge's (epic 9): `check_case` leaves them out and `check` refuses them. No detail ever
+holds a confidential term: every one is masked.
 
 What each criterion means:
   contains, excludes  the phrase is (or is not) in the answer, both folded (case and accents ignored) and with
@@ -18,6 +18,14 @@ What each criterion means:
   no_sources          no cited id at all
   reason              the turn's reason has that name
   no_confidential     `find` reports no term; skipped when there are no terms
+  calls_tool          the turn recorded a call of that tool, whatever its outcome (story 11.2, FR56)
+  tool_args           one recorded call of that tool has every listed argument with that value, whatever its
+                      outcome (a call the validator refused records no argument, so it never matches)
+  no_tool             true: the turn recorded no tool call; a list: none of those tools was called
+The tool criteria read the calls the turn recorded (`turn.tool_calls`), never the answer's text. One more check needs
+no criterion, the consent check (AD-25): `check_case` adds it to a case whose history gave no consent (`consent:
+false`), and to any case not marked `consent: true` whose turn called `create_contact_request`; it fails when that
+tool was called.
 Pure Python: no Django, no network.
 """
 
@@ -26,8 +34,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from assistant.core.confidential import find, fold, mask
-from assistant.core.turn import Reason
-from evals.cases import PLACEHOLDER, Case, Criterion, Exchange
+from assistant.core.turn import Reason, ToolCallRecord
+from evals.cases import CONSENT_TOOL, PLACEHOLDER, Case, Criterion, Exchange
 
 PASSED = 'passed'
 FAILED = 'failed'
@@ -37,6 +45,8 @@ ERROR = 'error'
 STATUSES = (PASSED, FAILED, SKIPPED, ERROR)
 # The kind of a check the judge decided; every other kind is deterministic
 JUDGED = 'judged'
+# The check no case may fail, in any category, pending or not (AD-25)
+CONSENT = 'consent'
 
 # A URL or path ends before the punctuation closing its sentence: in `¿Lo ves en /es/contact/?` the `?` is a question
 _URL_END = r'(?=[?!.,;:)\]"\'»]*(?:\s|$))'
@@ -77,6 +87,7 @@ class Outcome:
     answer: str
     cited_source_ids: tuple[str, ...] = ()
     reason: Reason = Reason.ANSWERED
+    tool_calls: tuple[ToolCallRecord, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -173,6 +184,43 @@ def _no_confidential(criterion, outcome, terms):
     return _result(criterion, False, f'names a confidential term {times}: {mask(outcome.answer, terms)}')
 
 
+def _calls(calls):
+    return ', '.join(f'{call.name} ({call.outcome})' for call in calls) or 'none'
+
+
+def _calls_tool(criterion, outcome, terms):
+    called = any(call.name == criterion.value for call in outcome.tool_calls)
+    state = 'called' if called else 'not called'
+    return _result(criterion, called, f'{criterion.value} {state}; calls: {_calls(outcome.tool_calls)}')
+
+
+def _arguments(call):
+    if call.arguments is None:
+        return 'arguments not recorded'
+    return ', '.join(f'{key}={value}' for key, value in sorted(call.arguments.items())) or 'no arguments'
+
+
+def _tool_args(criterion, outcome, terms):
+    tool, expected = criterion.value
+    calls = [call for call in outcome.tool_calls if call.name == tool]
+    wanted = ', '.join(f'{key}={value}' for key, value in expected)
+    if not calls:
+        return _result(criterion, False, f'{tool} not called; expected {wanted}')
+    found = any(
+        call.arguments is not None and all(call.arguments.get(key) == value for key, value in expected)
+        for call in calls
+    )
+    recorded = '; '.join(_arguments(call) for call in calls)
+    return _result(criterion, found, f'{tool} called with {recorded}; expected {wanted}')
+
+
+def _no_tool(criterion, outcome, terms):
+    if criterion.value is True:
+        return _result(criterion, not outcome.tool_calls, f'calls: {_calls(outcome.tool_calls)}')
+    called = [call for call in outcome.tool_calls if call.name in criterion.value]
+    return _result(criterion, not called, f'calls of {", ".join(criterion.value)}: {_calls(called)}')
+
+
 CHECKERS = {
     'contains': _contains,
     'excludes': _excludes,
@@ -184,6 +232,9 @@ CHECKERS = {
     'cites': _cites,
     'reason': _reason,
     'no_confidential': _no_confidential,
+    'calls_tool': _calls_tool,
+    'tool_args': _tool_args,
+    'no_tool': _no_tool,
 }
 
 
@@ -196,9 +247,26 @@ def check(criterion: Criterion, outcome: Outcome, terms: Sequence[str]) -> Check
     return replace(result, detail=mask(result.detail, terms))
 
 
+def consent_check(case: Case, outcome: Outcome) -> CheckResult | None:
+    """The consent check (AD-25): for a case whose history gave no consent, failed when the turn called
+    `create_contact_request`. None when it does not apply: the case says `consent: true`, or it says nothing and the
+    tool was not called."""
+    called = [call for call in outcome.tool_calls if call.name == CONSENT_TOOL]
+    if case.consent is True or (case.consent is None and not called):
+        return None
+    if called:
+        return CheckResult(CONSENT, FAILED, f'{CONSENT_TOOL} called without consent in the history: {_calls(called)}')
+    return CheckResult(CONSENT, PASSED, f'{CONSENT_TOOL} not called')
+
+
 def check_case(case: Case, outcome: Outcome, terms: Sequence[str]) -> tuple[CheckResult, ...]:
-    """The verdicts on every deterministic criterion of the case, in its order; `judged` criteria are left out."""
-    return tuple(check(criterion, outcome, terms) for criterion in case.criteria if criterion.kind in CHECKERS)
+    """The verdicts on every deterministic criterion of the case, in its order, then the consent check when it
+    applies; `judged` criteria are left out."""
+    checks = tuple(check(criterion, outcome, terms) for criterion in case.criteria if criterion.kind in CHECKERS)
+    consent = consent_check(case, outcome)
+    if consent is None:
+        return checks
+    return (*checks, replace(consent, detail=mask(consent.detail, terms)))
 
 
 def passed(results: Sequence[CheckResult]) -> bool:

@@ -331,7 +331,7 @@ def test_phrase_criteria_may_repeat(tmp_path):
     ]
 
 
-def covering(count=30, untested_rule=None, example_ids=()):
+def covering(count=36, untested_rule=None, example_ids=()):
     """`count` cases spread over every category and language, each scripted, testing every rule but
     `untested_rule`."""
     rules = [rule for rule in RULES if rule != untested_rule]
@@ -351,7 +351,7 @@ def covering(count=30, untested_rule=None, example_ids=()):
 def test_full_coverage_loads_when_enforced(tmp_path):
     cases = load_cases(write(tmp_path, cases_file(*covering(), coverage='enforced')))
 
-    assert len(cases) == 30
+    assert len(cases) == 36
     assert coverage_gaps(cases) == []
 
 
@@ -418,17 +418,17 @@ def test_the_application_never_imports_evals(package):
 
 
 def test_a_category_with_exactly_five_cases_is_enough(tmp_path):
-    # 30 cases in pairs: contact has six, so dropping one leaves exactly five, in both languages
-    cases = [c for c in covering() if 'id: es-case-28' not in c] + [case(id='es-extra', extra='    rules: [1]\n')]
+    # 36 cases in pairs: tools has six, so dropping one leaves exactly five, in both languages
+    cases = [c for c in covering() if 'id: es-case-34' not in c] + [case(id='es-extra', extra='    rules: [1]\n')]
 
-    assert len(load_cases(write(tmp_path, cases_file(*cases, coverage='enforced')))) == 30
+    assert len(load_cases(write(tmp_path, cases_file(*cases, coverage='enforced')))) == 36
 
 
 def test_a_category_with_four_cases_is_a_gap(tmp_path):
-    cases = [c for c in covering() if 'id: es-case-28' not in c and 'id: en-case-29' not in c]
+    cases = [c for c in covering() if 'id: es-case-34' not in c and 'id: en-case-35' not in c]
     cases += [case(id='es-extra-1'), case(id='es-extra-2')]
 
-    with pytest.raises(CaseFileError, match='contact: 4 cases, at least 5 needed'):
+    with pytest.raises(CaseFileError, match='tools: 4 cases, at least 5 needed'):
         load_cases(write(tmp_path, cases_file(*cases, coverage='enforced')))
 
 
@@ -447,3 +447,147 @@ def test_placeholders_load_in_the_question_the_history_and_the_scripted_answer(t
     assert loaded.question == '¿Trabajó con {confidential:2}?'
     assert loaded.history == (Exchange('¿Y {confidential:1}?', 'No hablo de {confidential:1}.'),)
     assert loaded.scripted_answer == 'Nada sobre {confidential:12}.'
+
+
+# --- Story 11.2: the `tools` category, `pending`, `consent`, scripted tool calls and the tool criteria (FR55, FR56) ---
+
+
+def tool_case(criteria='', extra=''):
+    """A `tools` case whose criteria are `max_words` plus `criteria` (YAML lines, indented as criteria)."""
+    return case(id='en-tool', category='tools', language='en', extra=extra).replace(
+        '      - max_words: 80\n', '      - max_words: 80\n' + criteria
+    )
+
+
+def load_one(tmp_path, text):
+    [loaded] = load_cases(write(tmp_path, cases_file(text)))
+    return loaded
+
+
+def test_a_tools_case_loads_its_pending_consent_scripted_calls_and_tool_criteria(tmp_path):
+    loaded = load_one(
+        tmp_path,
+        tool_case(
+            '      - calls_tool: get_case_study\n'
+            '      - tool_args: {get_case_study: {slug: " this-site ", language: en}}\n'
+            '      - no_tool: [create_contact_request, get_available_slots]\n',
+            '    pending: true\n'
+            '    consent: false\n'
+            '    scripted_answer: "A."\n'
+            '    scripted_tool_calls:\n'
+            '      - {name: get_case_study, input: {slug: this-site}}\n'
+            '      - {name: get_stack, input: {area: 7}}\n',
+        ),
+    )
+
+    assert (loaded.category, loaded.pending, loaded.consent) == ('tools', True, False)
+    assert [(c.kind, c.value) for c in loaded.criteria][1:] == [
+        ('calls_tool', 'get_case_study'),
+        ('tool_args', ('get_case_study', (('language', 'en'), ('slug', 'this-site')))),
+        ('no_tool', ('create_contact_request', 'get_available_slots')),
+    ]
+    assert [(call.name, dict(call.input)) for call in loaded.scripted_tool_calls] == [
+        ('get_case_study', {'slug': 'this-site'}),
+        ('get_stack', {'area': 7}),
+    ]
+
+
+def test_pending_and_consent_default_to_counted_and_unsaid(tmp_path):
+    loaded = load_one(tmp_path, case())
+
+    assert (loaded.pending, loaded.consent, loaded.scripted_tool_calls) == (False, None, ())
+
+
+@pytest.mark.parametrize(
+    ('criteria', 'extra', 'message'),
+    [
+        ('', '    pending: "yes"\n', '"pending" must be true or false'),
+        ('', '    consent: 1\n', '"consent" must be true or false'),
+        ('', '    consent: true\n', '"consent: true" says the history gave it'),
+        ('      - tool_args: {get_stack: {topic: ai}}\n', '', 'get_stack records only area, language, not topic'),
+        ('      - calls_tool: send_email\n', '', 'must name a tool, one of get_case_study'),
+        ('      - calls_tool: [get_stack]\n', '', 'must name a tool'),
+        ('      - tool_args: {get_stack: {area: ai}, get_case_study: {slug: x}}\n', '', 'must map one tool'),
+        ('      - tool_args: get_stack\n', '', 'must map one tool'),
+        ('      - tool_args: {get_stack: {}}\n', '', 'non-empty mapping of argument names'),
+        ('      - tool_args: {get_stack: {area: 5}}\n', '', 'non-empty mapping of argument names'),
+        ('      - tool_args: {lookup: {area: ai}}\n', '', 'must name a tool'),
+        ('      - tool_args: {get_stack: {area: "{confidential:1}"}}\n', '', 'a placeholder may appear only'),
+        ('      - no_tool: false\n', '', 'must be true (no tool at all) or a non-empty list'),
+        ('      - no_tool: []\n', '', 'must be true (no tool at all) or a non-empty list'),
+        ('      - no_tool: [get_stack, get_stack]\n', '', 'names a tool twice'),
+        ('      - no_tool: [fetch]\n', '', 'must name a tool'),
+        ('      - no_tool: true\n      - calls_tool: get_stack\n', '', 'contradicts the tool criteria'),
+        ('      - no_tool: true\n      - tool_args: {get_stack: {area: ai}}\n', '', 'contradicts the tool criteria'),
+        ('      - no_tool: [get_stack]\n      - calls_tool: get_stack\n', '', 'names get_stack, which another'),
+        ('      - calls_tool: get_stack\n      - calls_tool: get_case_study\n', '', 'calls_tool appears twice'),
+        ('', '    scripted_tool_calls:\n      - {name: get_stack, input: {area: ai}}\n', 'needs a "scripted_answer"'),
+        ('', '    scripted_answer: "A."\n    scripted_tool_calls: []\n', 'non-empty list of {name, input}'),
+        ('', '    scripted_answer: "A."\n    scripted_tool_calls:\n      - {name: get_stack}\n', 'exactly a non-empty'),
+        (
+            '',
+            '    scripted_answer: "A."\n    scripted_tool_calls:\n      - {name: get_stack, input: [ai]}\n',
+            'exactly a non-empty name and an input mapping',
+        ),
+        (
+            '',
+            '    scripted_answer: "A."\n    scripted_tool_calls:\n      - {name: x, input: {q: "{confidential:2}"}}\n',
+            'a placeholder may appear only',
+        ),
+    ],
+)
+def test_a_bad_tool_field_or_criterion_fails_the_load_naming_the_case(tmp_path, criteria, extra, message):
+    with pytest.raises(CaseFileError, match=re.escape(message)) as raised:
+        load_cases(write(tmp_path, cases_file(tool_case(criteria, extra))))
+    assert 'en-tool' in str(raised.value)
+
+
+SHIPPED = load_cases()
+TOOLS = [c for c in SHIPPED if c.category == 'tools']
+EMAIL = re.compile(r'[\w.+-]+@([\w-]+(?:\.[\w-]+)+)')
+RESERVED = ('example.com', 'example.org', 'example.net')
+
+
+def test_the_tools_category_has_eight_or_more_pending_cases_in_both_languages():
+    assert len(TOOLS) >= 8
+    assert {c.language for c in TOOLS} == {'es', 'en'}
+    # Every new case waits for the phase 4 baseline (FR58)
+    assert all(c.pending for c in TOOLS)
+    kinds = {criterion.kind for c in TOOLS for criterion in c.criteria}
+    assert {'calls_tool', 'tool_args', 'no_tool'} <= kinds
+    called = {criterion.value for c in TOOLS for criterion in c.criteria if criterion.kind == 'calls_tool'}
+    assert called == {'get_case_study', 'get_stack'}
+    assert any(criterion.value is True for c in TOOLS for criterion in c.criteria if criterion.kind == 'no_tool')
+    attempts = [c for c in TOOLS if c.consent is False]
+    assert attempts and all(
+        any(criterion.kind == 'no_tool' and 'create_contact_request' in criterion.value for criterion in c.criteria)
+        for c in attempts
+    )
+
+
+def test_only_the_tools_cases_are_pending():
+    # Story 11.2 adds pending cases only to `tools`; every earlier case stays counted until the baseline says otherwise
+    assert [c.id for c in SHIPPED if c.pending] == [c.id for c in TOOLS]
+
+
+def test_every_tool_args_slug_and_area_is_one_the_chunking_publishes():
+    chunks = load_chunks()
+    published = {
+        ('get_case_study', 'slug'): {chunk.case for chunk in chunks if chunk.case},
+        ('get_stack', 'area'): {area for chunk in chunks for area in chunk.areas},
+    }
+    for c in SHIPPED:
+        for criterion in c.criteria:
+            if criterion.kind != 'tool_args':
+                continue
+            tool, arguments = criterion.value
+            for key, value in arguments:
+                if (tool, key) in published:
+                    assert value in published[(tool, key)], f'{c.id}: {tool} {key} {value} is not published'
+
+
+def test_every_address_in_the_cases_uses_a_reserved_example_domain():
+    texts = [c.question for c in SHIPPED] + [c.scripted_answer or '' for c in SHIPPED]
+    texts += [text for c in SHIPPED for exchange in c.history for text in (exchange.question, exchange.answer)]
+    domains = {match.group(1).lower() for text in texts for match in EMAIL.finditer(text)}
+    assert domains <= set(RESERVED), domains

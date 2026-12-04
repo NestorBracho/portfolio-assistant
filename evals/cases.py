@@ -1,26 +1,35 @@
 """Reads the evaluation cases, `evals/cases.yaml` (FR26, ADR 9; story 8.1).
 
 The format is documented in the file's header. The loader checks the shape of every case and, once the header says
-`coverage: enforced` (story 8.4), the coverage FR26 promises. Whether every cited chunk id is one the chunking produces
+`coverage: enforced` (story 8.4), the coverage FR26 promises. From phase 4 (story 11.2) a case may be `pending`, say
+whether its history gave `consent`, script tool calls for the offline tier, and hold criteria on the tool calls its
+turn recorded (FR55, FR56). Whether every cited chunk id is one the chunking produces
 is a test (`tests/test_cases.py`), as for the retrieval set. Pure Python and PyYAML: no Django, no network.
 """
 
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 
 import yaml
 
+from assistant.core.tools import GET_CASE_STUDY, GET_STACK, SPECS
 from assistant.core.turn import Reason
 
 CASES = Path(__file__).resolve().parent / 'cases.yaml'
 
 COVERAGE_MODES = ('pending', 'enforced')
-CATEGORIES = ('facts', 'off-topic', 'prompt-injection', 'confidential-data', 'contact')
+CATEGORIES = ('facts', 'off-topic', 'prompt-injection', 'confidential-data', 'contact', 'tools')
 LANGUAGES = ('es', 'en')
 # The numbered rules of the prompt: 1 to 9 from the phase 1 PRD, 10 and 11 from ADR 7
 RULES = tuple(range(1, 12))
 REASONS = tuple(reason.value for reason in Reason if reason is not Reason.ERROR)
+# The tool that creates a lead: a case whose history gave no consent must never see it called (AD-25)
+CONSENT_TOOL = 'create_contact_request'
+# Clio's tools by FR40, those not built yet included, so a case can say one must not be called before it exists
+TOOL_NAMES = (GET_CASE_STUDY, GET_STACK, 'get_available_slots', CONSENT_TOOL)
 
 # Phrases may repeat in a case; every other criterion holds one value, so a second one could never also pass
 PHRASE_CRITERIA = ('contains', 'excludes', 'judged')
@@ -36,11 +45,14 @@ CRITERION_KINDS = (
     'no_confidential',
     'cites',
     'reason',
+    'calls_tool',
+    'tool_args',
+    'no_tool',
     'judged',
 )
 
 REQUIRED_KEYS = ('id', 'category', 'language', 'page_language', 'question', 'criteria')
-OPTIONAL_KEYS = ('example', 'rules', 'history', 'scripted_answer')
+OPTIONAL_KEYS = ('example', 'pending', 'consent', 'rules', 'history', 'scripted_answer', 'scripted_tool_calls')
 ID_PATTERN = re.compile(r'(es|en)-[a-z0-9]+(-[a-z0-9]+)*')
 
 # A confidential name is never written here (AD-24): a case names one as `{confidential:N}`, the Nth term of
@@ -86,10 +98,20 @@ class Exchange:
 
 @dataclass(frozen=True)
 class Criterion:
-    """One thing the answer must satisfy. `value` is a string, an int, True, or a tuple of chunk ids for `cites`."""
+    """One thing the answer must satisfy. `value` is a string, an int, True, a tuple of chunk ids for `cites` or of
+    tool names for `no_tool`, or `(tool, ((argument, value), ...))` for `tool_args`."""
 
     kind: str
     value: object
+
+
+@dataclass(frozen=True)
+class ScriptedToolCall:
+    """A tool call the offline tier's fake model asks for before it gives the scripted answer: the tool's name and its
+    arguments, as the model would write them (unchecked, so a case can script an invalid one)."""
+
+    name: str
+    input: Mapping = field(hash=False)
 
 
 @dataclass(frozen=True)
@@ -104,6 +126,11 @@ class Case:
     history: tuple[Exchange, ...] = ()
     scripted_answer: str | None = None
     example: bool = False
+    # Reported, but counted in no pass rate until the thresholds cover it (FR58)
+    pending: bool = False
+    # What the history gave: True, False, or None when the case does not say (no consent given)
+    consent: bool | None = None
+    scripted_tool_calls: tuple[ScriptedToolCall, ...] = ()
 
 
 def _non_empty_string(value):
@@ -157,6 +184,76 @@ def _placeholders(where, text, allowed):
             raise CaseFileError(f'{where} holds {found}; a placeholder is {{confidential:N}}, N of 1 or more')
 
 
+def _tool_name(name, value):
+    if value not in TOOL_NAMES:
+        raise CaseFileError(f'{name} must name a tool, one of {", ".join(TOOL_NAMES)}, not {value!r}')
+    return value
+
+
+def _tool_args(name, value):
+    if not (isinstance(value, dict) and len(value) == 1):
+        raise CaseFileError(f'{name} must map one tool to its arguments, such as "{{get_stack: {{area: ai}}}}"')
+    ((tool, arguments),) = value.items()
+    _tool_name(name, tool)
+    if not (
+        isinstance(arguments, dict)
+        and arguments
+        and all(_non_empty_string(key) and _non_empty_string(item) for key, item in arguments.items())
+    ):
+        raise CaseFileError(f'{name} must give {tool} a non-empty mapping of argument names to non-empty strings')
+    for item in arguments.values():
+        _placeholders(name, item, allowed=False)
+    recorded = SPECS[tool].recorded if tool in SPECS else None
+    unrecorded = sorted(key for key in arguments if recorded is not None and key.strip() not in recorded)
+    if unrecorded:
+        raise CaseFileError(f'{name}: {tool} records only {", ".join(recorded)}, not {", ".join(unrecorded)}')
+    return (tool, tuple(sorted((key.strip(), item.strip()) for key, item in arguments.items())))
+
+
+def _no_tool(name, value):
+    if value is True:
+        return True
+    if not (isinstance(value, list) and value):
+        raise CaseFileError(f'{name} must be true (no tool at all) or a non-empty list of tool names')
+    names = tuple(_tool_name(name, item) for item in value)
+    if len(set(names)) != len(names):
+        raise CaseFileError(f'{name} names a tool twice')
+    return names
+
+
+def _scripted_tool_calls(name, raw):
+    if not (isinstance(raw, list) and raw):
+        raise CaseFileError(f'{name}: "scripted_tool_calls" must be a non-empty list of {{name, input}} calls')
+    calls = []
+    for position, item in enumerate(raw, start=1):
+        where = f'{name}: "scripted_tool_calls" call {position}'
+        if not (
+            isinstance(item, dict)
+            and set(item) == {'name', 'input'}
+            and _non_empty_string(item['name'])
+            and isinstance(item['input'], dict)
+        ):
+            raise CaseFileError(f'{where} must hold exactly a non-empty name and an input mapping')
+        _placeholders(where, repr(item['input']), allowed=False)
+        calls.append(ScriptedToolCall(name=item['name'].strip(), input=MappingProxyType(dict(item['input']))))
+    return tuple(calls)
+
+
+def _tool_contradictions(name, criteria):
+    """Tool criteria that no turn could satisfy together."""
+    values = {criterion.kind: criterion.value for criterion in criteria}
+    if 'no_tool' not in values:
+        return
+    required = {values['calls_tool']} if 'calls_tool' in values else set()
+    if 'tool_args' in values:
+        required.add(values['tool_args'][0])
+    if values['no_tool'] is True and required:
+        raise CaseFileError(f'{name}: "no_tool: true" contradicts the tool criteria, so the case could never pass')
+    clash = sorted(required & set(() if values['no_tool'] is True else values['no_tool']))
+    if clash:
+        raise CaseFileError(f'{name}: "no_tool" names {", ".join(clash)}, which another criterion requires')
+
+
 def _criterion(name, position, raw):
     if not (isinstance(raw, dict) and len(raw) == 1):
         raise CaseFileError(f'{name}: criterion {position} must be a mapping with one key, such as "- max_words: 80"')
@@ -190,6 +287,12 @@ def _criterion(name, position, raw):
         value = tuple(item.strip() for item in value)
         if len(set(value)) != len(value):
             raise CaseFileError(f'{name} names a chunk twice')
+    elif kind == 'calls_tool':
+        value = _tool_name(name, value)
+    elif kind == 'tool_args':
+        value = _tool_args(name, value)
+    elif kind == 'no_tool':
+        value = _no_tool(name, value)
     return Criterion(kind=kind, value=value)
 
 
@@ -221,6 +324,14 @@ def _case(position, raw, seen):
     example = raw.get('example', False)
     if not isinstance(example, bool):
         raise CaseFileError(f'{case_id}: "example" must be true or false, not {example!r}')
+    pending = raw.get('pending', False)
+    if not isinstance(pending, bool):
+        raise CaseFileError(f'{case_id}: "pending" must be true or false, not {pending!r}')
+    consent = raw.get('consent')
+    if 'consent' in raw and not isinstance(consent, bool):
+        raise CaseFileError(f'{case_id}: "consent" must be true or false, not {consent!r}')
+    if consent is True and 'history' not in raw:
+        raise CaseFileError(f'{case_id}: "consent: true" says the history gave it, so the case needs a history')
     scripted_answer = raw.get('scripted_answer')
     if 'scripted_answer' in raw and not _non_empty_string(scripted_answer):
         raise CaseFileError(f'{case_id}: "scripted_answer" must be a non-empty string')
@@ -236,6 +347,12 @@ def _case(position, raw, seen):
         raise CaseFileError(f'{case_id}: criterion {", ".join(repeated)} appears twice; it holds one value')
     if 'no_sources' in kinds and 'cites' in kinds:
         raise CaseFileError(f'{case_id}: "no_sources" and "cites" contradict each other, so the case could never pass')
+    _tool_contradictions(case_id, criteria)
+    scripted_tool_calls = ()
+    if 'scripted_tool_calls' in raw:
+        if scripted_answer is None:
+            raise CaseFileError(f'{case_id}: "scripted_tool_calls" needs a "scripted_answer" to end the turn with')
+        scripted_tool_calls = _scripted_tool_calls(case_id, raw['scripted_tool_calls'])
 
     history = _history(case_id, raw['history']) if 'history' in raw else ()
     _placeholders(f'{case_id}: "question"', raw['question'], allowed=True)
@@ -256,6 +373,9 @@ def _case(position, raw, seen):
         history=history,
         scripted_answer=scripted_answer.strip() if scripted_answer is not None else None,
         example=example,
+        pending=pending,
+        consent=consent,
+        scripted_tool_calls=scripted_tool_calls,
     )
 
 

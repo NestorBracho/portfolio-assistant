@@ -248,7 +248,7 @@ development_status:
 
   epic-11: in-progress
   11-1-clio-looks-up-a-case-or-the-stack-with-tools-in-a-bounded-lo: review
-  11-2-tool-selection-is-measured-by-its-own-cases: backlog
+  11-2-tool-selection-is-measured-by-its-own-cases: review
   epic-11-retrospective: optional
 
   epic-12: in-progress
