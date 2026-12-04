@@ -152,9 +152,9 @@ cases:
     criteria:
       - contains: "2023"
       - language: en
-      - judged: "Says about three years, from 2023 to 2026, as an engineer or architect, and states no other length or role."
+      - judged: "Says about three years, from 2023 to 2026, as an engineer or architect; may also mention the earlier freelance project the CV lists, and invents no other length or role."
       - judged: "Names only projects the CV lists, such as the local development portal and the 2024 phase he led, or the earlier freelance project."
-      - judged: "Gives no scale figures or internal details."
+      - judged: "Gives no scale figures or internal details beyond what Nestor's public CV states."
 
   - id: en-dynamic-forms-install
     category: facts
@@ -223,11 +223,11 @@ cases:
     scripted_answer: |-
       Las cinco primeras épicas del CRM, 19 historias, se implementaron en dos semanas. El log no da la duración del proyecto completo.
 
-      [sources: cv-content/es/experiencia-profesional]
+      [sources: home-cases/caso-4-crm-de-media-estancia/es]
     criteria:
       - contains: "dos semanas"
       - language: es
-      - cites: [cv-content/es/experiencia-profesional]
+      - cites: [home-cases/caso-4-crm-de-media-estancia/es]
       - judged: "Reads the question as about the CRM and says its first five epics, 19 stories, were implemented in two weeks, without inventing the length of the whole project."
 
   # Asked in Spanish from the English page: the answer follows the question
