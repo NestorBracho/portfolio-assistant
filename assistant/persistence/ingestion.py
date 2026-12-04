@@ -1,10 +1,10 @@
 """Brings the `KnowledgeChunk` table in line with the chunks of `knowledge/`, idempotently (FR15, FR16, ADR 8).
 
 A chunk is embedded when its id is new, its hash changed or its row was embedded with another model. A chunk whose
-hash and model match but whose file, title, language, URL or text differ has its row updated without a new
-embedding. A row whose id the files no longer produce is deleted. Every embedding is computed before the first write,
-and every write happens in one transaction, so a failure leaves the previous index as it was. A run with nothing to
-do calls no provider and writes no row.
+hash and model match but whose file, title, language, URL, text or tool keys (case slug, stack areas; AD-30) differ
+has its row updated without a new embedding. A row whose id the files no longer produce is deleted. Every embedding
+is computed before the first write, and every write happens in one transaction, so a failure leaves the previous
+index as it was. A run with nothing to do calls no provider and writes no row.
 
 The embedder is anything with `embed_documents(texts) -> (vectors, Usage)`: `VoyageEmbeddings`, or the fake in tests.
 """
@@ -24,6 +24,8 @@ _METADATA = (
     ('language', lambda chunk: chunk.language),
     ('url', lambda chunk: chunk.url or ''),
     ('text', lambda chunk: chunk.text),
+    ('case_slug', lambda chunk: chunk.case or ''),
+    ('stack_areas', lambda chunk: list(chunk.areas)),
 )
 
 

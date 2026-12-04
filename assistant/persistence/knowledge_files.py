@@ -12,9 +12,15 @@ Each file opens with YAML front matter between two `---` lines saying whether it
       - 0. Cómo usar este documento
     skip_text:               # optional: lines starting with these are dropped
       - '`slug`:'
+    cases:                   # optional: a case's slug and the heading path of its subtree (the tools' keys, AD-30)
+      local-development-portal: Caso 1 · Portal de desarrollo local
+    stack:                   # optional: a stack area (backend, frontend, infra, ai) and the heading paths it covers
+      backend: [ES › Habilidades técnicas, EN › Technical skills]
 
-`source`, `status` and `visibility` are editorial and tolerated. Any other key, a file without front matter or a
-rule that matches nothing fails the whole run with one `KnowledgeError` naming the file and the problem. Reused by the
+`source`, `status` and `visibility` are editorial and tolerated. Any other key, a file without front matter, a rule
+that matches nothing, a slug that is not lowercase words joined by `-`, an area outside the four, or one slug declared
+by two files fails the whole run with one `KnowledgeError` naming the file and the problem. A case or area whose
+subtree yields no chunk (excluded, or only drafts) simply carries no key, so the tools do not know it. Reused by the
 ingestion (story 5.2) and the retrieval evaluation (story 5.3).
 """
 
@@ -27,7 +33,7 @@ from assistant.prompts.versions import split_front_matter
 
 KNOWLEDGE_DIR = Path(__file__).resolve().parent.parent.parent / 'knowledge'
 
-RULE_KEYS = frozenset({'indexed', 'language', 'url', 'urls', 'intro', 'exclude', 'skip_text'})
+RULE_KEYS = frozenset({'indexed', 'language', 'url', 'urls', 'intro', 'exclude', 'skip_text', 'cases', 'stack'})
 EDITORIAL_KEYS = frozenset({'source', 'status', 'visibility'})
 
 
@@ -47,6 +53,26 @@ def _optional_string(name, value, value_name):
     if value is not None and not (isinstance(value, str) and value.strip()):
         raise KnowledgeError(f'{name}: "{value_name}" must be a non-empty string')
     return value
+
+
+def _cases(name, value):
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or not all(
+        isinstance(slug, str) and isinstance(path, str) and path.strip() for slug, path in value.items()
+    ):
+        raise KnowledgeError(f'{name}: "cases" must map case slugs to heading paths')
+    return value
+
+
+def _stack(name, value):
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or not all(
+        isinstance(area, str) and isinstance(paths, list) and paths for area, paths in value.items()
+    ):
+        raise KnowledgeError(f'{name}: "stack" must map stack areas to non-empty lists of heading paths')
+    return {area: _string_list(name, paths, f'stack: {area}') for area, paths in value.items()}
 
 
 def parse_front_matter(name, text):
@@ -94,22 +120,28 @@ def rules_from(name, meta):
             intro=intro,
             exclude=_string_list(name, meta.get('exclude'), 'exclude'),
             skip_text=_string_list(name, meta.get('skip_text'), 'skip_text'),
+            cases=_cases(name, meta.get('cases')),
+            stack=_stack(name, meta.get('stack')),
         )
     except ChunkingError as error:
         raise KnowledgeError(f'{name}: {error}') from None
 
 
-def chunks_of(name, text):
-    """The chunks of one file's text; `name` is the file's name, such as `cv-content.md`."""
+def _rules_and_chunks(name, text):
     meta, body = parse_front_matter(name, text)
     rules = rules_from(name, meta)
     if rules is None:
-        return []
+        return None, []
     try:
-        return split_markdown(name, body, rules)
+        return rules, split_markdown(name, body, rules)
     except ChunkingError as error:
         message = str(error)
         raise KnowledgeError(message if name in message else f'{name}: {message}') from None
+
+
+def chunks_of(name, text):
+    """The chunks of one file's text; `name` is the file's name, such as `cv-content.md`."""
+    return _rules_and_chunks(name, text)[1]
 
 
 def load_chunks(directory=KNOWLEDGE_DIR):
@@ -119,8 +151,14 @@ def load_chunks(directory=KNOWLEDGE_DIR):
     if not paths:
         raise KnowledgeError(f'{directory} holds no .md file')
     chunks = []
+    declared = {}
     for path in paths:
-        chunks.extend(chunks_of(path.name, path.read_bytes().decode('utf-8')))
+        rules, file_chunks = _rules_and_chunks(path.name, path.read_bytes().decode('utf-8'))
+        for slug in () if rules is None else rules.cases:
+            other = declared.setdefault(slug, path.name)
+            if other != path.name:
+                raise KnowledgeError(f'the case slug "{slug}" is declared by both {other} and {path.name}')
+        chunks.extend(file_chunks)
     try:
         check_unique(chunks)
     except ChunkingError as error:

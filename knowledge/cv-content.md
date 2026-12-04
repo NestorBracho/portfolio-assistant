@@ -5,6 +5,15 @@ url: /{lang}/cv/
 intro: false
 exclude:
   - 0. Cómo usar este documento
+stack:
+  backend: [ES › Habilidades técnicas, EN › Technical skills]
+  frontend: [ES › Habilidades técnicas, EN › Technical skills]
+  infra: [ES › Habilidades técnicas, EN › Technical skills]
+  ai:
+    - ES › Habilidades técnicas
+    - EN › Technical skills
+    - ES › IA generativa y agentes
+    - EN › Generative AI and agents
 ---
 # Contenido del CV del sitio
 

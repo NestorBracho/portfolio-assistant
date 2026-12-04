@@ -1,4 +1,5 @@
-"""AD-8: Clio's system prompt has a manual version, and its hash is recorded for every version shipped."""
+"""AD-8: Clio's system prompt has a manual version, and its hash is recorded for every version shipped. From phase 4
+the hash also covers each tool's full definition as the model receives it (name, description and input schema)."""
 
 import json
 import re
@@ -12,11 +13,14 @@ from assistant.prompts.versions import (
     LOG_PATH,
     RECORD_PATH,
     TEMPLATE_PATH,
+    TOOLS_DIR,
     prompt_hash,
     read_log,
     read_template,
     read_text,
+    read_tool_descriptions,
 )
+from config.wiring import CLIO_TOOLS, tool_definitions
 
 REPO = Path(__file__).resolve().parent.parent
 BASE_REF = 'origin/main'
@@ -89,10 +93,14 @@ def test_the_record_is_only_appended_to():
     )
 
 
-def test_the_hash_of_the_template_and_log_is_recorded_for_the_version():
+def _sent_tools():
+    return [definition.as_sent() for definition in tool_definitions()]
+
+
+def test_the_hash_of_the_template_log_and_tools_is_recorded_for_the_version():
     template_text = read_text(TEMPLATE_PATH)
     version, _ = read_template(template_text)
-    actual = prompt_hash(template_text, read_log(LOG_PATH))
+    actual = prompt_hash(template_text, read_log(LOG_PATH), _sent_tools())
     record = _record()
 
     assert version in record, (
@@ -207,3 +215,66 @@ def test_the_prompt_asks_for_one_sources_line_in_the_documented_shape():
     assert 'add no such line' in citing
     # Rule 9's visit line stays the final line: a goodbye carries no sources line, so the marker is always last
     assert 'visit line of rule 9, it stays the final line and you add no sources line' in citing
+
+
+# The tools in the hash (AD-8, AD-29)
+
+TOOL = {'name': 't', 'description': 'Does t.', 'input_schema': {'type': 'object', 'properties': {}}}
+
+
+def test_without_tools_the_hash_is_the_one_before_phase_4():
+    assert prompt_hash(TEMPLATE, 'the log', None) == prompt_hash(TEMPLATE, 'the log')
+    assert prompt_hash(TEMPLATE, 'the log', []) != prompt_hash(TEMPLATE, 'the log')
+
+
+@pytest.mark.parametrize(
+    'edited',
+    [
+        {**TOOL, 'name': 'u'},
+        {**TOOL, 'description': 'Does t, better.'},
+        {**TOOL, 'input_schema': {'type': 'object', 'properties': {'a': {'type': 'string'}}}},
+    ],
+    ids=['name', 'description', 'schema'],
+)
+def test_any_edit_to_a_tool_definition_changes_the_hash(edited):
+    assert prompt_hash(TEMPLATE, 'the log', [edited]) != prompt_hash(TEMPLATE, 'the log', [TOOL])
+
+
+def test_the_tools_hash_ignores_key_order_but_not_tool_order():
+    reordered = dict(reversed(list(TOOL.items())))
+    other = {**TOOL, 'name': 'u'}
+    assert prompt_hash(TEMPLATE, None, [reordered]) == prompt_hash(TEMPLATE, None, [TOOL])
+    assert prompt_hash(TEMPLATE, None, [TOOL, other]) != prompt_hash(TEMPLATE, None, [other, TOOL])
+
+
+def test_a_definition_edited_without_a_version_bump_fails_naming_the_hash_to_record(monkeypatch):
+    sent = _sent_tools()
+    sent[0] = {**sent[0], 'description': sent[0]['description'] + ' Edited.'}
+    monkeypatch.setattr(f'{__name__}._sent_tools', lambda: sent)
+    expected = prompt_hash(read_text(TEMPLATE_PATH), read_log(LOG_PATH), sent)
+
+    with pytest.raises(AssertionError) as raised:
+        test_the_hash_of_the_template_log_and_tools_is_recorded_for_the_version()
+
+    assert expected in str(raised.value)
+
+
+def test_every_clio_tool_has_a_description_and_nothing_else_is_in_the_folder():
+    descriptions = read_tool_descriptions(CLIO_TOOLS)
+    assert all(description.strip() for description in descriptions.values())
+    assert sorted(path.stem for path in TOOLS_DIR.glob('*.md')) == sorted(CLIO_TOOLS)
+
+
+def test_the_prompt_carries_anthropics_line_for_tools_without_thinking():
+    assert (
+        'When you use a tool, you may say a brief sentence first. If no tool can express what the user asked for, say '
+        'so instead of guessing. Do not include internal or system XML tags in your response.'
+    ) in _flat(_body())
+
+
+def test_the_prompt_lets_tool_sections_be_cited_and_only_those():
+    body = _body()
+    tools = _flat(body[body.index('# Tools') : body.index('# The log')])
+    assert 'get_case_study' in tools and 'get_stack' in tools
+    assert 'never cite a section that neither the log nor a tool gave you' in tools
+    assert 'think' not in tools.lower()

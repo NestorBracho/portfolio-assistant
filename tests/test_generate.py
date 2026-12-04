@@ -10,6 +10,7 @@ from assistant.core.ports import Exchange, Knowledge, Section, Usage
 from assistant.core.stages.generate import NOT_GIVEN, Generate, SystemPrompt, render_datetime
 from assistant.core.turn import Continue, Turn
 from assistant.prompts.versions import RECORD_PATH, load_current
+from config.wiring import current_prompt
 from tests.fakes import FakeClock, FakeLanguageModel
 
 QUESTION = 'What does Nestor do?'
@@ -142,7 +143,7 @@ class ModelFailedError(Exception):
 
 
 class FailingModel:
-    def complete(self, system_prompt, history, question):
+    def complete(self, system_prompt, history, question, *, tools=(), steps=(), timeout=None):
         raise ModelFailedError('the API is down')
 
 
@@ -165,7 +166,7 @@ def test_the_datetime_is_iso_8601_in_utc_to_the_second(now, expected):
 
 
 def test_the_committed_prompt_renders_fully_with_its_recorded_version_and_hash():
-    current = load_current()
+    current = current_prompt()
     model = FakeLanguageModel()
     stage = Generate(model, FakeClock(), SystemPrompt(current.version, current.hash, current.template))
 

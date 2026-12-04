@@ -39,6 +39,15 @@ STATIC_MESSAGES: Mapping[tuple[Reason, str], str] = MappingProxyType(
             "You're faster than my archive. Wait a moment before asking again, or write to Nestor "
             'through the contact form: /en/contact/'
         ),
+        # The turn used up its lookups before an answer was ready (AD-28)
+        (Reason.TOOL_LIMIT, 'es'): (
+            'He consultado mi archivo y no he llegado a una respuesta a tiempo. Prueba a preguntarlo de forma más '
+            'concreta, o escríbele a Nestor desde el formulario de contacto: /es/contact/'
+        ),
+        (Reason.TOOL_LIMIT, 'en'): (
+            "I searched my archive but couldn't put an answer together in time. Try asking more specifically, or "
+            'write to Nestor through the contact form: /en/contact/'
+        ),
     }
 )
 

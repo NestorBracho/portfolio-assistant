@@ -10,7 +10,7 @@ from assistant.adapters.django_store import DjangoConversationStore
 from assistant.core import pricing
 from assistant.core.ports import ConversationStore, Exchange, Knowledge, TurnRecord, Usage
 from assistant.core.stages.budget import Budget
-from assistant.core.turn import Continue, Reason, Reply, Turn
+from assistant.core.turn import Continue, Reason, Reply, ToolCallRecord, Turn
 from assistant.persistence.models import Conversation, Message
 
 pytestmark = pytest.mark.django_db
@@ -421,3 +421,32 @@ def test_save_stores_the_page_path(store):
         '/en/cases/wms/'
     )
     assert save(store, conversation_id).page_path is None
+
+
+def test_save_stores_each_tool_call_without_its_result(store):
+    calls = (
+        ToolCallRecord('get_case_study', 'ok', ('home-cases/portal/en',), {'slug': 'portal', 'language': 'en'}),
+        ToolCallRecord('nope', 'invalid'),
+    )
+
+    message = save(store, store.open(None), tool_calls=calls)
+
+    assert message.tool_calls == [
+        {
+            'name': 'get_case_study',
+            'outcome': 'ok',
+            'section_ids': ['home-cases/portal/en'],
+            'arguments': {'slug': 'portal', 'language': 'en'},
+            'lead_id': None,
+        },
+        {'name': 'nope', 'outcome': 'invalid', 'section_ids': [], 'arguments': None, 'lead_id': None},
+    ]
+
+
+def test_a_turn_without_tool_calls_stores_null(store):
+    assert save(store, store.open(None)).tool_calls is None
+
+
+def test_a_tool_limit_reply_is_stored_with_its_reason(store):
+    message = save(store, store.open(None), reason=Reason.TOOL_LIMIT, answer='Static.')
+    assert message.reason == 'tool_limit'

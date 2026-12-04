@@ -15,7 +15,7 @@ from functools import cache
 from assistant.adapters.file_knowledge import SOURCE_ID
 from assistant.adapters.pgvector_knowledge import render
 from assistant.core.confidential import mask
-from assistant.core.ports import Completion, Exchange, Knowledge, Section, Usage
+from assistant.core.ports import Completion, Exchange, Knowledge, Section, ToolDefinition, ToolStep, Usage
 from assistant.persistence.knowledge_files import load_chunks
 from assistant.prompts.versions import read_log
 from config.wiring import compose
@@ -36,7 +36,16 @@ class ScriptedModel:
         )
         self.calls: list[tuple[str, tuple[Exchange, ...], str]] = []
 
-    def complete(self, system_prompt: str, history: tuple[Exchange, ...], question: str) -> Completion:
+    def complete(
+        self,
+        system_prompt: str,
+        history: tuple[Exchange, ...],
+        question: str,
+        *,
+        tools: tuple[ToolDefinition, ...] = (),
+        steps: tuple[ToolStep, ...] = (),
+        timeout: float | None = None,
+    ) -> Completion:
         self.calls.append((system_prompt, history, question))
         return self._completion
 

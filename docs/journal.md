@@ -330,6 +330,26 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   joins as pending until the phase's own baseline, so the gate cannot block the change that it is meant to measure, as
   it did in phase 3. The one check that is never pending is a lead created without consent. Source:
   docs/epics-phase-4.md, 2026-12-04.
+- **An old guard caught the tool loop writing a field it does not own.** The first draft of the loop built its turn
+  with `replace(turn, ..., **fields)`, and a phase 2 test that walks the code for anything but the `knowledge` stage
+  passing `knowledge=` or `**` arguments to a turn failed it: a splat could carry any field, so AD-17's "one writer
+  per field" cannot be checked through it. The fix was to name every field the loop writes. A second test made the
+  new reason visible on purpose: the baseline report prints a count per reason, so its "byte for byte unchanged"
+  check for a phase 1 range now shows a `tool_limit` line of zero. Source: story 11.1.
+- **A loop of model calls breaks the rule that the last turn holds what was billed.** Until phase 4 the runner
+  recorded a failed turn as the last stage returned it, and that turn held every usage, because a stage made at most
+  one paid call. With three calls inside `generate`, a failure on the second would have lost the first from the
+  message, and so from the month's spend the cap reads. The review caught it; the stage now hands its own turn to the
+  runner inside the failure, and the API still sees the model's exception. Two smaller lessons from the same review:
+  a call cut off while asking for a tool usually holds only the sentence Anthropic's guidance lets the model write
+  before a call ("let me look that up"), so it ends as `tool_limit` instead of becoming the answer; and a tool's
+  arguments are kept only once validated, because the record of tool calls is not emptied by the 90-day purge and a
+  refused argument can be anything the visitor typed. Source: story 11.1 review.
+- **The prompt's hash now covers what the model is told it can do.** The tool descriptions live beside the prompt,
+  and the hash covers each definition exactly as sent (name, description, schema as canonical JSON), so editing a
+  description is a new prompt version like editing the persona. The case slugs the description lists are checked
+  against the slugs the knowledge declares, so a new case cannot be published without the model learning its name.
+  Source: story 11.1, AD-8.
 
 ## Open questions for the post
 

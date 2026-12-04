@@ -1,11 +1,14 @@
 """The version and hash of Clio's system prompt (AD-8).
 
-The template's front matter holds its manual version; the hash covers the template and the log's body, so a change to
-either one without a version bump is caught by CI against the committed record in versions.json. The log's own front
-matter only says it is not indexed (story 5.1); it never reaches the model and is not hashed.
+The template's front matter holds its manual version; the hash covers the template, the log's body and, from phase 4,
+each tool's full definition as the model receives it (name, description and input schema), so a change to any of them
+without a version bump is caught by CI against the committed record in versions.json. The log's own front matter only
+says it is not indexed (story 5.1); it never reaches the model and is not hashed. The tool descriptions live in
+`tools/`, one Markdown file per tool, under the prompt's version (AD-29).
 """
 
 import hashlib
+import json
 import re
 from pathlib import Path
 from typing import NamedTuple
@@ -14,6 +17,7 @@ PROMPTS_DIR = Path(__file__).resolve().parent
 TEMPLATE_PATH = PROMPTS_DIR / 'clio.md'
 RECORD_PATH = PROMPTS_DIR / 'versions.json'
 LOG_PATH = PROMPTS_DIR.parent.parent / 'knowledge' / 'log.md'
+TOOLS_DIR = PROMPTS_DIR / 'tools'
 
 _FRONT_MATTER = re.compile(r'\A---\n(?P<meta>.*?)\n---\n(?P<body>.*)\Z', re.DOTALL)
 _VERSION = re.compile(r'^version:[ \t]*(?P<version>\S+)[ \t]*$', re.MULTILINE)
@@ -41,14 +45,23 @@ def read_template(text):
     return version['version'], body
 
 
-def prompt_hash(template_text, log_text):
-    """SHA-256 hex of the template and, when there is one, the log, both with LF line endings.
+def canonical_tools(tools):
+    """The tool definitions as canonical JSON: keys sorted, no ASCII escaping, in the order they are sent."""
+    return json.dumps(list(tools), sort_keys=True, ensure_ascii=False)
 
-    Each part is labelled, so a missing log (None) and an empty log hash differently.
+
+def prompt_hash(template_text, log_text, tools=None):
+    """SHA-256 hex of the template, the log when there is one, and the tools when given, the texts with LF line
+    endings.
+
+    Each part is labelled, so a missing log (None) and an empty log hash differently. `tools` are the definitions as
+    sent to the model, each a mapping of `name`, `description` and `input_schema`; None hashes as before phase 4.
     """
     data = b'template\0' + _to_lf(template_text).encode('utf-8')
     if log_text is not None:
         data += b'\0log\0' + _to_lf(log_text).encode('utf-8')
+    if tools is not None:
+        data += b'\0tools\0' + canonical_tools(tools).encode('utf-8')
     return hashlib.sha256(data).hexdigest()
 
 
@@ -72,18 +85,35 @@ def read_log(path=LOG_PATH):
     return _to_lf(text) if parts is None else parts[1]
 
 
+def read_tool_descriptions(names, directory=TOOLS_DIR):
+    """Each tool's description, keyed by name, from `<name>.md` with LF line endings and no surrounding blank lines.
+    A missing or blank file raises."""
+    descriptions = {}
+    for name in names:
+        text = read_text(directory / f'{name}.md')
+        if text is None:
+            raise FileNotFoundError(f'the tool {name} has no description at {directory / f"{name}.md"}')
+        description = _to_lf(text).strip()
+        if not description:
+            raise ValueError(f'the description of the tool {name} is blank')
+        descriptions[name] = description
+    return descriptions
+
+
 class CurrentPrompt(NamedTuple):
-    """The prompt as committed: its manual version, the hash of the template and the log, and the body to render."""
+    """The prompt as committed: its manual version, the hash of the template, the log and the tools, and the body to
+    render."""
 
     version: str
     hash: str
     template: str
 
 
-def load_current(template_path=TEMPLATE_PATH, log_path=LOG_PATH):
-    """Read the committed template and the log's body once, at wiring time, for the `generate` stage."""
+def load_current(template_path=TEMPLATE_PATH, log_path=LOG_PATH, tools=None):
+    """Read the committed template and the log's body once, at wiring time, for the `generate` stage. `tools` are the
+    definitions the model will receive, as sent; the hash covers them."""
     template_text = read_text(template_path)
     if template_text is None:
         raise FileNotFoundError(f'the prompt template {template_path} does not exist')
     version, body = read_template(template_text)
-    return CurrentPrompt(version=version, hash=prompt_hash(template_text, read_log(log_path)), template=body)
+    return CurrentPrompt(version=version, hash=prompt_hash(template_text, read_log(log_path), tools), template=body)

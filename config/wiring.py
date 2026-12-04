@@ -11,15 +11,39 @@ from django.conf import settings
 from assistant.adapters.anthropic_model import AnthropicModel
 from assistant.adapters.django_store import DjangoConversationStore
 from assistant.adapters.pgvector_knowledge import PgvectorKnowledge
+from assistant.adapters.pgvector_lookup import PgvectorLookup
 from assistant.adapters.system_clock import SystemClock
-from assistant.core.ports import Clock, ConversationStore, KnowledgeSource, LanguageModel
+from assistant.core import tools
+from assistant.core.ports import (
+    Clock,
+    ConversationStore,
+    KnowledgeLookup,
+    KnowledgeSource,
+    LanguageModel,
+    ToolDefinition,
+)
 from assistant.core.runner import Runner
 from assistant.core.stages.budget import Budget
 from assistant.core.stages.generate import Generate, SystemPrompt
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
 from assistant.persistence.voyage_embeddings import VoyageEmbeddings
-from assistant.prompts.versions import load_current
+from assistant.prompts.versions import CurrentPrompt, load_current, read_tool_descriptions
+
+# Clio's tools, fixed here (AD-29): the order they are sent in, and in which the prompt hash covers them
+CLIO_TOOLS = (tools.GET_CASE_STUDY, tools.GET_STACK)
+_TOOL_FACTORIES = {tools.GET_CASE_STUDY: tools.get_case_study, tools.GET_STACK: tools.get_stack}
+
+
+def tool_definitions() -> tuple[ToolDefinition, ...]:
+    """Clio's tools as the model receives them: each spec with its description from `assistant/prompts/tools/`."""
+    return tools.definitions((tools.SPECS[name] for name in CLIO_TOOLS), read_tool_descriptions(CLIO_TOOLS))
+
+
+def current_prompt(definitions: tuple[ToolDefinition, ...] | None = None) -> CurrentPrompt:
+    """The committed prompt, its hash covering the tools exactly as the model receives them (AD-8)."""
+    definitions = tool_definitions() if definitions is None else definitions
+    return load_current(tools=[definition.as_sent() for definition in definitions])
 
 
 def build_knowledge() -> PgvectorKnowledge:
@@ -37,27 +61,42 @@ def compose(
     model: LanguageModel | None = None,
     knowledge: KnowledgeSource | None = None,
     clock: Clock | None = None,
+    lookup: KnowledgeLookup | None = None,
 ) -> Runner:
     """The pipeline composition, written once (AD-3, AD-22): each adapter left as None is production's. The
-    evaluations pass their own store, and offline also their own model and knowledge; the stages, their order and
-    the prompt are always these."""
+    evaluations pass their own store, and offline also their own model, knowledge and lookup; the stages, their
+    order, the prompt and the tools are always these."""
     clock = SystemClock() if clock is None else clock
-    prompt = load_current()
+    definitions = tool_definitions()
+    prompt = current_prompt(definitions)
     if model is None:
-        model = AnthropicModel(settings.ANTHROPIC_MODEL_CHEAP, settings.ANTHROPIC_API_KEY)
+        model = AnthropicModel(
+            settings.ANTHROPIC_MODEL_CHEAP, settings.ANTHROPIC_API_KEY, max_tokens=settings.ANTHROPIC_MAX_TOKENS
+        )
     # One store: the runner saves the messages whose costs `budget` adds up
     if store is None:
         store = DjangoConversationStore(settings.MODEL_PRICES)
     if knowledge is None:
         knowledge = build_knowledge()
+    if lookup is None:
+        # Touches no database until a tool runs
+        lookup = PgvectorLookup()
     # The pipeline composition: `kill_switch` first, so a disabled turn spends nothing, not even a query; `budget`
     # next, so a turn over the cap reaches neither knowledge nor the model; `generate` renders the core and
-    # sections that `knowledge` writes to the turn
+    # sections that `knowledge` writes to the turn, then runs the tool loop, checking the cap before every call
     stages = (
         KillSwitch(settings.ASSISTANT_ENABLED),
         Budget(store, settings.ANTHROPIC_MONTHLY_BUDGET_EUR),
         LookUpKnowledge(knowledge),
-        Generate(model, clock, SystemPrompt(prompt.version, prompt.hash, prompt.template)),
+        Generate(
+            model,
+            clock,
+            SystemPrompt(prompt.version, prompt.hash, prompt.template),
+            tools=tuple(_TOOL_FACTORIES[name](lookup) for name in CLIO_TOOLS),
+            definitions=definitions,
+            prices=settings.MODEL_PRICES,
+            cap_eur=settings.ANTHROPIC_MONTHLY_BUDGET_EUR,
+        ),
     )
     return Runner(store, clock, stages)
 

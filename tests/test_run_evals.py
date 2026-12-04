@@ -119,7 +119,7 @@ class Model:
         self.usage = Usage(ANSWER_MODEL, 1000, 100, 'end_turn')
         self.calls = []
 
-    def complete(self, system_prompt, history, question):
+    def complete(self, system_prompt, history, question, *, tools=(), steps=(), timeout=None):
         self.calls.append((system_prompt, history, question))
         answer = self.answers.get(question, ANSWER)
         if isinstance(answer, Exception):
@@ -173,7 +173,7 @@ def env(tmp_path, monkeypatch, settings):
 
     model, judge = Model(), Judge()
     embeddings = MappedEmbeddings(model=EMBEDDING_MODEL)
-    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args: model)
+    monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args, **kwargs: model)
     monkeypatch.setattr(wiring, 'VoyageEmbeddings', lambda *args, **kwargs: embeddings)
     monkeypatch.setattr(run_evals, 'build_embedder', lambda: embeddings)
     monkeypatch.setattr(run_evals, 'build_judge', lambda: judge)
@@ -653,7 +653,7 @@ def _thresholds_at_another_k(settings, env, monkeypatch):
 
 
 def _composition_fails(settings, env, monkeypatch):
-    def unbuildable(*args):
+    def unbuildable(*args, **kwargs):
         raise ValueError('no model')
 
     monkeypatch.setattr(wiring, 'AnthropicModel', unbuildable)

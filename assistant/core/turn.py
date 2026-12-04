@@ -5,14 +5,14 @@ other field defaults to None or empty until its stage writes it with `dataclasse
 optional fields.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 from uuid import UUID
 
-from assistant.core.ports import Exchange, Knowledge, Usage
+from assistant.core.ports import Exchange, Knowledge, Section, Usage
 
 RUNNER = 'runner'
 
@@ -24,7 +24,32 @@ class Reason(StrEnum):
     DISABLED = 'disabled'
     BUDGET_REACHED = 'budget_reached'
     RATE_LIMITED = 'rate_limited'
+    # The model still wanted a tool after the turn's last allowed call, or the turn's model budget ran out (AD-28)
+    TOOL_LIMIT = 'tool_limit'
     ERROR = 'error'
+
+
+@dataclass(frozen=True)
+class ToolCallRecord:
+    """What a turn keeps of one tool call (AD-34): the tool's name, the call's outcome (`ok`, `invalid`, `failed` or
+    `refused`), the ids of the sections it returned, the read-only tools' arguments (None for a tool whose arguments
+    are never kept, or a name no tool has) and the id of the lead it created, if any. Never a raw result."""
+
+    name: str
+    outcome: str
+    section_ids: tuple[str, ...] = ()
+    arguments: Mapping[str, str] | None = None
+    lead_id: str | None = None
+
+    def as_dict(self) -> dict:
+        """The record as JSON-ready values, as a message stores it and a log line writes it."""
+        return {
+            'name': self.name,
+            'outcome': str(self.outcome),
+            'section_ids': list(self.section_ids),
+            'arguments': None if self.arguments is None else dict(self.arguments),
+            'lead_id': self.lead_id,
+        }
 
 
 def _written_by(writer, **kwargs):
@@ -53,6 +78,10 @@ class Turn:
     cited_source_ids: tuple[str, ...] = _written_by('generate', default=())
     prompt_version: str | None = _written_by('generate', default=None)
     prompt_hash: str | None = _written_by('generate', default=None)
+    # Phase 4 (AD-17, AD-28, AD-34): the tool calls the turn made, in order, and the sections they returned,
+    # deduplicated by id, first seen first. Citations and `sources` may use those sections as well as retrieved ones
+    tool_calls: tuple[ToolCallRecord, ...] = _written_by('generate', default=())
+    tool_sections: tuple[Section, ...] = _written_by('generate', default=())
 
 
 @dataclass(frozen=True)
@@ -75,6 +104,18 @@ class Reply:
         object.__setattr__(self, 'reason', reason)
         if reason is Reason.ERROR:
             raise ValueError('A stage raises on failure; it never replies with reason error (AD-5)')
+
+
+class StageFailed(Exception):
+    """A stage failed after it had already billed calls: `turn` holds them, and `__cause__` is the real failure.
+
+    The runner records `turn` with the cause's kind and re-raises the cause, so callers see the original exception and
+    no spend already made is lost (AD-5, AD-7).
+    """
+
+    def __init__(self, turn: Turn):
+        super().__init__('a stage failed after billing calls')
+        self.turn = turn
 
 
 # A plain alias, not a `type` statement: deploy/scripts/prove_protections.py imports this module on Python 3.11

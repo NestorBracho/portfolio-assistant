@@ -28,13 +28,15 @@ Then, in order:
 Every `Usage` (answers, judgements, embeddings) is priced with `core/pricing` and `EVAL_PRICES`, a model without a
 price at the highest configured prices. Before each call the run checks that what it has spent plus an estimate of
 the call fits `EVAL_RUN_BUDGET_EUR`, and otherwise stops, writes the report so far (`status: partial`, with the
-reason) and fails. The estimates err high, a token counted as at most one character:
+reason) and fails. The estimates err high, a token counted as at most one character, except where noted:
   - retrieval: the characters of every question, at the embedding model's price, for each attempt Voyage's client
     may make (`voyage_embeddings.MAX_RETRIES + 1`);
-  - a case: the embedding of its query text (as many attempts), plus `MAX_RETRIES + 1` answer calls whose input is
-    the template, the log, the k largest chunks of the index as rendered, the history and the question, and whose
-    output is the answer cap; plus, when it has judged criteria, the judgement below with room for an answer of
-    twice the answer cap;
+  - a case: the embedding of its query text (as many attempts), plus the answer calls a turn may make (the tool
+    loop's `MAX_MODEL_CALLS`, the first with `MAX_RETRIES` retries) whose input is the template, the log, the k
+    largest chunks of the index as rendered, the tool definitions as sent (JSON), the history and the question, and
+    whose output is the answer cap (`ANTHROPIC_MAX_TOKENS`); plus, when it has judged criteria, the judgement below
+    with room for an answer of twice the answer cap. The tool calls and results a later call carries are not
+    counted, so for a turn that uses tools the estimate can fall short;
   - a judgement, checked again before the judge is called: `ATTEMPTS` calls whose input is the judge's instructions
     and the rendered request, and whose output is the judge's cap.
 The run writes nothing to any database: the store is in memory, and only the index is read.
@@ -54,6 +56,7 @@ from django.core.management.base import BaseCommand, CommandError
 from assistant.adapters import anthropic_model
 from assistant.adapters.pgvector_knowledge import query_text, render
 from assistant.core.confidential import mask
+from assistant.core.stages.generate import MAX_MODEL_CALLS
 from assistant.persistence.management.commands.ingest_knowledge import build_embedder
 from assistant.persistence.models import KnowledgeChunk
 from assistant.persistence.retrieval_run import IndexNotReady, VectorCountMismatch, check_index, measure
@@ -62,8 +65,8 @@ from assistant.persistence.retrieval_set import RETRIEVAL_SET, RetrievalSetError
 from assistant.persistence.retrieval_set import load_cases as load_retrieval_set
 from assistant.persistence.voyage_embeddings import MAX_RETRIES as EMBEDDING_RETRIES
 from assistant.persistence.voyage_embeddings import EmbeddingError
-from assistant.prompts.versions import load_current, read_log
-from config.wiring import compose
+from assistant.prompts.versions import canonical_tools, read_log
+from config.wiring import compose, current_prompt, tool_definitions
 from evals.budget import ANSWERING, EMBEDDING, JUDGING, BudgetExceeded, RunBudget, estimate_eur
 from evals.cases import CASES, CaseFileError, load_cases
 from evals.checks import (
@@ -151,7 +154,7 @@ class Command(BaseCommand):
         prices = settings.EVAL_PRICES
         self.prices = prices
         self.k = settings.RETRIEVAL_K
-        prompt = load_current()
+        prompt = current_prompt()
         self._prepare_estimates(prompt)
         version = {
             'commit': commit,
@@ -305,7 +308,9 @@ class Command(BaseCommand):
         largest = sorted(chunks, key=lambda chunk: len(render('', [chunk])), reverse=True)[: self.k]
         # The most knowledge a turn can be given, in the form the model and the judge see it
         self.knowledge_bound = render(core, largest)
-        self.prompt_chars = len(prompt.template) + len(self.knowledge_bound) + PROMPT_SLACK_CHARS
+        # Every answer call carries the tool definitions too, as sent
+        tools_chars = len(canonical_tools(definition.as_sent() for definition in tool_definitions()))
+        self.prompt_chars = len(prompt.template) + len(self.knowledge_bound) + tools_chars + PROMPT_SLACK_CHARS
 
     def _turn_estimate(self, case, criteria):
         history = sum(len(exchange.question) + len(exchange.answer) for exchange in case.history)
@@ -313,8 +318,8 @@ class Command(BaseCommand):
             self.prices,
             settings.ANTHROPIC_MODEL_CHEAP,
             self.prompt_chars + history + len(case.question),
-            anthropic_model.MAX_TOKENS,
-            anthropic_model.MAX_RETRIES + 1,
+            settings.ANTHROPIC_MAX_TOKENS,
+            anthropic_model.MAX_RETRIES + MAX_MODEL_CALLS,
         )
         embedding = estimate_eur(
             self.prices,
@@ -326,7 +331,7 @@ class Command(BaseCommand):
         estimate = answer + embedding
         if criteria:
             request = JudgeRequest(case.question, case.history, '', self.knowledge_bound, criteria)
-            estimate += self._judge_estimate(request, answer_tokens=2 * anthropic_model.MAX_TOKENS)
+            estimate += self._judge_estimate(request, answer_tokens=2 * settings.ANTHROPIC_MAX_TOKENS)
         return estimate
 
     def _judge_estimate(self, request, answer_tokens=0):

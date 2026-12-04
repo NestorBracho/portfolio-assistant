@@ -1,12 +1,14 @@
 """The core's ports to external systems, and the data that crosses them (AD-2).
 
-Phase 1 has exactly four ports: `LanguageModel`, `ConversationStore`, `KnowledgeSource` and `Clock`. Each has a fake
-in `tests/fakes.py`.
+Phase 1 has four ports: `LanguageModel`, `ConversationStore`, `KnowledgeSource` and `Clock`. Phase 4 adds ports
+where the tools meet the outside world, starting with `KnowledgeLookup` (the published cases and stack areas, read from
+the index; AD-30). Each has a fake in `tests/fakes.py`.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
@@ -64,11 +66,80 @@ class Knowledge:
 
 
 @dataclass(frozen=True)
+class ToolDefinition:
+    """A tool as the model receives it (AD-8, AD-29): its name, the description it reads and its JSON input schema."""
+
+    name: str
+    description: str
+    input_schema: Mapping = field(hash=False)
+
+    def as_sent(self) -> dict:
+        """The definition exactly as it is sent to the model, and as the prompt hash covers it."""
+        return {'name': self.name, 'description': self.description, 'input_schema': _plain(self.input_schema)}
+
+
+def _plain(value):
+    """`value` with every mapping a dict and every tuple a list, so it serialises as JSON."""
+    if isinstance(value, Mapping):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_plain(item) for item in value]
+    return value
+
+
+@dataclass(frozen=True)
+class ToolUse:
+    """One tool call the model asked for: the call's id, the tool's name and its arguments, unchecked."""
+
+    id: str
+    name: str
+    input: Mapping = field(hash=False)
+
+
+@dataclass(frozen=True)
+class ToolOutput:
+    """The result of one tool call, as the model reads it: the text, and whether it is an error."""
+
+    tool_use_id: str
+    content: str
+    is_error: bool = False
+
+
+@dataclass(frozen=True)
+class ToolStep:
+    """One earlier round of a turn's tool loop (AD-28): the text the model wrote with its calls, the calls, and their
+    results in the same order."""
+
+    text: str
+    uses: tuple[ToolUse, ...]
+    outputs: tuple[ToolOutput, ...]
+
+
+@dataclass(frozen=True)
 class Completion:
-    """The model's answer to one call, and its usage."""
+    """The model's answer to one call, its usage, and the tool calls it asked for (none for a plain answer)."""
 
     text: str
     usage: Usage
+    tool_uses: tuple[ToolUse, ...] = ()
+
+
+@dataclass(frozen=True)
+class LookedUpSection:
+    """One indexed chunk a lookup found: the section as a citation names it, its language and its text."""
+
+    section: Section
+    language: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Lookup:
+    """What a lookup found for a key: its sections, ordered by language then id. When there are none, the key is
+    unknown and `known` lists the keys that are (AD-30)."""
+
+    sections: tuple[LookedUpSection, ...]
+    known: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -84,7 +155,19 @@ class TurnRecord:
 
 @runtime_checkable
 class LanguageModel(Protocol):
-    def complete(self, system_prompt: str, history: tuple[Exchange, ...], question: str) -> Completion: ...
+    def complete(
+        self,
+        system_prompt: str,
+        history: tuple[Exchange, ...],
+        question: str,
+        *,
+        tools: tuple[ToolDefinition, ...] = (),
+        steps: tuple[ToolStep, ...] = (),
+        timeout: float | None = None,
+    ) -> Completion:
+        """One model call: the history, the question, then the turn's earlier tool `steps` (AD-28). `tools` are the
+        tools the model may call; `timeout`, when given, is the most this call may take, with no retry (AD-12)."""
+        ...
 
 
 @runtime_checkable
@@ -119,4 +202,18 @@ class KnowledgeSource(Protocol):
 class Clock(Protocol):
     def now(self) -> datetime:
         """The current time, timezone-aware in UTC."""
+        ...
+
+
+@runtime_checkable
+class KnowledgeLookup(Protocol):
+    """The published cases and stack areas, read only from the index by the tool keys the ingestion wrote (AD-30)."""
+
+    def case_study(self, slug: str, language: str | None = None) -> Lookup:
+        """The indexed chunks of the case `slug`, in `language` when given and it has chunks in it, else in both."""
+        ...
+
+    def stack(self, area: str, language: str | None = None) -> Lookup:
+        """The indexed chunks of the stack area `area`, in `language` when given and it has chunks in it, else in
+        both."""
         ...
