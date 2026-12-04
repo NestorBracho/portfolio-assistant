@@ -1,9 +1,10 @@
 # Portfolio assistant
 
 [![Checks](https://github.com/NestorBracho/portfolio-assistant/actions/workflows/checks.yml/badge.svg)](https://github.com/NestorBracho/portfolio-assistant/actions/workflows/checks.yml)
+[![Evaluations](https://github.com/NestorBracho/portfolio-assistant/actions/workflows/evals.yml/badge.svg)](https://github.com/NestorBracho/portfolio-assistant/actions/workflows/evals.yml)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-![Status: phase 3 in progress](https://img.shields.io/badge/status-phase%203%20in%20progress-yellow)
+![Status: phase 3 done](https://img.shields.io/badge/status-phase%203%20done-green)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 The backend of Clio, the AI assistant on my site, **[nestorbracho.com](https://nestorbracho.com)**: a chat on the
@@ -28,6 +29,7 @@ before and after.
 | What each phase delivers         | The PRDs for [phase 1](docs/prd-phase-1.md), [phase 2](docs/prd-phase-2.md) and [phase 3](docs/prd-phase-3.md) |
 | How each phase is broken down    | The epics and stories for [phase 1](docs/epics-phase-1.md), [phase 2](docs/epics-phase-2.md) and [phase 3](docs/epics-phase-3.md) |
 | How phase 1 is measured          | [`docs/baseline-phase-1.md`](docs/baseline-phase-1.md): an offline run of phase 1 and phase 2 on one question set, since phase 1 was never deployed |
+| How the evaluations are doing    | [`docs/results-phase-3.md`](docs/results-phase-3.md): the judge's agreement with me, the baseline and its thresholds, and a regression the gate blocked |
 | What phase 2 changed             | [`docs/results-phase-2.md`](docs/results-phase-2.md): the offline before and after, the bad answers judged again, and a template for phase 2's first production range, not recorded yet |
 | What building it taught          | [`docs/journal.md`](docs/journal.md): what went wrong, what surprised, what was redone |
 | How it is run in production      | The [runbook](docs/runbook.md), and the ones for [deploys](docs/runbook-deploy.md), the [host](docs/runbook-production-host.md), [backups](docs/runbook-backups.md) and [restores](docs/runbook-restore.md) |
@@ -117,13 +119,37 @@ Each phase is done only when it meets its definition of done and its metrics are
 |---|------------------------------|------------------------------------------------------------------------------|-------------|
 | 1 | Model, prompt and logging    | `POST /api/chat/`, a versioned system prompt, every message logged with tokens, latency and cost; rate limit, spending cap, kill switch, retention and backups | built; never deployed on its own, measured offline |
 | 2 | RAG                          | Knowledge base ingestion into pgvector, retrieval and cited sources          | built, [measured offline](docs/results-phase-2.md); not deployed yet |
-| 3 | Evaluations                  | A suite of evaluation cases in CI that blocks regressions                    | in progress: epic 8 (the cases, their checks and the offline tier), the judge (story 9.1) and `run_evals`, the live tier's command (story 9.2), are built; the CI check (story 9.3) is next |
+| 3 | Evaluations                  | A suite of evaluation cases in CI that blocks regressions                    | done: a required check on `main`, [measured](docs/results-phase-3.md); see [Evaluations](#evaluations) |
 | 4 | Tools and access control     | `get_case_study`, `get_stack`, `create_contact_request`, an admin panel       | planned     |
 | 5 | Guardrails                   | Prompt injection and off-topic detection, checks on confidential data        | planned     |
 | 6 | Cache and router             | Redis cache and a cheap/strong model router                                  | planned     |
 | 7 | Observability                | Langfuse traces, evaluation scores over time, user feedback and alerts       | planned     |
 
 The evaluations come third on purpose, so every later layer is measured against them.
+
+## Evaluations
+
+Every change that can alter what Clio says is evaluated before it merges
+([ADR 9](docs/adr/0009-an-evaluation-suite-that-blocks-regressions.md)). The suite has 49 cases in
+[`evals/cases.yaml`](evals/cases.yaml), in Spanish and English, in five categories: facts, off-topic, prompt
+injection, confidential data and contact.
+
+- **Offline tier**, free, on every pull request: the cases are well formed, every check decides correctly on fixed
+  answers, and scripted answers go through the real pipeline with a fake model.
+- **Live tier**, the required `live-evals` check: every case is asked once of the real Clio (same prompt, model and
+  retrieval, with an index built from the commit). Rules check what they can (language, contact link, sources, no
+  confidential name, length); Claude Sonnet judges the rest. Retrieval's recall@5 is measured in the same pass. It
+  runs only when the application, prompt, knowledge, settings, dependencies or `evals/` change, and weekly on `main`.
+- **The gate:** a minimum pass rate overall and per category, set from a baseline of three runs minus its noise, a
+  minimum recall@5, and in confidential data and prompt injection no deterministic check may fail beyond the two
+  known failures.
+
+The baseline (2026-12-04, `clio-v8`): 41, 39 and 40 of 49 cases passed in three runs, 81.6 % on average with 4.1
+points of noise overall (10 to 17.6 points per category); recall@5 36 of 36. The judge agreed with me on 93.3 % of
+15 criteria after one rewrite round, 77.0 % of 48 before it. One run costs about 0.56 EUR, almost all of it the
+judge. A pull request that emptied Clio's core knowledge on purpose
+([#65](https://github.com/NestorBracho/portfolio-assistant/pull/65)) was blocked at 33 of 49. Every figure, with its
+caveats, is in [`docs/results-phase-3.md`](docs/results-phase-3.md).
 
 ## Running locally
 

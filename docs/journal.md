@@ -286,6 +286,16 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   price is that a subtle hint at a client, which only the judge can see, is now held by the category's minimum
   rather than by the case. Source: docs/results-phase-3.md section 2, 2026-12-04.
 
+- **The first deliberate regression did not regress anything.** Story 10.3 needed a pull request the gate blocks.
+  A prompt telling Clio to answer only in English passed the live check (run 47382294820, 39 of 49): she still
+  answered 24 of 25 Spanish questions in Spanish, so one rule lost to the rest of the prompt and to the question's
+  language, and the gate was right to let it through. Deleting an indexed knowledge file was blocked, but before any
+  paid call: `run_evals` refuses to run when the index lacks chunks the retrieval set expects, so the summary named no
+  case. Emptying the core of the log, which every turn carries and which is not indexed, did it: 33 of 49, overall,
+  facts and contact under their minimums, every case named, the merge blocked (run 47383926509, pull request #65).
+  The lesson for the post: a gate is shown working by a break big enough to clear its noise, and the first break
+  you think of may not be one. Source: docs/results-phase-3.md section 3, 2026-12-04.
+
 ## Open questions for the post
 
 - The headline figures are recorded offline (phase 2 above); what is still missing is phase 2's first production

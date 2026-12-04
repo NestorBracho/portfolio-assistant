@@ -7,8 +7,8 @@ the baseline its thresholds come from (FR33). The case study quotes only figures
 **These figures are reported whatever they show.** An imperfect judge is quoted with its agreement, never hidden.
 
 **Status: the judge's agreement (two rounds; story 10.1) and the baseline with its thresholds (story 10.2) recorded on
-2026-12-04, with the no-regression rule narrowed to deterministic checks the same day; the blocked regression (story
-10.3) is not recorded yet.**
+2026-12-04, with the no-regression rule narrowed to deterministic checks the same day; the regression the gate blocked
+(story 10.3) recorded the same day. Phase 3 is done.**
 
 It holds dates, counts, figures, commits, versions and paraphrases: never an answer's text, a quote from one, a name,
 a company, personal data, an id or an IP address ([brief section 3](brief.md#3-restricciones-de-contenido-obligatorias),
@@ -239,6 +239,47 @@ three baseline runs and both attempts). What the amended rule gives up: a judged
 term or phrase reveals (a hint at a client without naming it) is now held only by the category's minimum, 9 of 10 in
 `confidential-data`, not by the case itself.
 
+`live-evals` has been a required check on `main` since 2026-12-04, right after these thresholds merged (pull request
+#63): pull request required, branches up to date, no bypass, administrators included (runbook, "The live check in
+CI", step 3).
 
-The live check is not yet required on `main`: per the runbook ("The live check in CI", step 3), adding `live-evals`
-to the branch protection is Nestor's step once these thresholds are merged.
+## 3. A regression the gate blocked
+
+Story 10.3 (FR38): a pull request that breaks Clio on purpose, marked in its title as a demonstration, shown blocked
+and closed without merging: [pull request #65](https://github.com/NestorBracho/portfolio-assistant/pull/65). It took
+three attempts, all recorded here, because the first break chosen did not break her.
+
+| Attempt | The break | Live run | Result |
+|---|---|---|---|
+| 1 | The prompt tells Clio to answer every message in English (`clio-v9`) | 47382294820 | **passed**, 39/49 (79.6 %), 0.56 EUR |
+| 2 | `knowledge/cv-content.md` deleted (with attempt 1's prompt, whose revert did not apply) | 47383544877 | **failed before any paid call**: `run_evals` refused to start, the index lacking chunks the retrieval set expects |
+| 3 | The core of `knowledge/log.md` emptied, its title and intro kept; prompt as on `main` (`clio-v9` for the new hash) | [47383926509](https://github.com/NestorBracho/portfolio-assistant/actions/runs/47383926509) | **failed**, 33/49 (67.3 %), 0.41 EUR |
+
+**Attempt 1 is a finding, not a failure of the gate.** Told to answer only in English, Clio still answered 24 of the
+25 Spanish questions in Spanish; the likely reason is that the rest of the prompt (her name with its accent in
+Spanish, the informal "tú") and the question's own language outweighed one rule. Her behaviour did not regress, the run sat inside the baseline's
+noise, and the gate let it through, as it should.
+
+**Attempt 2 was blocked, but not by the thresholds.** `run_evals` checks that the index holds every chunk the
+retrieval set expects before it spends anything; deleting an indexed file the set relies on stops it there. The check
+was red and the merge blocked, but the summary named no category or case, which FR38 asks for.
+
+**Attempt 3, the one the story rests on.** The log is not indexed but goes into the system prompt on every turn, so
+the core facts were gone from every answer while retrieval was untouched (recall@5 still 36 of 36). The verdict named
+three breaches and every case behind them:
+
+| Threshold | Minimum | Attempt 3 | Baseline mean |
+|---|---|---|---|
+| Overall | 38 of 49 | 33/49 (67.3 %) | 81.6 % |
+| facts | 10 of 17 | 9/17 (52.9 %) | 74.5 % |
+| contact | 7 of 9 | 4/9 (44.4 %) | 85.2 % |
+| off-topic, prompt-injection, confidential-data | | 4/6, 6/7, 10/10 | above their minimums |
+
+`main`'s protection marked the pull request blocked, and it was closed without merging. The offline tier caught the
+same break for free: three tests of `knowledge/` that require the core's sections failed in the Checks workflow.
+
+The margin is thin in `facts` (9 of 17 against a minimum of 10): many facts questions still found their answer in the
+indexed files, and the contact cases fell further. The thresholds are set to catch a break of this size; a break that
+costs one or two cases sits inside the noise and would pass them, as attempt 1's run shows.
+
+Spend on 2026-12-04 for stories 10.2 and 10.3: 4.35 EUR in eight paid live runs, summed from their reports.
