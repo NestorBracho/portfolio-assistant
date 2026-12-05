@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-30-2026 15:45
-last_updated: 12-04-2026 22:00
+last_updated: 12-05-2026 00:00
 project: portfolio-assistant
 project_key: NOKEY
 tracking_system: file-system
@@ -164,6 +164,13 @@ story_location: _bmad-output/implementation-artifacts
 #   13.1 also needs 11.2 merged (the consent check and the contact cases' fields).
 #   13.2 after 13.1 (the Lead model).
 #   14.1 last, after Epics 11-13 are merged and deployed by hand (DEPLOY_ENABLED is off).
+# Progress (12-04-2026): 11.1 (PR #71), 11.2 (PR #73), 12.1 (PR #72) and 12.2 (PR #74) merged. 12.2 is clio-v11:
+#   #76 (facts margin, outside stories) merged first and took clio-v10, so 13.1 takes clio-v12.
+#   Outside stories, merged: #75 (the server case may name Cloudflare, which the site publishes), #76 (clio-v10:
+#   rule 6 at most 80 words, rule 5 offers to explain herself, no line about which language she answers in; two
+#   facts cases matched to the log). 13.1 started 12-04-2026.
+#   Still open from #76: es-como-funcionas and es-servicios-pagina-en exceed 80 words; left for after 13.1, since it
+#   changes the same prompt.
 # Deferred to Nestor (outside the repository):
 #   - The booking calendar and its Google booking page; a Google Cloud project with the Calendar MCP API, an OAuth
 #     client with a free/busy-only grant and its refresh token (12.2's runbook).
@@ -246,18 +253,18 @@ development_status:
   10-3-a-broken-pull-request-is-blocked-and-the-readme-shows-the-su: done
   epic-10-retrospective: optional
 
-  epic-11: in-progress
-  11-1-clio-looks-up-a-case-or-the-stack-with-tools-in-a-bounded-lo: review
-  11-2-tool-selection-is-measured-by-its-own-cases: review
+  epic-11: done
+  11-1-clio-looks-up-a-case-or-the-stack-with-tools-in-a-bounded-lo: done
+  11-2-tool-selection-is-measured-by-its-own-cases: done
   epic-11-retrospective: optional
 
-  epic-12: in-progress
-  12-1-anyone-s-mcp-client-can-ask-about-nestor: review
-  12-2-clio-offers-free-slots-from-nestor-s-calendar: review
+  epic-12: done
+  12-1-anyone-s-mcp-client-can-ask-about-nestor: done
+  12-2-clio-offers-free-slots-from-nestor-s-calendar: done
   epic-12-retrospective: optional
 
-  epic-13: backlog
-  13-1-a-lead-is-created-with-consent-under-limits-and-reaches-nest: backlog
+  epic-13: in-progress
+  13-1-a-lead-is-created-with-consent-under-limits-and-reaches-nest: in-progress
   13-2-nestor-reviews-leads-in-an-admin-only-he-can-reach: backlog
   epic-13-retrospective: optional
 
