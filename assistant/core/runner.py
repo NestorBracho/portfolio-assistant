@@ -43,6 +43,7 @@ class Runner:
         *,
         page_path: str | None = None,
         page_title: str | None = None,
+        visitor_key: str | None = None,
     ) -> TurnResult:
         # A failure before the turn exists raises without a record
         started_at = self._clock.now()
@@ -58,6 +59,7 @@ class Runner:
             history=tuple(history),
             page_path=page_path,
             page_title=page_title,
+            visitor_key=visitor_key,
         )
 
         try:

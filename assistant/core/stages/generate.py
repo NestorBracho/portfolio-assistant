@@ -28,7 +28,7 @@ from assistant.core.markup import escape
 from assistant.core.messages import message_for
 from assistant.core.ports import Clock, LanguageModel, Section, ToolDefinition, ToolStep, Usage
 from assistant.core.pricing import Prices, UnknownModelError, ceiling_cost_eur, cost_eur
-from assistant.core.tools import Tool, execute
+from assistant.core.tools import Tool, ToolContext, execute
 from assistant.core.turn import Continue, Reason, Reply, StageFailed, Turn
 
 CUT_OFF_STOP_REASON = 'max_tokens'
@@ -180,8 +180,9 @@ class Generate:
             if number == MAX_MODEL_CALLS:
                 return reply(Reason.TOOL_LIMIT)
             outputs = []
+            context = ToolContext(turn.conversation_id, turn.message_id, turn.visitor_key)
             for use in completion.tool_uses:
-                executed = execute(self._tools, use)
+                executed = execute(self._tools, use, context)
                 outputs.append(executed.output)
                 records.append(executed.record)
                 returned.extend(executed.sections)

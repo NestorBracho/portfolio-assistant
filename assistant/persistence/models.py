@@ -1,5 +1,5 @@
-"""Conversations and their messages, one message per chat turn (FR6, AD-8, AD-10), and the knowledge chunks the
-retrieval index holds (FR15, ADR 8).
+"""Conversations and their messages, one message per chat turn (FR6, AD-8, AD-10), the knowledge chunks the
+retrieval index holds (FR15, ADR 8), and the leads Clio passes on to Nestor (FR49, AD-33).
 
 Only the `django_store` adapter, the admin, migrations and management commands use these models; the core works with
 its own dataclasses.
@@ -10,6 +10,7 @@ import uuid
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 from pgvector.django import VectorField
 
 from assistant.core.turn import Reason
@@ -140,3 +141,56 @@ class KnowledgeChunk(models.Model):
 
     def __str__(self):
         return self.id
+
+
+class LeadStatus(models.TextChoices):
+    """Where Nestor is with a lead, set by him in the admin (FR49, FR54)."""
+
+    NEW = 'new'
+    HANDLED = 'handled'
+    SPAM = 'spam'
+
+
+class LeadVisitorType(models.TextChoices):
+    """Who the visitor said they are, as `create_contact_request` takes it (FR44)."""
+
+    RECRUITER = 'recruiter'
+    CLIENT = 'client'
+    OTHER = 'other'
+
+
+class Lead(models.Model):
+    """A visitor's details, passed on with their consent (FR49, AD-33). Only the `django_leads` adapter creates one,
+    for `create_contact_request`; `send_lead_emails` emails it to Nestor once and sets `emailed_at` (AD-35);
+    `purge_texts` empties its name, company, email and message after 90 days, keeping the row (FR52, AD-9).
+
+    The details are personal data: they live here and in Nestor's email only, never in a log line, a message record or
+    an exception (NFR16). `__str__` is the id alone. The visitor key that counted it is never stored.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name='leads')
+    # The turn that created it: its message is saved only when the turn ends (AD-5), so this is a plain UUID, no key
+    message_id = models.UUIDField()
+    visitor_type = models.CharField(max_length=16, choices=LeadVisitorType.choices)
+    name = models.CharField(max_length=100, blank=True)
+    company = models.CharField(max_length=100, blank=True)
+    email = models.CharField(max_length=254, blank=True)
+    message = models.TextField(blank=True)
+    status = models.CharField(max_length=16, choices=LeadStatus.choices, default=LeadStatus.NEW)
+    created_at = models.DateTimeField(default=timezone.now)
+    # When Nestor was emailed; null until the outbox sends it (AD-35)
+    emailed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [models.UniqueConstraint(fields=['conversation'], name='one_lead_per_conversation')]
+        indexes = [
+            # The duplicate check: the same email within a day
+            models.Index(fields=['email', 'created_at'], name='lead_email_created'),
+            # The outbox: unsent leads, oldest first
+            models.Index(fields=['created_at'], name='lead_unsent', condition=models.Q(emailed_at__isnull=True)),
+        ]
+
+    def __str__(self):
+        return str(self.id)

@@ -194,6 +194,48 @@ MCP_RATE_LIMITS = (
 )
 
 
+def _non_negative_int(name):
+    """A count from the environment with no default: empty is 0."""
+    raw = env.str(name, default='').strip() or '0'
+    if not (raw.isascii() and raw.isdigit()):
+        raise ImproperlyConfigured(f'{name} must be a whole number, 0 or more, not {raw!r}')
+    return int(raw)
+
+
+# The lead limits (FR50, AD-33): how many leads one visitor key, and the whole site, may create per UTC day. They have
+# no default here on purpose: their values are configuration on the instance, not written in the repository, and
+# unset (0) every lead is refused, so a missing value fails closed. One lead per conversation is a constraint in the
+# database, not a setting. docs/runbook-leads.md says how to set them and lower them to test them
+LEAD_LIMIT_PER_VISITOR_DAY = _non_negative_int('LEAD_LIMIT_PER_VISITOR_DAY')
+LEAD_LIMIT_PER_SITE_DAY = _non_negative_int('LEAD_LIMIT_PER_SITE_DAY')
+
+# The lead email (FR51, AD-35): `send_lead_emails` sends each new lead to LEAD_EMAIL_TO through Gmail's SMTP, signed
+# in with the account's app password, from the cron service only, never in a request. Empty user, password or
+# destination: nothing is sent, the leads wait unsent, and the heartbeat stops after 15 minutes. HEALTHCHECK_LEADS_URL
+# is the Healthchecks.io check pinged when no lead older than 15 minutes is unsent; empty, no ping is sent
+LEAD_EMAIL_USER = env.str('LEAD_EMAIL_USER', default='').strip()
+# Read straight from the environment, not through `env.str`, which would read a password starting with `$` as the name
+# of another variable. Gmail shows an app password in groups of four: the spaces are not part of it
+LEAD_EMAIL_APP_PASSWORD = env.ENVIRON.get('LEAD_EMAIL_APP_PASSWORD', '').replace(' ', '').strip()
+LEAD_EMAIL_TO = env.str('LEAD_EMAIL_TO', default='').strip()
+# Django's mailers (6.1): the one mailer, Gmail's SMTP with STARTTLS and a 10 s timeout (AD-35). Tests replace it with
+# the in-memory backend
+MAILERS = {
+    'default': {
+        'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+        'OPTIONS': {
+            'host': env.str('LEAD_EMAIL_HOST', default='smtp.gmail.com').strip(),
+            'port': _positive_int('LEAD_EMAIL_PORT', '587'),
+            'username': LEAD_EMAIL_USER,
+            'password': LEAD_EMAIL_APP_PASSWORD,
+            'use_tls': True,
+            'timeout': 10,
+        },
+    }
+}
+HEALTHCHECK_LEADS_URL = env.str('HEALTHCHECK_LEADS_URL', default='').strip()
+
+
 # Voyage AI embeddings (ADR 8): the key is needed by `ingest_knowledge` and by retrieval; empty, each turn gets the
 # core alone (story 6.1). The dimensions size the pgvector column, so changing them or the model needs a migration
 # and a full re-ingestion

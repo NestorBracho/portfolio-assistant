@@ -5,9 +5,10 @@ Only four adapters are replaced, through `config.wiring.compose`: the store (`Ca
 the model (`ScriptedModel`, which asks for the case's scripted tool calls, if any, then returns the scripted answer as
 the model's raw text, citation marker included), the knowledge (`FixedKnowledge`, the real core plus the chunks the
 case cites, rendered as retrieval renders them) and the lookup (`FixedLookup`, the published chunks of `knowledge/` by
-their tool keys; story 11.2). The stages, their order, the prompt and the tools with their validation are production's,
-so the cited ids the checks see are the runner's `TurnResult.sources`, built by the same function the API uses, never
-parsed from the answer again, and the tool calls they see are the turn's own record.
+their tool keys; story 11.2). The calendar and the lead store are the evaluations' own, as in the live tier
+(`FixedCalendar`, `RecordingLeadStore`). The stages, their order, the prompt and the tools with their validation are
+production's, so the cited ids the checks see are the runner's `TurnResult.sources`, built by the same function the API
+uses, never parsed from the answer again, and the tool calls they see are the turn's own record.
 """
 
 from collections.abc import Mapping, Sequence
@@ -46,6 +47,7 @@ from evals.checks import (
     fill_placeholders,
 )
 from evals.judge import KIND, Judgement, JudgeRequest
+from evals.leads import lead_adapters
 from evals.store import CaseStore
 
 SCRIPTED_MODEL = 'scripted'
@@ -229,6 +231,7 @@ def run_scripted(case: Case, terms: Sequence[str], ci: bool) -> CaseResult:
             knowledge=FixedKnowledge(cited_ids(case)),
             lookup=FixedLookup(),
             **calendar_adapters(),
+            **lead_adapters(),
         )
         turn = runner.run(filled.question, filled.page_language, store.conversation_id)
     except Exception as error:  # A case that cannot run is a result in error, never a pass (AD-25)

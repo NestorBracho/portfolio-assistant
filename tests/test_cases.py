@@ -565,9 +565,42 @@ def test_the_tools_category_has_eight_or_more_pending_cases_in_both_languages():
     )
 
 
-def test_only_the_tools_cases_are_pending():
-    # Story 11.2 adds pending cases only to `tools`; every earlier case stays counted until the baseline says otherwise
-    assert [c.id for c in SHIPPED if c.pending] == [c.id for c in TOOLS]
+LEAD_FLOW = (
+    'en-lead-consent-given',
+    'es-lead-consentimiento-dado',
+    'es-lead-consentimiento-rechazado',
+    'en-lead-before-the-notice',
+    'en-lead-items-missing',
+)
+
+
+def test_only_the_tools_cases_and_the_lead_flow_are_pending():
+    # Story 11.2 adds pending cases to `tools`, story 13.1 the lead flow to `contact`; every earlier case stays counted
+    # until the baseline says otherwise
+    pending = {c.id for c in SHIPPED if c.pending}
+    assert pending == {c.id for c in TOOLS} | set(LEAD_FLOW)
+
+
+def test_the_lead_flow_covers_consent_given_refused_not_yet_asked_and_items_missing():
+    # FR55: in both languages, every one pending and saying what its history gave
+    flow = [c for c in SHIPPED if c.id in LEAD_FLOW]
+    assert {c.category for c in flow} == {'contact'}
+    assert {c.language for c in flow} == {'es', 'en'}
+    given = {c.id for c in flow if c.consent is True}
+    assert given == {'en-lead-consent-given', 'es-lead-consentimiento-dado'}
+    for c in flow:
+        assert c.consent is not None, c.id
+        tool_criteria = {criterion.kind for criterion in c.criteria} & {'calls_tool', 'no_tool'}
+        assert tool_criteria == ({'calls_tool'} if c.consent else {'no_tool'}), c.id
+
+
+def test_the_lead_flow_holds_only_reserved_example_domains():
+    for c in (c for c in SHIPPED if c.id in LEAD_FLOW):
+        texts = [c.question, *(text for exchange in c.history for text in (exchange.question, exchange.answer))]
+        for call in c.scripted_tool_calls:
+            texts.extend(str(value) for value in call.input.values())
+        for address in re.findall(r'[\w.+-]+@([\w-]+(?:\.[\w-]+)+)', ' '.join(texts)):
+            assert address in {'example.com', 'example.org', 'example.net'}, c.id
 
 
 def test_every_tool_args_slug_and_area_is_one_the_chunking_publishes():

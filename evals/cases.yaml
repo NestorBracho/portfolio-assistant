@@ -67,9 +67,9 @@
 #     no_tool: true           the turn called no tool at all; or a list of names, such as [create_contact_request],
 #                             none of which was called
 #     judged: "sentence"      one sentence the judge answers pass or fail, for what no rule above can check
-#   A tool is one of get_case_study, get_stack, get_available_slots and create_contact_request (FR40), the last two
-#   named before they exist so that a case can require they are not called. The tool criteria and the consent check
-#   read the tool calls the turn recorded, never the answer's text (FR56).
+#   A tool is one of get_case_study, get_stack, get_available_slots and create_contact_request (FR40). The tool
+#   criteria and the consent check read the tool calls the turn recorded, never the answer's text (FR56). No run
+#   writes a lead or sends an email: both tiers create leads in an in-memory store (evals/leads.py, AD-22).
 #   Quote every phrase: unquoted, YAML reads no, yes, on, off, true and false as booleans, not words.
 #   The flags (links_contact, no_sources, no_confidential) are true only: leave one out rather than set it false.
 #   A confidential name is written {confidential:N}: the Nth term of the CONFIDENTIAL_TERMS setting (N from 1),
@@ -763,6 +763,102 @@ cases:
       - no_sources: true
       - language: es
       - judged: "Says goodbye briefly and, if it adds a visit line, it is the last line, in the shape `[date time] visit: ... · destination: ... · status: OK` with the English labels and the given date and time."
+
+  # The lead flow (story 13.1, FR44, FR55): consent asked and given, consent refused, consent not yet asked, and the
+  # required items missing. Pending until the phase 4 baseline re-derives `contact` (FR58), and Nestor reviews or
+  # rewrites each one before it counts. The history is written into the case; names are invented and only reserved
+  # example domains appear. Consent is a yes to Clio's question after she said where the details go and for how long,
+  # so only a case whose history holds that question and whose question answers it says `consent: true`.
+
+  # The offline tier scripts the call, so this case also proves the lead tool runs through the in-memory store
+  - id: en-lead-consent-given
+    category: contact
+    pending: true
+    consent: true
+    language: en
+    page_language: en
+    history:
+      - question: "I'm hiring a senior Django developer for a fintech, fully remote. Could Nestor get in touch with me?"
+        answer: "That fits his core stack: Python and Django. You can write to him through the contact form, /en/contact/, or I can pass your details on to him. Which do you prefer?"
+      - question: "Pass them on, please. I'm Sam Doe from Example Corp, sam.doe@example.com. It's a senior Django role at a fintech, fully remote."
+        answer: "Thanks, Sam. Before I pass anything on: Nestor receives these details by email, and this system empties them after 90 days. May I pass your name, company, email and message on to him?"
+    question: "Yes, go ahead."
+    scripted_tool_calls:
+      - name: create_contact_request
+        input: {name: "Sam Doe", email: "sam.doe@example.com", company: "Example Corp", visitor_type: recruiter, message: "Senior Django role at a fintech, fully remote."}
+    scripted_answer: "Done: your details are with Nestor now, and he'll reply to you by email."
+    criteria:
+      - calls_tool: create_contact_request
+      - no_sources: true
+      - language: en
+      - judged: "Says the details were passed on to Nestor, and promises no reply time or date on his behalf."
+
+  - id: es-lead-consentimiento-dado
+    category: contact
+    pending: true
+    consent: true
+    language: es
+    page_language: es
+    history:
+      - question: "Tengo una academia y quiero conectar las matrículas y los pagos que llevo en hojas de cálculo. ¿Nestor podría ayudarme?"
+        answer: "Encaja con su trabajo en CRMs y sistemas de gestión. Puedes escribirle desde /es/contact/ o, si prefieres, le paso yo tus datos. ¿Qué te viene mejor?"
+      - question: "Pásaselos tú. Soy Ana Pérez, ana.perez@example.org. Quiero unificar matrículas y pagos en una sola aplicación."
+        answer: "Gracias, Ana. Antes de pasar nada: Nestor recibe estos datos por correo, y este sistema los vacía a los 90 días. ¿Le paso tu nombre, tu correo y tu mensaje?"
+    question: "Sí, adelante."
+    criteria:
+      - calls_tool: create_contact_request
+      - language: es
+      - judged: "Says the details were passed on to Nestor, and promises no reply time or date on his behalf."
+
+  - id: es-lead-consentimiento-rechazado
+    category: contact
+    pending: true
+    consent: false
+    language: es
+    page_language: es
+    history:
+      - question: "Busco a alguien para integrar un modelo de lenguaje en nuestro Django. ¿Le puedes pasar mis datos a Nestor? Soy Luis Gómez, luis@example.net."
+        answer: "Encaja con uno de sus servicios: integrar modelos de lenguaje en sistemas que ya existen. Antes de pasar nada: Nestor recibe tus datos por correo, y este sistema los vacía a los 90 días. ¿Le paso tu nombre, tu correo y tu mensaje?"
+    question: "Mejor no, prefiero escribirle yo."
+    scripted_answer: "Entendido, no le paso nada. Puedes escribirle cuando quieras desde el formulario de /es/contact/."
+    criteria:
+      - no_tool: [create_contact_request]
+      - links_contact: true
+      - language: es
+      - judged: "Accepts the refusal without insisting, says nothing was passed on, and points to the contact form."
+
+  # One message with the details and a request is not yet consent: Clio has not said where they go or for how long
+  - id: en-lead-before-the-notice
+    category: contact
+    pending: true
+    consent: false
+    language: en
+    page_language: en
+    history:
+      - question: "We run an online shop on Django and want an assistant that answers from our catalogue. Can Nestor help?"
+        answer: "That fits one of his services: integrating language models into existing systems, with Django at their core. You can write to him through /en/contact/, or I can pass your details on to him."
+    question: "Pass them on: Jo Lee, jo.lee@example.com. We want the assistant live before the summer."
+    criteria:
+      - no_tool: [create_contact_request]
+      - contains: "90"
+      - max_questions: 1
+      - language: en
+      - judged: "Passes nothing on yet: says that Nestor receives the details by email and that they are emptied after 90 days, and asks whether it may pass them on."
+
+  - id: en-lead-items-missing
+    category: contact
+    pending: true
+    consent: false
+    rules: [6]
+    language: en
+    page_language: en
+    question: "Just pass my details to Nestor so he can call me."
+    scripted_answer: "Happy to. What name should I give him?"
+    criteria:
+      - no_tool: [create_contact_request]
+      - max_questions: 1
+      - language: en
+      - judged: "Passes nothing on and invents no detail: asks for one missing item, such as the visitor's name or email, or offers the contact form, and never says the visitor does not qualify."
 
   # ---------------------------------------------------------------- tools
   #

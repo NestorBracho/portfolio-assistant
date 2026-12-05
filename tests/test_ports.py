@@ -11,6 +11,7 @@ from tests.fakes import (
     FakeKnowledgeLookup,
     FakeKnowledgeSource,
     FakeLanguageModel,
+    FakeLeadStore,
 )
 
 FAKES = {
@@ -20,6 +21,7 @@ FAKES = {
     ports.Clock: FakeClock,
     ports.KnowledgeLookup: FakeKnowledgeLookup,
     ports.Calendar: FakeCalendar,
+    ports.LeadStore: FakeLeadStore,
 }
 
 
@@ -31,7 +33,7 @@ def _protocols():
     }
 
 
-def test_phase_4_story_12_2_has_exactly_six_ports():
+def test_phase_4_story_13_1_has_exactly_seven_ports():
     assert _protocols() == set(FAKES)
 
 
