@@ -202,7 +202,7 @@ def test_the_fixed_calendar_imports_nothing_that_could_reach_a_network():
 
 def test_both_tiers_compose_with_the_fixed_calendar():
     live = inspect.getsource(run_evals)
-    assert live.count('compose(') == live.count('**calendar_adapters())') == 2
+    assert live.count('compose(') == live.count('**calendar_adapters(), **lead_adapters())') == 2
     from evals import scripted
 
     assert '**calendar_adapters()' in inspect.getsource(scripted.run_scripted)

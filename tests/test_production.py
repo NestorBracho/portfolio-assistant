@@ -369,6 +369,11 @@ def test_the_crontab_ingests_at_0215_then_purges_texts_at_0245_utc():
     assert 'UTC' in (DEPLOY / 'crontab').read_text(encoding='utf-8')
 
 
+def test_the_crontab_sends_lead_emails_every_minute():
+    # FR51, AD-35: the outbox, from the cron service only, never in a request
+    assert '* * * * * python manage.py send_lead_emails' in _crontab_jobs()
+
+
 def test_no_service_mounts_the_docker_socket():
     for name in ('docker-compose.yml', 'docker-compose.prod.yml'):
         assert 'docker.sock' not in (DEPLOY / name).read_text(encoding='utf-8')

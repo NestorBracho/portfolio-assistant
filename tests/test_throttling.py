@@ -37,7 +37,7 @@ class RecordingRunner:
     def __init__(self):
         self.calls = []
 
-    def run(self, question, page_language, conversation_id=None, *, page_path=None, page_title=None):
+    def run(self, question, page_language, conversation_id=None, *, page_path=None, page_title=None, visitor_key=None):
         self.calls.append((question, page_language, conversation_id))
         return TurnResult(conversation_id or CONVERSATION_ID, 'An answer.', Reason.ANSWERED)
 

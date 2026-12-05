@@ -1,8 +1,10 @@
-"""Story 3.1: `purge_texts` empties the texts of messages older than 90 days and keeps every row (FR7, AD-9)."""
+"""Story 3.1: `purge_texts` empties the texts of messages older than 90 days and keeps every row (FR7, AD-9); from
+story 13.1 it empties the details of leads older than 90 days too, keeping the row (FR52)."""
 
 import io
 import json
 import logging
+import uuid
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -19,7 +21,7 @@ from assistant.api.json_log import JsonFormatter
 from assistant.core.runner import Runner
 from assistant.core.turn import Continue
 from assistant.persistence.management.commands.purge_texts import RETENTION_DAYS
-from assistant.persistence.models import Conversation, Message
+from assistant.persistence.models import Conversation, Lead, Message
 from tests.fakes import FakeClock
 
 pytestmark = pytest.mark.django_db
@@ -53,6 +55,21 @@ def message(conversation, created_at, question=QUESTION, answer=ANSWER, reason='
     return Message.objects.create(
         conversation=conversation, created_at=created_at, question=question, answer=answer, reason=reason, **values
     )
+
+
+def lead(conversation, created_at, **fields):
+    values = {
+        'message_id': uuid.UUID('00000000-0000-4000-8000-000000000001'),
+        'visitor_type': 'recruiter',
+        'name': 'Sam Doe',
+        'company': 'Example Corp',
+        'email': 'sam.doe@example.com',
+        'message': 'A Django role, remote.',
+        'status': 'handled',
+        'emailed_at': created_at + timedelta(minutes=1),
+        **fields,
+    }
+    return Lead.objects.create(conversation=conversation, created_at=created_at, **values)
 
 
 def purge():
@@ -180,6 +197,7 @@ def test_it_logs_one_json_line_with_the_count_and_cutoff_and_no_text_or_id(froze
         'message': 'texts purged',
         'event': 'texts_purged',
         'emptied': 2,
+        'leads_emptied': 0,
         'cutoff': '2026-09-01T02:45:00Z',
     }
     for secret in (QUESTION, ANSWER, 'visitor@example.com', '203.0.113.7', str(conversation.id), str(old.id)):
@@ -257,12 +275,14 @@ def test_an_empty_table_logs_zero(frozen, caplog):
     assert record.emptied == 0
 
 
-def test_it_makes_exactly_one_query(frozen, django_assert_num_queries):
+def test_it_makes_one_update_per_table_in_one_transaction(frozen, django_assert_num_queries):
     conversation = Conversation.objects.create()
     message(conversation, NOW - timedelta(days=91))
     message(conversation, NOW - timedelta(days=1))
+    lead(conversation, NOW - timedelta(days=91))
 
-    with django_assert_num_queries(1):
+    # The savepoint, the two updates and its release: the test's own transaction wraps the command's
+    with django_assert_num_queries(4):
         purge()
 
 
@@ -290,3 +310,42 @@ def test_a_database_error_logs_one_line_without_its_message_and_exits_1(frozen, 
     assert parsed['error_kind'] == 'OperationalError'
     assert QUESTION not in line
     assert 'server closed' not in line
+
+
+LEAD_DETAILS = ('name', 'company', 'email', 'message')
+
+
+def test_leads_older_than_90_days_lose_their_details_and_keep_the_rest(frozen, caplog):
+    old_conversation, new_conversation, edge_conversation = (Conversation.objects.create() for _ in range(3))
+    old = lead(old_conversation, CUTOFF - timedelta(seconds=1))
+    edge = lead(edge_conversation, CUTOFF, email='edge@example.org')
+    new = lead(new_conversation, NOW - timedelta(days=1), email='new@example.net')
+    before = model_to_dict(old)
+
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        purge()
+
+    old.refresh_from_db()
+    assert {field: getattr(old, field) for field in LEAD_DETAILS} == dict.fromkeys(LEAD_DETAILS, '')
+    after = model_to_dict(old)
+    for field in ('conversation', 'message_id', 'visitor_type', 'status', 'created_at', 'emailed_at'):
+        assert after[field] == before[field], field
+    # Strictly before the cutoff, as for messages
+    for kept in (edge, new):
+        kept.refresh_from_db()
+        assert kept.name == 'Sam Doe' and kept.email and kept.message
+    (record,) = _purge_records(caplog)
+    assert record.leads_emptied == 1
+    line = JsonFormatter().format(record)
+    for secret in ('Sam Doe', 'Example Corp', 'sam.doe@example.com', 'A Django role', str(old.id)):
+        assert secret not in line
+
+
+def test_a_second_run_empties_no_lead_again(frozen, caplog):
+    lead(Conversation.objects.create(), NOW - timedelta(days=91))
+    purge()
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        purge()
+    (record,) = _purge_records(caplog)
+    assert record.leads_emptied == 0

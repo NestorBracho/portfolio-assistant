@@ -16,7 +16,8 @@ Then, in order:
   1. Retrieval: every question of `evals/retrieval.yaml` embedded in one batch and searched, recall@k and MRR for
      k = 3, 5, 8 and `RETRIEVAL_K`, through `persistence/retrieval_run`, as `evaluate_retrieval` measures them.
   2. Each case of `evals/cases.yaml`, in order: its placeholders filled; a runner composed by `config.wiring.compose`
-     with only the store replaced by a `CaseStore` (production's stages, prompt, model and retrieval); one turn; the
+     with only the store replaced by a `CaseStore`, the calendar by fixed slots and the lead store by an in-memory
+     one (production's stages, prompt, model and retrieval; no lead written, no email sent); one turn; the
      deterministic checks, the tool criteria and the consent check reading the tool calls the turn recorded; then one
      judge call with its judged criteria, given the sections the tools returned as well as those retrieved. A
      `pending` case runs like any other and is reported apart (FR58). A turn that raises gives the case one `run`
@@ -97,6 +98,7 @@ from evals.judge import (
 )
 from evals.judge import MAX_TOKENS as JUDGE_MAX_TOKENS
 from evals.judge import render_request as render_judge_request
+from evals.leads import lead_adapters
 from evals.report import CaseRun, build_report, render_summary, retrieval_entry
 from evals.scoring import THRESHOLDS, ThresholdsError, case_passed, load_thresholds, verdict
 from evals.store import CaseStore
@@ -296,7 +298,7 @@ class Command(BaseCommand):
         except IndexNotReady as error:
             raise CommandError(str(error)) from None
         try:
-            compose(store=CaseStore(), **calendar_adapters())
+            compose(store=CaseStore(), **calendar_adapters(), **lead_adapters())
         except Exception as error:  # A composition that cannot be built would fail every case
             raise CommandError(f'The production composition cannot be built: {type(error).__name__}') from None
         if report_path.resolve() == summary_path.resolve():
@@ -365,7 +367,7 @@ class Command(BaseCommand):
         store = CaseStore(filled.history)
         raised = None
         try:
-            runner = compose(store=store, **calendar_adapters())
+            runner = compose(store=store, **calendar_adapters(), **lead_adapters())
             turn = runner.run(filled.question, filled.page_language, store.conversation_id)
         except Exception as error:  # A case that cannot run is a result in error, never a pass (AD-25)
             raised = error

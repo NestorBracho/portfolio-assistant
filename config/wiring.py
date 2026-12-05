@@ -10,6 +10,7 @@ from django.conf import settings
 from django.core.cache import caches
 
 from assistant.adapters.anthropic_model import AnthropicModel
+from assistant.adapters.django_leads import DjangoLeadStore, LeadLimits
 from assistant.adapters.django_store import DjangoConversationStore
 from assistant.adapters.google_calendar import GoogleCalendar
 from assistant.adapters.pgvector_knowledge import PgvectorKnowledge
@@ -24,6 +25,7 @@ from assistant.core.ports import (
     KnowledgeLookup,
     KnowledgeSource,
     LanguageModel,
+    LeadStore,
     ToolDefinition,
 )
 from assistant.core.runner import Runner
@@ -35,7 +37,7 @@ from assistant.persistence.voyage_embeddings import VoyageEmbeddings
 from assistant.prompts.versions import CurrentPrompt, load_current, read_tool_descriptions
 
 # Clio's tools, fixed here (AD-29): the order they are sent in, and in which the prompt hash covers them
-CLIO_TOOLS = (tools.GET_CASE_STUDY, tools.GET_STACK, tools.GET_AVAILABLE_SLOTS)
+CLIO_TOOLS = (tools.GET_CASE_STUDY, tools.GET_STACK, tools.GET_AVAILABLE_SLOTS, tools.CREATE_CONTACT_REQUEST)
 # The tools that read the index, built from the lookup alone
 _TOOL_FACTORIES = {tools.GET_CASE_STUDY: tools.get_case_study, tools.GET_STACK: tools.get_stack}
 # The public MCP server's tools (AD-31): exactly these two, read-only, never the calendar's or the lead's
@@ -76,6 +78,14 @@ def build_calendar() -> GoogleCalendar:
     )
 
 
+def build_leads() -> DjangoLeadStore:
+    """The leads in PostgreSQL, their daily limits counted in Redis (AD-33). It touches neither until a lead is asked
+    for."""
+    return DjangoLeadStore(
+        caches['default'], LeadLimits(settings.LEAD_LIMIT_PER_VISITOR_DAY, settings.LEAD_LIMIT_PER_SITE_DAY)
+    )
+
+
 def compose(
     *,
     store: ConversationStore | None = None,
@@ -85,11 +95,12 @@ def compose(
     lookup: KnowledgeLookup | None = None,
     calendar: Calendar | None = None,
     booking_url: str | None = None,
+    leads: LeadStore | None = None,
 ) -> Runner:
     """The pipeline composition, written once (AD-3, AD-22): each adapter left as None is production's. The
-    evaluations pass their own store and calendar with its booking page (so no run reads Nestor's calendar), and
-    offline also their own model, knowledge and lookup; the stages, their order, the prompt and the tools are always
-    these."""
+    evaluations pass their own store, calendar with its booking page and lead store (so no run reads Nestor's
+    calendar, writes a lead or sends an email), and offline also their own model, knowledge and lookup; the stages,
+    their order, the prompt and the tools are always these."""
     clock = SystemClock() if clock is None else clock
     definitions = tool_definitions()
     prompt = current_prompt(definitions)
@@ -109,10 +120,13 @@ def compose(
         calendar = build_calendar()
     if booking_url is None:
         booking_url = settings.CALENDAR_BOOKING_URL
+    if leads is None:
+        leads = build_leads()
     built = {name: factory(lookup) for name, factory in _TOOL_FACTORIES.items()}
     built[tools.GET_AVAILABLE_SLOTS] = tools.get_available_slots(
         calendar, clock, settings.CALENDAR_SLOT_POLICY, booking_url
     )
+    built[tools.CREATE_CONTACT_REQUEST] = tools.create_contact_request(leads)
     # The pipeline composition: `kill_switch` first, so a disabled turn spends nothing, not even a query; `budget`
     # next, so a turn over the cap reaches neither knowledge nor the model; `generate` renders the core and
     # sections that `knowledge` writes to the turn, then runs the tool loop, checking the cap before every call

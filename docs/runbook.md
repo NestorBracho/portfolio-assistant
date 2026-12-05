@@ -159,8 +159,9 @@ commit and reaches the host with a deploy (or a rollback), never by editing a fi
 | Job           | When          | What it does                                                                                 |
 |---------------|---------------|----------------------------------------------------------------------------------------------|
 | `ingest_knowledge --quiet` | 02:15 every day | Brings the knowledge index in line with `knowledge/` and the blog's RSS feeds, so a post published that day is in the index by morning without a deploy (FR15, [ADR 8](adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md)). A night with no new post embeds nothing |
-| `purge_texts` | 02:45 every day | Empties the question and answer of every message created more than 90 days ago (FR7, AD-9). The row, its metrics and its conversation stay |
+| `purge_texts` | 02:45 every day | Empties the question and answer of every message, and the name, company, email and message of every lead, created more than 90 days ago (FR7, FR52, AD-9). The rows, their metrics and their conversation stay |
 | `backup`      | 03:15 every day | Dumps the database to S3, kept 14 days, and pings Healthchecks.io only on success (FR8): [backups runbook](runbook-backups.md) |
+| `send_lead_emails` | every minute | Emails each new lead to Nestor through Gmail's SMTP, marks it sent, leaves a failure for the next minute, and pings the outbox heartbeat while no lead older than 15 minutes is unsent (FR51, AD-35): [leads runbook](runbook-leads.md) |
 | `restore_check` | 05:00 Sundays | Restores the latest backup into a throwaway database, checks the migrations, conversation and message tables hold rows, drops it, and only then pings the restore heartbeat (FR8, AD-13). Its log lines, failures and the real restore are in the [restore runbook](runbook-restore.md) |
 
 supercronic never starts a job while the previous run of the same job is still going, and it keeps running when a
@@ -178,8 +179,8 @@ $COMPOSE logs --tail 100 cron
 Locally, `docker compose --env-file .env -f deploy/docker-compose.yml logs cron`. Every line is JSON: supercronic's
 own (`read crontab`, `starting`, `job succeeded` or `error running command`, each with the job's `job.command`), and
 each command's own line passed through as it is. A run of `purge_texts` logs one line, `"message": "texts purged"`,
-with `emptied` (how many messages lost their texts in that run, 0 when nothing was due) and `cutoff` (messages created
-before it were purged). It never holds a text or an id.
+with `emptied` (how many messages lost their texts in that run, 0 when nothing was due), `leads_emptied` (the same for
+leads' details) and `cutoff` (rows created before it were purged). It never holds a text or an id.
 
 A run of `ingest_knowledge --quiet` logs one line, `"event": "knowledge_ingested"`, with `added`, `changed`, `removed`,
 `unchanged`, `tokens` (embedded in that run), `index_version` and `feeds_failed` (the languages whose feed failed),
