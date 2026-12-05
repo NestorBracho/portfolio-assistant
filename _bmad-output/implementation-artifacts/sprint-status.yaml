@@ -164,8 +164,8 @@ story_location: _bmad-output/implementation-artifacts
 #   13.1 also needs 11.2 merged (the consent check and the contact cases' fields).
 #   13.2 after 13.1 (the Lead model).
 #   14.1 last, after Epics 11-13 are merged and deployed by hand (DEPLOY_ENABLED is off).
-# Progress (12-04-2026): 11.1 (PR #71), 11.2 (PR #73) and 12.1 (PR #72) merged. 12.2 (PR #74) open and green on
-#   clio-v11: #76 (facts margin, outside stories) merged first and took clio-v10, so 13.1 takes the next free version.
+# Progress (12-04-2026): 11.1 (PR #71), 11.2 (PR #73), 12.1 (PR #72) and 12.2 (PR #74) merged. 12.2 is clio-v11:
+#   #76 (facts margin, outside stories) merged first and took clio-v10, so 13.1 takes clio-v12.
 #   Outside stories, merged: #75 (the server case may name Cloudflare, which the site publishes), #76 (clio-v10:
 #   rule 6 at most 80 words, rule 5 offers to explain herself, no line about which language she answers in; two
 #   facts cases matched to the log). 13.1 started 12-04-2026.
@@ -258,9 +258,9 @@ development_status:
   11-2-tool-selection-is-measured-by-its-own-cases: done
   epic-11-retrospective: optional
 
-  epic-12: in-progress
+  epic-12: done
   12-1-anyone-s-mcp-client-can-ask-about-nestor: done
-  12-2-clio-offers-free-slots-from-nestor-s-calendar: review
+  12-2-clio-offers-free-slots-from-nestor-s-calendar: done
   epic-12-retrospective: optional
 
   epic-13: in-progress

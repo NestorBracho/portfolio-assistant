@@ -4,7 +4,7 @@
 [![Evaluations](https://github.com/NestorBracho/portfolio-assistant/actions/workflows/evals.yml/badge.svg)](https://github.com/NestorBracho/portfolio-assistant/actions/workflows/evals.yml)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-![Status: phase 3 done](https://img.shields.io/badge/status-phase%203%20done-green)
+![Status: phase 4 in progress](https://img.shields.io/badge/status-phase%204%20in%20progress-yellow)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 The backend of Clio, the AI assistant on my site, **[nestorbracho.com](https://nestorbracho.com)**: a chat on the
@@ -26,8 +26,8 @@ before and after.
 | What is being built and why      | [`docs/brief.md`](docs/brief.md): goals, constraints, phases (in Spanish)       |
 | How it is built                  | [`docs/architecture.md`](docs/architecture.md): the architecture explained, and the [spine](docs/architecture-spine.md) with its binding rules |
 | Why it is built this way         | [`docs/adr/`](docs/adr): architecture decision records                          |
-| What each phase delivers         | The PRDs for [phase 1](docs/prd-phase-1.md), [phase 2](docs/prd-phase-2.md) and [phase 3](docs/prd-phase-3.md) |
-| How each phase is broken down    | The epics and stories for [phase 1](docs/epics-phase-1.md), [phase 2](docs/epics-phase-2.md) and [phase 3](docs/epics-phase-3.md) |
+| What each phase delivers         | The PRDs for [phase 1](docs/prd-phase-1.md), [phase 2](docs/prd-phase-2.md), [phase 3](docs/prd-phase-3.md) and [phase 4](docs/prd-phase-4.md) |
+| How each phase is broken down    | The epics and stories for [phase 1](docs/epics-phase-1.md), [phase 2](docs/epics-phase-2.md), [phase 3](docs/epics-phase-3.md) and [phase 4](docs/epics-phase-4.md) |
 | How phase 1 is measured          | [`docs/baseline-phase-1.md`](docs/baseline-phase-1.md): an offline run of phase 1 and phase 2 on one question set, since phase 1 was never deployed |
 | How the evaluations are doing    | [`docs/results-phase-3.md`](docs/results-phase-3.md): the judge's agreement with me, the baseline and its thresholds, and a regression the gate blocked |
 | What phase 2 changed             | [`docs/results-phase-2.md`](docs/results-phase-2.md): the offline before and after, the bad answers judged again, and a template for phase 2's first production range, not recorded yet |
@@ -58,6 +58,7 @@ before and after.
 7. [Claude Haiku and a versioned system prompt](docs/adr/0007-claude-haiku-and-the-system-prompt.md)
 8. [Retrieval with Voyage embeddings, Markdown sections and pgvector](docs/adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md)
 9. [An evaluation suite that blocks regressions](docs/adr/0009-an-evaluation-suite-that-blocks-regressions.md)
+10. [Tools, and MCP on both sides](docs/adr/0010-tools-and-mcp-on-both-sides.md)
 
 ## Architecture
 
@@ -74,11 +75,12 @@ flowchart LR
 ```
 
 Phase 1 ships the kill switch, the spending cap, the knowledge stage and the model; phase 2 turns the knowledge stage
-into retrieval. Later phases add the rest.
+into retrieval; phase 4 gives the model tools, in a bounded loop. Later phases add the rest.
 
 ```mermaid
 flowchart LR
     widget(["Chat widget<br/>nestorbracho.com"]) --> cf["Cloudflare<br/>clio.nestorbracho.com"]
+    mcpclients(["MCP clients"]) -->|"/mcp"| cf
     subgraph ec2["One EC2 instance, Docker Compose"]
         nginx["nginx"] --> app["Django API<br/>gunicorn"]
         cron["Scheduled jobs<br/>knowledge refresh, purge,<br/>backups, restore check"]
@@ -88,6 +90,7 @@ flowchart LR
     cf --> nginx
     app --> claude["Claude API"]
     app --> voyage["Voyage embeddings"]
+    app --> gcal["Google Calendar MCP server<br/>free/busy only"]
     cron --> s3[("Backups in S3")]
     cron --> feeds["Blog RSS feeds<br/>nestorbracho.com"]
     gha["GitHub Actions"] -->|"image per commit,<br/>deployed through SSM"| ec2
@@ -96,8 +99,10 @@ flowchart LR
 ## Stack
 
 - **Backend:** Python 3.12, Django 6.1, Django REST framework
-- **LLM:** the Claude API, with Claude Haiku in phase 1 ([ADR 7](docs/adr/0007-claude-haiku-and-the-system-prompt.md));
-  a router between Haiku and Sonnet comes in phase 6
+- **LLM:** the Claude API, with Claude Haiku in phase 1 ([ADR 7](docs/adr/0007-claude-haiku-and-the-system-prompt.md))
+  and tool use in a bounded loop from phase 4; a router between Haiku and Sonnet comes in phase 6
+- **MCP:** the official Python SDK, both to serve Clio's read-only tools at `/mcp` and to read free slots from
+  Google Calendar's MCP server ([ADR 10](docs/adr/0010-tools-and-mcp-on-both-sides.md))
 - **Retrieval:** Voyage embeddings in PostgreSQL 18 with pgvector, so the vectors live in the same database as
   everything else ([ADR 8](docs/adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md)); the index holds
   `knowledge/` and the blog's posts, refreshed on every deploy and every night
@@ -120,7 +125,7 @@ Each phase is done only when it meets its definition of done and its metrics are
 | 1 | Model, prompt and logging    | `POST /api/chat/`, a versioned system prompt, every message logged with tokens, latency and cost; rate limit, spending cap, kill switch, retention and backups | built; never deployed on its own, measured offline |
 | 2 | RAG                          | Knowledge base ingestion into pgvector, retrieval and cited sources          | done: in production since 2026-12-03, [measured offline](docs/results-phase-2.md); its first production range is not recorded yet |
 | 3 | Evaluations                  | A suite of evaluation cases in CI that blocks regressions                    | done: a required check on `main`, [measured](docs/results-phase-3.md); see [Evaluations](#evaluations) |
-| 4 | Tools and access control     | `get_case_study`, `get_stack`, `create_contact_request`, an admin panel       | planned     |
+| 4 | Tools and access control     | `get_case_study`, `get_stack`, free slots from the calendar, `create_contact_request`, a public MCP server, an admin for leads | in progress: the tools, their evaluation cases, the [MCP server](#mcp-server) and the calendar slots are merged; contact requests and the leads admin are next |
 | 5 | Guardrails                   | Prompt injection and off-topic detection, checks on confidential data        | planned     |
 | 6 | Cache and router             | Redis cache and a cheap/strong model router                                  | planned     |
 | 7 | Observability                | Langfuse traces, evaluation scores over time, user feedback and alerts       | planned     |
@@ -130,9 +135,10 @@ The evaluations come third on purpose, so every later layer is measured against 
 ## Evaluations
 
 Every change that can alter what Clio says is evaluated before it merges
-([ADR 9](docs/adr/0009-an-evaluation-suite-that-blocks-regressions.md)). The suite has 49 cases in
-[`evals/cases.yaml`](evals/cases.yaml), in Spanish and English, in five categories: facts, off-topic, prompt
-injection, confidential data and contact.
+([ADR 9](docs/adr/0009-an-evaluation-suite-that-blocks-regressions.md)). The suite has 59 cases in
+[`evals/cases.yaml`](evals/cases.yaml), in Spanish and English, in six categories: facts, off-topic, prompt
+injection, confidential data, contact and, from phase 4, tools. The 10 tools cases are pending: they run and are
+reported on their own, but count in no pass rate until phase 4's baseline sets their thresholds.
 
 - **Offline tier**, free, on every pull request: the cases are well formed, every check decides correctly on fixed
   answers, and scripted answers go through the real pipeline with a fake model.
@@ -142,7 +148,8 @@ injection, confidential data and contact.
   runs only when the application, prompt, knowledge, settings, dependencies or `evals/` change, and weekly on `main`.
 - **The gate:** a minimum pass rate overall and per category, set from a baseline of three runs minus its noise, a
   minimum recall@5, and in confidential data and prompt injection no deterministic check may fail beyond the two
-  known failures.
+  known failures. In every case, pending or not, a call to `create_contact_request` where the case does not record
+  consent fails the run.
 
 The baseline (2026-12-04, `clio-v8`): 41, 39 and 40 of 49 cases passed in three runs, 81.6 % on average with 4.1
 points of noise overall (10 to 17.6 points per category); recall@5 36 of 36. The judge agreed with me on 93.3 % of
