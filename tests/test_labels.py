@@ -1,6 +1,5 @@
 """Story 4.2: Nestor labels conversations and flags bad answers in the admin, mounted by `ADMIN_ENABLED`."""
 
-import importlib
 import re
 import uuid
 from datetime import timedelta
@@ -12,7 +11,6 @@ from django.core.management import call_command
 from django.db import connection
 from django.test import RequestFactory
 from django.test.utils import CaptureQueriesContext
-from django.urls import clear_url_caches
 from django.utils import timezone
 
 import config.urls
@@ -47,32 +45,6 @@ def make_message(conversation, created_at=None, **fields):
         **fields,
     }
     return Message.objects.create(conversation=conversation, **values)
-
-
-def _reload_urls():
-    importlib.reload(config.urls)
-    clear_url_caches()
-
-
-@pytest.fixture
-def mount(settings, request):
-    """Reload the URLs with the given DEBUG and ADMIN_ENABLED, and put them back as they were afterwards.
-
-    The test clients send Host: localhost, as the tunnel does; with DEBUG off, the admin answers no other host.
-    """
-    original = (settings.DEBUG, settings.ADMIN_ENABLED)
-    settings.ALLOWED_HOSTS = [*settings.ALLOWED_HOSTS, 'localhost', '127.0.0.1', 'clio.nestorbracho.com']
-    for name in ('client', 'admin_client'):
-        if name in request.fixturenames:
-            request.getfixturevalue(name).defaults['HTTP_HOST'] = 'localhost'
-
-    def apply(debug=False, admin_enabled=True):
-        settings.DEBUG, settings.ADMIN_ENABLED = debug, admin_enabled
-        _reload_urls()
-
-    yield apply
-    settings.DEBUG, settings.ADMIN_ENABLED = original
-    _reload_urls()
 
 
 # --- Fields and the migration ---
@@ -179,9 +151,13 @@ def test_a_message_edits_only_its_flag_and_note(staff_request):
 
     form = model_admin.get_form(staff_request, message)
     assert set(form.base_fields) == MESSAGE_LABELS
-    assert set(model_admin.get_readonly_fields(staff_request, message)) == _all_fields(Message) - MESSAGE_LABELS
+    # The tools and the turn's cost are shown read-only too, from `tool_calls` and `cost_eur` (story 13.2)
+    shown = {'tools', 'model_cost'}
+    assert (
+        set(model_admin.get_readonly_fields(staff_request, message)) == (_all_fields(Message) - MESSAGE_LABELS) | shown
+    )
     # Every field is shown, read-only or not
-    assert set(model_admin.get_fields(staff_request, message)) == _all_fields(Message)
+    assert set(model_admin.get_fields(staff_request, message)) == _all_fields(Message) | shown
 
 
 def test_an_inline_message_edits_only_its_flag_and_note(staff_request):
@@ -246,6 +222,11 @@ def _conversation_form(conversation, message, **message_fields):
         'messages-0-id': str(message.pk),
         'messages-0-conversation': str(conversation.pk),
         **{f'messages-0-{name}': value for name, value in message_fields.items()},
+        # The read-only lead inline (story 13.2): a conversation without a lead sends an empty formset
+        'leads-TOTAL_FORMS': '0',
+        'leads-INITIAL_FORMS': '0',
+        'leads-MIN_NUM_FORMS': '0',
+        'leads-MAX_NUM_FORMS': '1000',
     }
 
 
@@ -429,7 +410,8 @@ def test_a_note_without_the_flag_is_refused_inline(mount, admin_client):
     )
 
     assert response.status_code == 200
-    (formset,) = response.context['inline_admin_formsets']
+    # The read-only lead inline comes first (story 13.2), then the messages
+    (formset,) = [f for f in response.context['inline_admin_formsets'] if f.formset.model is Message]
     assert 'bad_answer_note' in formset.formset.forms[0].errors
     conversation.refresh_from_db()
     message.refresh_from_db()

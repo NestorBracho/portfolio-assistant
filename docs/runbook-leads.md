@@ -91,6 +91,10 @@ at startup, the limits by the API and the email settings by the cron service.
 4. **One per conversation.** In the same conversation, ask Clio to pass the details on again: the tool refuses, and
    Clio says Nestor already has them.
 
+5. **The admin.** Through the SSM tunnel ([runbook](runbook.md#reviewing-leads)), open **Leads**: the test lead is
+   first, `new`, linked to its conversation, whose messages show the `create_contact_request` call and its outcome.
+   Mark it `handled`. From the laptop, `https://clio.nestorbracho.com/admin/` answers 404.
+
 Record each proof, with its date and no personal data, for story 14.1's results.
 
 ## 6. Reading the logs

@@ -1,6 +1,8 @@
 """Story 4.1: `baseline_report` prints the baseline for a range of UTC days, reading no text and changing nothing."""
 
 import io
+import re
+import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -10,7 +12,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from assistant.persistence import baseline
-from assistant.persistence.models import Conversation, Message, VisitorType
+from assistant.persistence.models import Conversation, Lead, LeadStatus, LeadVisitorType, Message, VisitorType
 
 pytestmark = pytest.mark.django_db
 
@@ -234,6 +236,8 @@ def section(output, title):
 
 
 RETRIEVAL = 'Retrieval, answered messages only'
+TOOLS = 'Tool use, per tool'
+LEADS = 'Leads against conversations'
 
 
 @pytest.fixture
@@ -257,7 +261,7 @@ def phase_2_set():
 
 def test_prints_the_retrieval_section_for_a_phase_2_range(phase_2_set):
     output = baseline_report('--start', '2026-11-10', '--end', '2026-11-10')
-    assert output.rstrip('\n').endswith(
+    assert section(output, RETRIEVAL) == (
         'Retrieval, answered messages only\n'
         '  recorded by retrieval: 12\n'
         '  with a cited source:   9 (75.0 %)\n'
@@ -283,7 +287,7 @@ def test_a_phase_1_range_prints_n_a_for_retrieval_but_counts_prompt_versions(kno
 
 def test_the_first_five_sections_of_a_phase_1_range_are_unchanged(known_set):
     # As the report printed them before story 7.1, byte for byte, but for phase 4's `tool_limit` count; the retrieval
-    # section follows them
+    # section follows them, then story 13.2's tool use and leads
     output = baseline_report('--start', '2026-11-01', '--end', '2026-11-30')
     assert output.split('\n\n', 1)[1].rstrip('\n') == (
         'Volume\n'
@@ -318,7 +322,7 @@ def test_the_first_five_sections_of_a_phase_1_range_are_unchanged(known_set):
         '  conversations other:      0 (0.0 %)\n'
         '  conversations unlabelled: 3 (100.0 %)\n'
         '  flagged answers:          0\n'
-        '\n' + section(output, RETRIEVAL)
+        '\n' + section(output, RETRIEVAL) + '\n\n' + section(output, TOOLS) + '\n\n' + section(output, LEADS)
     )
 
 
@@ -386,3 +390,78 @@ def test_the_retrieval_section_prints_no_cited_id_text_or_note(phase_2_set):
     for row in before:
         assert str(row['id']) not in output
         assert str(row['conversation_id']) not in output
+
+
+# --- Story 13.2: tool use and leads, never a lead's details ---
+
+
+LEAD_NAME, LEAD_COMPANY, LEAD_EMAIL, LEAD_MESSAGE = 'Sam Doe', 'Example Corp', 'sam.doe@example.com', 'A role, remote'
+
+
+def lead(conversation, created_at, status=LeadStatus.NEW, visitor_type=LeadVisitorType.RECRUITER):
+    return Lead.objects.create(
+        conversation=conversation,
+        message_id=uuid.uuid4(),
+        created_at=created_at,
+        status=status,
+        visitor_type=visitor_type,
+        name=LEAD_NAME,
+        company=LEAD_COMPANY,
+        email=LEAD_EMAIL,
+        message=LEAD_MESSAGE,
+    )
+
+
+def test_prints_tool_use_and_the_leads_in_the_range_but_no_details(known_set):
+    created = lead(known_set[0], DAY)
+    lead(known_set[1], DAY, status=LeadStatus.SPAM, visitor_type=LeadVisitorType.CLIENT)
+    # Outside the range: not counted
+    lead(Conversation.objects.create(), DAY + timedelta(days=30))
+    Message.objects.filter(pk=Message.objects.filter(conversation=known_set[0]).first().pk).update(
+        tool_calls=[
+            {
+                'name': 'create_contact_request',
+                'outcome': 'ok',
+                'section_ids': [],
+                'arguments': None,
+                'lead_id': str(created.pk),
+            },
+            {'name': 'get_stack', 'outcome': 'ok', 'section_ids': ['stack-x'], 'arguments': {'area': 'backend'}},
+        ]
+    )
+
+    with CaptureQueriesContext(connection) as queries:
+        output = baseline_report('--start', '2026-11-01', '--end', '2026-11-30')
+
+    assert section(output, TOOLS) == (
+        'Tool use, per tool\n'
+        '  messages with a tool call:    1 (4.8 %)\n'
+        '  tool calls:                   2\n'
+        '  create_contact_request calls: 1\n'
+        '  create_contact_request ok:    1 (100.0 %)\n'
+        '  get_stack calls:              1\n'
+        '  get_stack ok:                 1 (100.0 %)'
+    )
+    assert section(output, LEADS) == (
+        'Leads against conversations\n'
+        '  leads:            2\n'
+        '  per conversation: 66.7 %\n'
+        '  leads new:        1 (50.0 %)\n'
+        '  leads handled:    0 (0.0 %)\n'
+        '  leads spam:       1 (50.0 %)\n'
+        '  leads recruiter:  1 (50.0 %)\n'
+        '  leads client:     1 (50.0 %)\n'
+        '  leads other:      0 (0.0 %)'
+    )
+    for text in (LEAD_NAME, LEAD_COMPANY, LEAD_EMAIL, LEAD_MESSAGE, str(created.pk), 'stack-x', 'backend'):
+        assert text not in output
+    lead_queries = [query['sql'] for query in queries.captured_queries if '"persistence_lead"' in query['sql']]
+    assert lead_queries
+    for sql in lead_queries:
+        assert sql.lstrip().upper().startswith('SELECT'), sql
+        assert not re.search(r'"persistence_lead"\."(name|company|email|message)"', sql), sql
+
+
+def test_the_report_and_the_model_list_the_same_lead_statuses_and_visitor_types():
+    assert baseline.LEAD_STATUSES == tuple(LeadStatus.values)
+    assert baseline.LEAD_VISITOR_TYPES == tuple(LeadVisitorType.values)

@@ -145,12 +145,12 @@ The production values that differ from the example:
 | `ANTHROPIC_API_KEY`    | the production key                                                     |
 | `VOYAGE_API_KEY`       | the production Voyage AI key: every deploy embeds `knowledge/` with it and fails without it ([deploy runbook](runbook-deploy.md#the-first-deploy-of-phase-2-the-knowledge-index)) |
 | `API_IMAGE`            | written by every deploy ([deploy runbook](runbook-deploy.md)); unset, Compose builds from the checkout |
-| `ADMIN_ENABLED`        | `False`, or `True` while labelling ([runbook](runbook.md#labelling-conversations)) |
+| `ADMIN_ENABLED`        | `True`, from phase 4: it stays on, reached only through the SSM tunnel ([runbook](runbook.md#the-admin-in-production)) |
 
 `DATABASE_URL` and `REDIS_URL` are overridden by Compose and can stay as in the example. With `DJANGO_DEBUG=False`
-the Django admin is mounted only when `ADMIN_ENABLED=True`, and even then nginx refuses `/admin` and `/static` with a
-404: the admin is reached only through an SSM tunnel to the api's loopback port, as the
-[runbook](runbook.md#labelling-conversations) describes. Leave `ALLOWED_HOSTS` as `clio.nestorbracho.com` alone:
+the Django admin is mounted only when `ADMIN_ENABLED=True`, which stays on from phase 4 so Nestor can review leads,
+and even then nginx refuses `/admin` and `/static` with a 404: the admin is reached only through an SSM tunnel to the
+api's loopback port, as the [runbook](runbook.md#the-admin-in-production) describes. Leave `ALLOWED_HOSTS` as `clio.nestorbracho.com` alone:
 `ADMIN_ENABLED` adds `localhost` and `127.0.0.1` after it.
 
 ## 7. Start, verify, restart

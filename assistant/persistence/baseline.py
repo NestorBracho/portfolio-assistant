@@ -1,16 +1,19 @@
 """The baseline numbers, computed from message metric rows and rendered as plain text (story 4.1, NFR7).
 
 Phase 1's five sections come first; story 7.1 appends how retrieval behaved (cited sources, degradations, index and
-prompt versions). The command prints one range per run; whoever reads it compares a phase 1 run with a phase 2 run
-line by line.
+prompt versions), and story 13.2 how the turns used their tools (calls and outcomes per tool) and, last, the leads
+against the conversations (by status and visitor type). The command prints one range per run; whoever reads it
+compares a phase 1 run with a phase 2 run line by line.
 
 The `baseline_report` command reads `Message.objects.values(*METRIC_FIELDS)` for a UTC date range and hands the rows
-to `report()`, then prints `render()` of the result. This module imports no Django: a row is any mapping with the keys
-in `METRIC_FIELDS`, so its tests need no database.
+to `report()`, with the leads created in the same range as `LEAD_FIELDS` rows, then prints `render()` of the result.
+This module imports no Django: a row is any mapping with the keys in `METRIC_FIELDS` (or `LEAD_FIELDS`), so its tests
+need no database.
 
 Extending it: add the new metric fields to `METRIC_FIELDS` (never a text field such as `question`,
 `answer`, `error_kind` or `bad_answer_note`), write one builder `rows -> Section` and append it to `SECTIONS`. Its
-section then prints after the existing ones; nothing else changes.
+section then prints after the existing message sections, and before the leads; nothing else changes. A lead's name,
+company, email or message is never read (NFR16): `LEAD_FIELDS` holds none of them.
 """
 
 import math
@@ -41,7 +44,17 @@ METRIC_FIELDS = (
     'knowledge_degraded',
     'knowledge_degraded_kind',
     'cited_source_ids',
+    # Story 13.2: the tools the turn called (AD-34). Only each call's name and outcome are read; its section ids and
+    # arguments are never printed, and it holds no lead's details
+    'tool_calls',
 )
+
+# The only columns of a lead the report reads: never its name, company, email or message (NFR16)
+LEAD_FIELDS = ('conversation_id', 'status', 'visitor_type')
+
+# `persistence.models.LeadStatus` and `LeadVisitorType`'s values, in their order; a test keeps them equal
+LEAD_STATUSES = ('new', 'handled', 'spam')
+LEAD_VISITOR_TYPES = ('recruiter', 'client', 'other')
 
 # `persistence.models.VisitorType`'s values, in its order; this module imports no Django, and a test keeps them equal
 VISITOR_TYPES = ('recruiter', 'client', 'curious', 'other', 'unlabelled')
@@ -191,13 +204,41 @@ def retrieval(rows: Sequence[Row]) -> Section:
     return Section('Retrieval, answered messages only', tuple(lines))
 
 
-# In print order
-SECTIONS: tuple[Callable[[Sequence[Row]], Section], ...] = (volume, latency, cost, cut_off, labels, retrieval)
+def tools(rows: Sequence[Row]) -> Section:
+    """Story 13.2: how many messages called a tool, and per tool, by name, its calls and their outcomes. Shares of
+    outcomes are over that tool's calls. Prints no argument, section id or lead id."""
+    calls = [call for row in rows for call in (row['tool_calls'] or ())]
+    with_calls = sum(1 for row in rows if row['tool_calls'])
+    lines = [('messages with a tool call', _counted(with_calls, len(rows))), ('tool calls', str(len(calls)))]
+    by_tool: dict[str, list[object]] = {}
+    for call in calls:
+        by_tool.setdefault(str(call.get('name')), []).append(call.get('outcome'))
+    for name in sorted(by_tool, key=str.casefold):
+        outcomes = by_tool[name]
+        lines.append((f'{name} calls', str(len(outcomes))))
+        lines += [(f'{name} {outcome}', _counted(n, len(outcomes))) for outcome, n in _by_name(outcomes, 'unknown')]
+    return Section('Tool use, per tool', tuple(lines))
 
 
-def report(rows: Iterable[Row]) -> list[Section]:
+def leads(rows: Sequence[Row], lead_rows: Sequence[Row]) -> Section:
+    """Story 13.2: the leads created in the range against the conversations in it, and the leads by the status Nestor
+    gave them and by the visitor type the visitor gave. Counts only: no lead's details are ever read."""
+    conversations = len({row['conversation_id'] for row in rows})
+    lines = [('leads', str(len(lead_rows))), ('per conversation', _share(len(lead_rows), conversations))]
+    by_status = Counter(row['status'] for row in lead_rows)
+    lines += [(f'leads {status}', _counted(by_status[status], len(lead_rows))) for status in LEAD_STATUSES]
+    by_type = Counter(row['visitor_type'] for row in lead_rows)
+    lines += [(f'leads {kind}', _counted(by_type[kind], len(lead_rows))) for kind in LEAD_VISITOR_TYPES]
+    return Section('Leads against conversations', tuple(lines))
+
+
+# In print order. The leads print after them, last
+SECTIONS: tuple[Callable[[Sequence[Row]], Section], ...] = (volume, latency, cost, cut_off, labels, retrieval, tools)
+
+
+def report(rows: Iterable[Row], lead_rows: Iterable[Row] = ()) -> list[Section]:
     rows = list(rows)
-    return [build(rows) for build in SECTIONS]
+    return [*(build(rows) for build in SECTIONS), leads(rows, list(lead_rows))]
 
 
 def header(start: date, end: date) -> str:

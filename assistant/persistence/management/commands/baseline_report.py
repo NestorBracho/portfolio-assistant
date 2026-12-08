@@ -6,10 +6,13 @@ Both days are UTC and both are inclusive: it reads the messages created from `--
 the day after `--end` 00:00Z. It prints the conversations and messages in the range, the messages by reason, latency
 p50/p95 over `answered` messages, the average cost per conversation, the share of cut-off answers, and (story 4.2)
 the share of conversations by visitor type and the number of flagged answers, and (story 7.1) over `answered`
-messages the share with a cited source, the share degraded by kind, and the index and prompt versions that answered;
-the numbers are computed in `assistant.persistence.baseline`. Read-only: it selects only metric and label fields (no
-question, answer, error, bad-answer note or `source_ids`; `cited_source_ids` is read only to count non-empty lists and
-is never printed), prints no id and changes no row.
+messages the share with a cited source, the share degraded by kind, and the index and prompt versions that answered,
+and (story 13.2) the tool calls per tool with their outcomes, and the leads created in the range against its
+conversations, by status and visitor type; the numbers are computed in `assistant.persistence.baseline`. Read-only:
+it selects only metric and label fields (no question, answer, error, bad-answer note or `source_ids`;
+`cited_source_ids` is read only to count non-empty lists and is never printed; of `tool_calls` only names and
+outcomes are printed) and, of a lead, only its conversation, status and visitor type, never its name, company, email
+or message (NFR16). It prints no id and changes no row.
 """
 
 from datetime import UTC, date, datetime, time, timedelta
@@ -17,7 +20,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from django.core.management.base import BaseCommand, CommandError
 
 from assistant.persistence import baseline
-from assistant.persistence.models import Message
+from assistant.persistence.models import Lead, Message
 
 
 def _day(name, value):
@@ -34,7 +37,7 @@ def _midnight(day: date) -> datetime:
 class Command(BaseCommand):
     help = (
         'Print the baseline numbers (latency, cost, volume, reasons, cut-off share, visitor types, flagged answers, '
-        'cited sources, degraded retrieval, index and prompt versions) for a range of UTC days.'
+        'cited sources, degraded retrieval, index and prompt versions, tool use, leads) for a range of UTC days.'
     )
 
     def add_arguments(self, parser):
@@ -45,17 +48,12 @@ class Command(BaseCommand):
         first, last = _day('start', start), _day('end', end)
         if last < first:
             raise CommandError('--end must not be before --start')
-        rows = list(
-            Message.objects.filter(
-                created_at__gte=_midnight(first),
-                created_at__lt=_midnight(last + timedelta(days=1)),
-            )
-            .order_by()
-            .values(*baseline.METRIC_FIELDS)
-        )
+        in_range = {'created_at__gte': _midnight(first), 'created_at__lt': _midnight(last + timedelta(days=1))}
+        rows = list(Message.objects.filter(**in_range).order_by().values(*baseline.METRIC_FIELDS))
         if not rows:
             self.stdout.write(baseline.empty(first, last))
             return
         self.stdout.write(baseline.header(first, last))
         self.stdout.write('')
-        self.stdout.write(baseline.render(baseline.report(rows)))
+        lead_rows = list(Lead.objects.filter(**in_range).order_by().values(*baseline.LEAD_FIELDS))
+        self.stdout.write(baseline.render(baseline.report(rows, lead_rows)))
