@@ -4,12 +4,14 @@
 import importlib
 import logging
 import sys
+import uuid
 from decimal import Decimal
 
 import pytest
 from django.test import Client
 
 from assistant.adapters.anthropic_model import AnthropicModel
+from assistant.adapters.django_leads import DjangoLeadStore, LeadLimits
 from assistant.adapters.django_store import DjangoConversationStore
 from assistant.adapters.file_knowledge import SOURCE_ID
 from assistant.adapters.pgvector_knowledge import PgvectorKnowledge
@@ -22,7 +24,7 @@ from assistant.core.stages.budget import Budget
 from assistant.core.stages.generate import Generate
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
-from assistant.core.tools import CASE_STUDY_SPEC, SLOTS_SPEC, STACK_SPEC
+from assistant.core.tools import CASE_STUDY_SPEC, LEAD_SPEC, SLOTS_SPEC, STACK_SPEC, ToolContext
 from assistant.core.turn import Reason
 from assistant.persistence import knowledge_search
 from assistant.persistence.ingestion import stored_index_version
@@ -37,6 +39,7 @@ from tests.fakes import (
     FakeKnowledgeLookup,
     FakeKnowledgeSource,
     FakeLanguageModel,
+    FakeLeadStore,
 )
 
 
@@ -376,13 +379,15 @@ def test_build_runner_is_compose_with_production_adapters(monkeypatch):
 
 
 def test_clios_tools_are_fixed_and_their_definitions_join_spec_and_description():
-    assert wiring.CLIO_TOOLS == ('get_case_study', 'get_stack', 'get_available_slots')
+    names = ['get_case_study', 'get_stack', 'get_available_slots', 'create_contact_request']
+    assert list(wiring.CLIO_TOOLS) == names
     definitions = wiring.tool_definitions()
-    assert [definition.name for definition in definitions] == ['get_case_study', 'get_stack', 'get_available_slots']
+    assert [definition.name for definition in definitions] == names
     assert [definition.input_schema for definition in definitions] == [
         CASE_STUDY_SPEC.input_schema,
         STACK_SPEC.input_schema,
         SLOTS_SPEC.input_schema,
+        LEAD_SPEC.input_schema,
     ]
     assert all(definition.description.strip() for definition in definitions)
 
@@ -390,7 +395,7 @@ def test_clios_tools_are_fixed_and_their_definitions_join_spec_and_description()
 def test_generate_runs_the_tools_over_the_index_with_the_settings_cap_and_prices(settings):
     settings.ANTHROPIC_MONTHLY_BUDGET_EUR = Decimal('4.5')
     *_, generate = wiring.build_runner()._stages
-    assert list(generate._tools) == ['get_case_study', 'get_stack', 'get_available_slots']
+    assert list(generate._tools) == ['get_case_study', 'get_stack', 'get_available_slots', 'create_contact_request']
     assert generate._definitions == wiring.tool_definitions()
     assert (generate._cap_eur, generate._prices) == (Decimal('4.5'), settings.MODEL_PRICES)
     assert generate._budget_seconds == 60
@@ -458,3 +463,23 @@ def test_a_wired_turn_runs_a_tool_stores_its_call_and_lists_its_section_as_a_sou
     assert message.cited_source_ids == ['home-cases/caso-1/en']
     assert (message.input_tokens, message.output_tokens) == (2500, 90)
     assert len(model.calls) == 2
+
+
+# Story 13.1: the lead tool
+
+
+def test_the_lead_tool_runs_over_the_django_store_with_the_settings_limits(settings):
+    settings.LEAD_LIMIT_PER_VISITOR_DAY = 2
+    settings.LEAD_LIMIT_PER_SITE_DAY = 7
+    leads = wiring.build_leads()
+    assert isinstance(leads, DjangoLeadStore)
+    assert leads._limits == LeadLimits(per_visitor_day=2, per_site_day=7)
+
+
+def test_compose_takes_the_evaluations_lead_store():
+    store = FakeLeadStore()
+    *_, generate = wiring.compose(leads=store, store=FakeConversationStore())._stages
+    tool = generate._tools['create_contact_request']
+    arguments = {'name': 'Sam', 'email': 'sam@example.com', 'message': 'Hi', 'visitor_type': 'other', 'company': ''}
+    tool.run(arguments, ToolContext(uuid.uuid4(), uuid.uuid4()))
+    assert len(store.requests) == 1

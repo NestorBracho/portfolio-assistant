@@ -418,6 +418,40 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   the retrieval set itself does not expect, and a World Bank criterion that forbade the freelance project a second
   criterion allowed and figures the public CV states). clio-v10 fixes the first three, the cases the other two.
   Source: CI of story 12.2, PR 74.
+- **The lead tool is the one tool that needs to know whose turn it is.** The read-only tools take their arguments and
+  nothing else, so the MCP server can run them too. A lead needs the conversation, the message id and the visitor key,
+  and none of them may be an argument the model writes, or a prompt injection could file a lead in someone else's
+  name. So `execute` gained an optional context that `generate` builds from the turn, the MCP server passes none, and
+  the lead tool fails without one. The visitor key rides on the turn as a runner field that no record stores and no
+  `repr` prints. Source: story 13.1, AD-33.
+- **Limits that fail closed, and a duplicate that must be decided once.** The chat's throttle lets a request through
+  when Redis is down, because the monthly cap still bounds spend; a lead has no such backstop, so the same counters
+  refuse when Redis is unreachable. Counting atomically was not enough for the duplicate rule: two parallel requests
+  for one email both saw "no lead yet". A transaction-level advisory lock on the lowercased email makes them wait for
+  each other, and the tests now run twelve real threads against PostgreSQL for each limit. Source: story 13.1, FR50.
+- **"Not written in the repository" changed the defaults.** Every other limit in settings has a default in code;
+  FR50 says the lead limits are instance configuration, so they have none, and unset means zero, which refuses every
+  lead. A fresh instance that forgot them fails closed instead of running with a number someone could read on GitHub.
+  Source: story 13.1, FR50, NFR21.
+- **Django 6.1 deprecated the email settings the architecture named.** AD-35 says "Django's SMTP backend"; the
+  installed Django warns that `EMAIL_HOST` and its siblings go away in 2028 in favour of a `MAILERS` setting, with
+  named mailers like `CACHES`. The outbox uses the new form from day one, and Django's test environment swaps every
+  mailer for the in-memory one, so no test can reach Gmail. Source: story 13.1.
+- **Consent is a question answered, not a sentence typed.** Rule 6 forbade asking for contact details at all; the
+  lead flow needs them. The amendment keeps the contact form as the default, lets Clio offer to pass details on once,
+  and makes consent a yes to the question she asks after saying where the details go and for how long. A message that
+  hands over every detail and says "pass them on" is not yet consent, and that is a case of its own
+  (`en-lead-before-the-notice`), beside consent given, refused and details missing. Source: story 13.1, FR44,
+  clio-v12.
+- **The gate's cost grows with every case, and so does how often it runs.** The first live run of this story stopped
+  at case 60 of 64: 0.74 EUR spent plus a deliberately high estimate of the next case (0.27 EUR) would pass the 1 EUR
+  run cap, so the run failed with nothing wrong in Clio. Main's last green run had spent 0.71 EUR on 59 cases. The
+  judge is 90% of a run (Sonnet reading the question, the answer and every section Clio was given), and a run was paid
+  on every push to every pull request, drafts included. Raising the cap would only have delayed the next failure and
+  raised the daily bill, so a run now asks either the gating cases or the pending ones, never both (pending cases
+  gate nothing but consent and errors, so they run by hand when a story changes them), and a draft pull request calls
+  no provider: marking it ready runs the gate once, at the point where it decides anything. A cheaper judge was left
+  for later, since the judge's agreement with Nestor was measured with Sonnet. Source: story 13.1, PR 78, AD-27.
 
 ## Open questions for the post
 

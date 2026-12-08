@@ -368,6 +368,9 @@ flowchart LR
   and the verdict. The job summary is rendered from it, CI keeps it as an artifact, and `docs/results-phase-3.md`
   copies its figures. `run_evals` checks the running cost before each call and stops with a failing verdict past
   `EVAL_RUN_BUDGET_EUR`. Nothing is written to a database. Phase 7 sends the same report to Langfuse.
+  From phase 4 (story 13.1) a run asks either the gating cases or the pending ones (`--cases`, named in the report's
+  `selection`), never both, so each fits the budget without raising it; pull requests and the weekly run ask the
+  gating cases, and a draft pull request calls no provider.
 
 ### AD-28 — The tool loop lives in `generate`, and it is bounded
 

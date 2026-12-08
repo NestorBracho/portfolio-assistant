@@ -11,7 +11,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from assistant.api.serializers import PAGE_LANGUAGES, ChatRequestSerializer, StringUUIDField
-from assistant.api.throttling import ChatRateThrottle
+from assistant.api.throttling import ChatRateThrottle, client_key
 from assistant.core.messages import FALLBACK_LANGUAGE, message_for
 from assistant.core.turn import Reason
 
@@ -88,6 +88,9 @@ class ChatView(_PublicView):
                 data['conversation_id'],
                 page_path=data['page_path'],
                 page_title=data['page_title'],
+                # The throttle's keyed hash of the IP, for the lead limits; the turn holds it, no record stores it
+                # (AD-33)
+                visitor_key=client_key(request),
             )
         except Exception as error:
             # The runner records the turn with reason `error` if it got as far as building one (AD-5).

@@ -7,10 +7,11 @@ import uuid
 
 import pytest
 from django.db import OperationalError
-from django.test import Client
+from django.test import Client, RequestFactory
 
 from assistant.adapters.django_store import DjangoConversationStore
 from assistant.api.json_log import JsonFormatter
+from assistant.api.throttling import UNKNOWN_CLIENT, client_key
 from assistant.core.messages import message_for
 from assistant.core.ports import Section
 from assistant.core.runner import Runner, TurnResult
@@ -32,11 +33,13 @@ class RecordingRunner:
     def __init__(self, error=None):
         self.calls = []
         self.pages = []
+        self.visitor_keys = []
         self.error = error
 
-    def run(self, question, page_language, conversation_id=None, *, page_path=None, page_title=None):
+    def run(self, question, page_language, conversation_id=None, *, page_path=None, page_title=None, visitor_key=None):
         self.calls.append((question, page_language, conversation_id))
         self.pages.append((page_path, page_title))
+        self.visitor_keys.append(visitor_key)
         if self.error is not None:
             raise self.error
         return TurnResult(conversation_id or CONVERSATION_ID, 'An answer.', Reason.ANSWERED)
@@ -87,6 +90,21 @@ def _fake_stages(model):
 
 def _chat(client, **body):
     return client.post(CHAT, body, content_type='application/json')
+
+
+def test_the_visitor_key_reaches_the_runner_as_the_throttle_keys_it(client, runner):
+    # AD-33: the lead limits count the same keyed hash of the IP as the chat's throttle, never the address itself
+    client.post(
+        CHAT,
+        {'message': 'Hi', 'page_language': 'en'},
+        content_type='application/json',
+        HTTP_CF_CONNECTING_IP='203.0.113.7',
+    )
+    _chat(client, message='Hi', page_language='en')
+    keyed, missing = runner.visitor_keys
+    assert keyed == client_key(RequestFactory().post(CHAT, HTTP_CF_CONNECTING_IP='203.0.113.7'))
+    assert '203.0.113.7' not in keyed
+    assert missing == UNKNOWN_CLIENT
 
 
 def test_a_first_message_gets_an_answer_and_a_conversation_id(client, runner):

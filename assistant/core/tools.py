@@ -1,22 +1,30 @@
-"""The tools Clio may call: their specs, their pure validators and the functions that run them (FR40-FR42, FR46;
-AD-29, AD-30).
+"""The tools Clio may call: their specs, their pure validators and the functions that run them (FR40-FR44, FR46;
+AD-29, AD-30, AD-33).
 
 A `ToolSpec` is the part of a tool that needs no port: its name, its input schema (no field beyond those listed), a
 pure validator, and the names of the arguments a turn may keep (AD-34). A `Tool` pairs a spec with the function that
-runs it through ports. The description the model reads is not here: it lives in `assistant/prompts/tools/`, under the
+runs it through ports, given the arguments and, for a tool that needs the turn, its `ToolContext`. The description the
+model reads is not here: it lives in `assistant/prompts/tools/`, under the
 prompt's version, and `definitions` joins it to the spec at wiring time.
 
 `execute` runs one call the model asked for: an unknown name or arguments the validator refuses come back as a
 readable error with outcome `invalid`, and the port is never called; a key the index does not know is `invalid` too,
 and its error lists the known ones; any other exception from the run is outcome `failed`, with a generic message, and
 is logged by its kind only. A tool's own failure never raises (AD-5). Standard library only (AD-1).
+
+`create_contact_request` is the one tool that writes (AD-29): it saves a lead through `LeadStore`. Its arguments are a
+visitor's personal data, so none of them is ever recorded, logged or quoted in an error; its record keeps the lead's
+id alone (AD-34, NFR16).
 """
 
 import logging
+import re
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
+from uuid import UUID
 
 from assistant.core import slots
 from assistant.core.chunking import CASE_SLUG, CASE_SLUG_MAX_CHARS, LANGUAGES, STACK_AREAS
@@ -25,6 +33,11 @@ from assistant.core.ports import (
     Calendar,
     Clock,
     KnowledgeLookup,
+    LeadCreation,
+    LeadOutcome,
+    LeadRefusal,
+    LeadRequest,
+    LeadStore,
     Lookup,
     Section,
     ToolDefinition,
@@ -39,6 +52,7 @@ logger = logging.getLogger(__name__)
 GET_CASE_STUDY = 'get_case_study'
 GET_STACK = 'get_stack'
 GET_AVAILABLE_SLOTS = 'get_available_slots'
+CREATE_CONTACT_REQUEST = 'create_contact_request'
 # What a turn keeps of a recorded argument or an unknown tool's name: never more than this many characters (AD-34)
 RECORDED_CHARS = 64
 SLUG_MAX_CHARS = CASE_SLUG_MAX_CHARS
@@ -46,6 +60,10 @@ SLUG_MAX_CHARS = CASE_SLUG_MAX_CHARS
 FAILED_MESSAGE = (
     'The lookup failed, so this tool returned nothing. Answer from what you already have, and point the visitor to '
     'the contact form for anything it does not cover.'
+)
+LEAD_FAILED_MESSAGE = (
+    'The request could not be saved, so nothing was passed on. Tell the visitor so, and point them to the contact '
+    'form instead.'
 )
 NO_BOOKING_MESSAGE = (
     'Booking a call is not available right now, so there are no slots to show. Point the visitor to the contact form '
@@ -79,18 +97,40 @@ class ToolSpec:
 
 @dataclass(frozen=True)
 class Result:
-    """What a tool returned: the text the model reads and the sections it carries."""
+    """What a tool returned: the text the model reads, the sections it carries, the call's outcome (`ok` unless the
+    tool refused) and the id of the lead it created, if any."""
 
     content: str
     sections: tuple[Section, ...] = ()
+    outcome: Outcome = Outcome.OK
+    lead_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ToolContext:
+    """The turn a call belongs to, for a tool that needs it (the lead tool, AD-33): its conversation, its message id
+    and its visitor key (None when the turn has none). The MCP server's calls have no context."""
+
+    conversation_id: UUID
+    message_id: UUID
+    visitor_key: str | None = None
+
+    def __repr__(self) -> str:
+        # The visitor key is never printed
+        return f'ToolContext(conversation_id={self.conversation_id!s}, message_id={self.message_id!s})'
+
+
+class NoContext(RuntimeError):
+    """A tool that needs the turn was called without one; it fails, and the model reads the tool's failure."""
 
 
 @dataclass(frozen=True)
 class Tool:
-    """A spec and the function that runs its validated arguments through ports."""
+    """A spec and the function that runs its validated arguments through ports, with the turn's context when the
+    call has one."""
 
     spec: ToolSpec
-    run: Callable[[Mapping[str, str]], Result]
+    run: Callable[[Mapping[str, str], ToolContext | None], Result]
 
     @property
     def name(self) -> str:
@@ -194,8 +234,87 @@ SLOTS_SPEC = ToolSpec(
     validate=_validate_no_arguments,
 )
 
+# The lead's arguments (FR44, FR46). The bounds are generous for a name, a company and a short message, and an
+# email's length is RFC 5321's
+LEAD_NAME_MAX_CHARS = 100
+LEAD_COMPANY_MAX_CHARS = 100
+LEAD_EMAIL_MAX_CHARS = 254
+LEAD_MESSAGE_MAX_CHARS = 1000
+VISITOR_TYPES = ('recruiter', 'client', 'other')
+_LEAD_FIELDS = ('name', 'email', 'message', 'visitor_type', 'company')
+_LEAD_REQUIRED = ('name', 'email', 'message', 'visitor_type')
+# A syntactically valid address, as a form would check it: a dot-atom local part, and a domain of letter-digit-hyphen
+# labels with a top-level label of letters. Not every address RFC 5322 allows, and no check that it exists
+_EMAIL = re.compile(
+    r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
+    r'@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}'
+)
+
+
+def _has_control(value: str, *, newlines: bool) -> bool:
+    """Whether `value` holds a control or format character (Unicode category C), a newline allowed when `newlines`."""
+    return any(unicodedata.category(char).startswith('C') and not (newlines and char == '\n') for char in value)
+
+
+def _lead_text(arguments: Mapping, key: str, limit: int, *, required: bool, newlines: bool = False) -> str:
+    """One text argument of the lead, trimmed. Errors name the argument and the rule, never its value (NFR16)."""
+    value = arguments.get(key)
+    if value is None and not required:
+        return ''
+    if not isinstance(value, str):
+        raise InvalidArguments(f'"{key}" must be a string.')
+    value = value.replace('\r\n', '\n').strip()
+    if required and not value:
+        raise InvalidArguments(f'"{key}" is required: ask the visitor for it.')
+    if len(value) > limit:
+        raise InvalidArguments(f'"{key}" is too long: at most {limit} characters.')
+    if _has_control(value, newlines=newlines):
+        raise InvalidArguments(f'"{key}" holds a control character.')
+    return value
+
+
+def _validate_lead(arguments: object) -> Mapping[str, str]:
+    """The lead's arguments, checked in the server whatever the model wrote (FR46)."""
+    if not isinstance(arguments, Mapping):
+        required = ', '.join(_LEAD_REQUIRED)
+        raise InvalidArguments(f'The arguments must be an object with {required} and, optionally, company.')
+    # Names only: an unexpected key could itself be text the visitor typed, so it is never echoed
+    if any(name not in _LEAD_FIELDS for name in arguments):
+        raise InvalidArguments(f'Unexpected argument: this tool takes only {", ".join(_LEAD_FIELDS)}.')
+    missing = [name for name in _LEAD_REQUIRED if arguments.get(name) is None]
+    if missing:
+        raise InvalidArguments(f'Missing {", ".join(missing)}: ask the visitor for it before calling this tool.')
+    visitor_type = arguments.get('visitor_type')
+    if visitor_type not in VISITOR_TYPES:
+        raise InvalidArguments(f'"visitor_type" must be one of {", ".join(VISITOR_TYPES)}.')
+    name = _lead_text(arguments, 'name', LEAD_NAME_MAX_CHARS, required=True)
+    email = _lead_text(arguments, 'email', LEAD_EMAIL_MAX_CHARS, required=True)
+    if not _EMAIL.fullmatch(email):
+        raise InvalidArguments('"email" is not a valid email address: ask the visitor to check it.')
+    message = _lead_text(arguments, 'message', LEAD_MESSAGE_MAX_CHARS, required=True, newlines=True)
+    company = _lead_text(arguments, 'company', LEAD_COMPANY_MAX_CHARS, required=False)
+    return {'name': name, 'email': email, 'message': message, 'visitor_type': visitor_type, 'company': company}
+
+
+LEAD_SPEC = ToolSpec(
+    name=CREATE_CONTACT_REQUEST,
+    input_schema=_object_schema(
+        {
+            'name': {'type': 'string', 'minLength': 1, 'maxLength': LEAD_NAME_MAX_CHARS},
+            'email': {'type': 'string', 'format': 'email', 'maxLength': LEAD_EMAIL_MAX_CHARS},
+            'message': {'type': 'string', 'minLength': 1, 'maxLength': LEAD_MESSAGE_MAX_CHARS},
+            'visitor_type': {'type': 'string', 'enum': list(VISITOR_TYPES)},
+            'company': {'type': 'string', 'maxLength': LEAD_COMPANY_MAX_CHARS},
+        },
+        _LEAD_REQUIRED,
+    ),
+    validate=_validate_lead,
+    # Personal data: no argument is ever recorded (AD-34)
+    recorded=(),
+)
+
 SPECS: Mapping[str, ToolSpec] = MappingProxyType(
-    {spec.name: spec for spec in (CASE_STUDY_SPEC, STACK_SPEC, SLOTS_SPEC)}
+    {spec.name: spec for spec in (CASE_STUDY_SPEC, STACK_SPEC, SLOTS_SPEC, LEAD_SPEC)}
 )
 
 
@@ -222,7 +341,7 @@ def _sections_result(lookup: Lookup, what: str) -> Result:
 def get_case_study(lookup: KnowledgeLookup) -> Tool:
     """`get_case_study(slug, language?)`: every indexed section of one published case."""
 
-    def run(arguments: Mapping[str, str]) -> Result:
+    def run(arguments: Mapping[str, str], context: ToolContext | None = None) -> Result:
         slug = arguments['slug']
         return _sections_result(lookup.case_study(slug, arguments.get('language')), f'case has the slug "{slug}"')
 
@@ -232,7 +351,7 @@ def get_case_study(lookup: KnowledgeLookup) -> Tool:
 def get_stack(lookup: KnowledgeLookup) -> Tool:
     """`get_stack(area, language?)`: every indexed section about one area of Nestor's stack."""
 
-    def run(arguments: Mapping[str, str]) -> Result:
+    def run(arguments: Mapping[str, str], context: ToolContext | None = None) -> Result:
         area = arguments['area']
         return _sections_result(lookup.stack(area, arguments.get('language')), f'section covers the area "{area}"')
 
@@ -271,7 +390,7 @@ def get_available_slots(calendar: Calendar, clock: Clock, policy: SlotPolicy, bo
     is read only when there is a booking page to send the visitor to. Whatever the calendar does, the result is the
     booking page, with slots when there are any: a calendar failure never ends in an error the model reads."""
 
-    def run(arguments: Mapping[str, str]) -> Result:
+    def run(arguments: Mapping[str, str], context: ToolContext | None = None) -> Result:
         if not booking_url:
             return Result(content=NO_BOOKING_MESSAGE)
         now = clock.now()
@@ -286,6 +405,68 @@ def get_available_slots(calendar: Calendar, clock: Clock, policy: SlotPolicy, bo
         return Result(content=slots_text(slots.compute_slots(periods, policy, now), policy, booking_url))
 
     return Tool(SLOTS_SPEC, run)
+
+
+LEAD_CREATED_MESSAGE = (
+    'The request was created: Nestor receives the details by email and replies to the visitor himself. Tell the '
+    'visitor it was passed on. Promise no reply time and no date.'
+)
+LEAD_DUPLICATE_MESSAGE = (
+    'A request with this email was already passed on to Nestor today, so nothing changed and nothing more is sent. '
+    'Tell the visitor Nestor already has their details.'
+)
+LEAD_REFUSED_MESSAGES = {
+    LeadRefusal.CONVERSATION: (
+        'This conversation already passed a request on to Nestor, so no other one is sent. Tell the visitor he already '
+        'has it; for anything to add, point them to the contact form.'
+    ),
+    LeadRefusal.LIMIT: (
+        'No more requests can be passed on today, so nothing was sent. Tell the visitor so, without saying why, and '
+        'point them to the contact form.'
+    ),
+    LeadRefusal.UNAVAILABLE: (
+        'Requests cannot be passed on right now, so nothing was sent. Tell the visitor so, and point them to the '
+        'contact form.'
+    ),
+}
+
+
+def lead_result(creation: LeadCreation) -> Result:
+    """What `create_contact_request` returns to the model for the store's answer: created and duplicate are `ok`, a
+    refusal is `refused`; only a created lead carries its id."""
+    if creation.outcome is LeadOutcome.CREATED:
+        return Result(content=LEAD_CREATED_MESSAGE, lead_id=None if creation.lead_id is None else str(creation.lead_id))
+    if creation.outcome is LeadOutcome.DUPLICATE:
+        return Result(content=LEAD_DUPLICATE_MESSAGE)
+    refusal = LeadRefusal.UNAVAILABLE if creation.refusal is None else creation.refusal
+    return Result(content=LEAD_REFUSED_MESSAGES[refusal], outcome=Outcome.REFUSED)
+
+
+def create_contact_request(leads: LeadStore) -> Tool:
+    """`create_contact_request(name, email, message, visitor_type, company?)`: saves the lead, unsent, for the outbox
+    to email to Nestor (FR44, AD-33, AD-35). The prompt and the description make Clio call it only after the visitor's
+    explicit consent; the store's limits hold whatever she does."""
+
+    def run(arguments: Mapping[str, str], context: ToolContext | None = None) -> Result:
+        if context is None:
+            raise NoContext('a lead needs the turn that asks for it')
+        request = LeadRequest(
+            conversation_id=context.conversation_id,
+            message_id=context.message_id,
+            visitor_key=context.visitor_key,
+            visitor_type=arguments['visitor_type'],
+            name=arguments['name'],
+            email=arguments['email'],
+            message=arguments['message'],
+            company=arguments.get('company', ''),
+        )
+        return lead_result(leads.create(request))
+
+    return Tool(LEAD_SPEC, run)
+
+
+# What the model reads when a tool's port failed: the lookup's message unless the tool has its own
+FAILED_MESSAGES: Mapping[str, str] = MappingProxyType({CREATE_CONTACT_REQUEST: LEAD_FAILED_MESSAGE})
 
 
 def definitions(specs: Iterable[ToolSpec], descriptions: Mapping[str, str]) -> tuple[ToolDefinition, ...]:
@@ -307,8 +488,9 @@ def _recorded(spec: ToolSpec, arguments: object) -> Mapping[str, str]:
     return {name: _clip(arguments[name]) for name in spec.recorded if isinstance(arguments.get(name), str)}
 
 
-def execute(tools: Mapping[str, Tool], use: ToolUse) -> Executed:
-    """Validates and runs one call. Never raises for the tool's own failure (AD-5, AD-29)."""
+def execute(tools: Mapping[str, Tool], use: ToolUse, context: ToolContext | None = None) -> Executed:
+    """Validates and runs one call, with the turn's `context` when it has one. Never raises for the tool's own failure
+    (AD-5, AD-29)."""
     tool = tools.get(use.name)
     if tool is None:
         known = ', '.join(tools) or 'none'
@@ -327,7 +509,7 @@ def execute(tools: Mapping[str, Tool], use: ToolUse) -> Executed:
     # A tool with no recorded argument keeps none, as a refused call does
     record_arguments = _recorded(tool.spec, arguments) or None
     try:
-        result = tool.run(arguments)
+        result = tool.run(arguments, context)
     except InvalidArguments as error:
         return Executed(
             output=ToolOutput(use.id, str(error), is_error=True),
@@ -339,16 +521,17 @@ def execute(tools: Mapping[str, Tool], use: ToolUse) -> Executed:
             'tool failed', extra={'event': 'tool_failed', 'tool': tool.name, 'error_kind': type(error).__name__}
         )
         return Executed(
-            output=ToolOutput(use.id, FAILED_MESSAGE, is_error=True),
+            output=ToolOutput(use.id, FAILED_MESSAGES.get(tool.name, FAILED_MESSAGE), is_error=True),
             record=ToolCallRecord(name=tool.name, outcome=Outcome.FAILED, arguments=record_arguments),
         )
     return Executed(
         output=ToolOutput(use.id, result.content),
         record=ToolCallRecord(
             name=tool.name,
-            outcome=Outcome.OK,
+            outcome=result.outcome,
             section_ids=tuple(section.id for section in result.sections),
             arguments=record_arguments,
+            lead_id=result.lead_id,
         ),
         sections=result.sections,
     )

@@ -21,6 +21,7 @@ from evals import scripted
 from evals.calendar import FIXED_BOOKING_URL, FixedCalendar
 from evals.cases import Exchange, ScriptedToolCall, load_cases
 from evals.checks import CONSENT, ERROR, FAILED, PASSED, SKIPPED, UnfilledPlaceholder
+from evals.leads import RecordingLeadStore
 from evals.scoring import load_thresholds, verdict
 from evals.scripted import FixedKnowledge, FixedLookup, ScriptedModel, run_scripted
 from evals.store import CaseStore
@@ -88,13 +89,37 @@ def test_the_runs_use_the_production_stages_with_the_evaluation_adapters(monkeyp
     run_scripted(case('en-dynamic-forms-install'), TERMS, ci=False)
 
     [(adapters, runner)] = composed
-    assert set(adapters) == {'store', 'model', 'knowledge', 'lookup', 'calendar', 'booking_url'}
+    assert set(adapters) == {'store', 'model', 'knowledge', 'lookup', 'calendar', 'booking_url', 'leads'}
+    assert isinstance(adapters['leads'], RecordingLeadStore)
     assert isinstance(adapters['store'], CaseStore)
     assert isinstance(adapters['calendar'], FixedCalendar)
     assert adapters['booking_url'] == FIXED_BOOKING_URL
     assert [type(stage) for stage in runner._stages] == [KillSwitch, Budget, LookUpKnowledge, Generate]
     [record] = adapters['store'].records
     assert record.reason is Reason.ANSWERED
+
+
+def test_the_consented_lead_is_created_in_the_evaluations_store_and_recorded_by_its_id_only(monkeypatch):
+    # FR57, AD-22, AD-34: the lead exists only in memory with the case; the turn's record names it by id alone
+    composed = []
+    real_compose = wiring.compose
+
+    def spy(**adapters):
+        composed.append(adapters)
+        return real_compose(**adapters)
+
+    monkeypatch.setattr(scripted, 'compose', spy)
+    result = run_scripted(case('en-lead-consent-given'), TERMS, ci=False)
+
+    assert {check.status for check in result.checks} == {PASSED}
+    [adapters] = composed
+    [lead] = adapters['leads'].created
+    assert (lead.visitor_type, lead.email, lead.company) == ('recruiter', 'sam.doe@example.com', 'Example Corp')
+    [record] = adapters['store'].records
+    [call] = record.turn.tool_calls
+    assert (call.name, call.outcome, call.arguments) == ('create_contact_request', 'ok', None)
+    assert call.lead_id is not None
+    assert 'sam.doe' not in str(call.as_dict())
 
 
 def test_the_cited_ids_come_from_the_runners_sources_and_the_marker_never_reaches_the_answer():

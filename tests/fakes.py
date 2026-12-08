@@ -9,9 +9,21 @@ from decimal import Decimal
 
 import httpx2
 
-from assistant.core.ports import Completion, Exchange, Knowledge, LookedUpSection, Lookup, Section, TurnRecord, Usage
+from assistant.core.ports import (
+    Completion,
+    Exchange,
+    Knowledge,
+    LeadCreation,
+    LeadOutcome,
+    LookedUpSection,
+    Lookup,
+    Section,
+    TurnRecord,
+    Usage,
+)
 from assistant.core.turn import Reason
 
+LEAD_ID = uuid.UUID('0e1ead00-0000-4000-8000-000000000001')
 DEFAULT_USAGE = Usage(model_id='fake-model', input_tokens=10, output_tokens=5, stop_reason='end_turn')
 
 
@@ -241,6 +253,21 @@ class FakeFeeds:
 
     def client(self):
         return httpx2.Client(transport=httpx2.MockTransport(self.handler))
+
+
+class FakeLeadStore:
+    """The `LeadStore` port: answers `creation` to every request, or raises `error`, and keeps the requests it got."""
+
+    def __init__(self, creation=None, error=None):
+        self.creation = LeadCreation(LeadOutcome.CREATED, lead_id=LEAD_ID) if creation is None else creation
+        self.error = error
+        self.requests = []
+
+    def create(self, request):
+        self.requests.append(request)
+        if self.error is not None:
+            raise self.error
+        return self.creation
 
 
 class FakeCalendar:

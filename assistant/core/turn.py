@@ -68,6 +68,9 @@ class Turn:
     # The page the visitor is reading, as the browser reported it and the API validated it; None when not given
     page_path: str | None = _written_by(RUNNER, default=None)
     page_title: str | None = _written_by(RUNNER, default=None)
+    # Phase 4 (AD-33): the keyed hash of the visitor's IP that `api` computed, as the chat's throttle keys it, for the
+    # lead limits. None when the turn did not come through the API. No record stores it, and it is never printed
+    visitor_key: str | None = _written_by(RUNNER, default=None, repr=False)
     # Written by the stages, in pipeline order
     month_spend_eur: Decimal | None = _written_by('budget', default=None)
     knowledge: Knowledge | None = _written_by('knowledge', default=None)

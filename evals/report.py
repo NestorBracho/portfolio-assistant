@@ -11,6 +11,7 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
 
     report_version   format, commit, worktree_clean, prompt_version, prompt_hash, index_version, answer_model,
                      judge_model, embedding_model, judge_instructions_sha256, k
+    selection        gating | pending: which cases the run asked (`run_evals --cases`, AD-27)
     status           complete | partial; stopped: why a partial run stopped, else null
     started_at, duration_seconds
     cases[]          id, category, rules, language, page_language, pending, question, answer, reason, sources,
@@ -19,7 +20,8 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
     pass_rates       overall, categories{}, rules{}: each {passed, cases, rate}, of the cases not pending
     pending          overall, categories{}: each {passed, cases, rate}, of the pending cases (FR58), counted in no
                      threshold
-    known_failures[] id, category, ran, still_fails: a deterministic check failed (null when the case did not run)
+    known_failures[] id, category, ran, still_fails: a deterministic check failed (null when the case did not run);
+                     empty in a run of the pending cases, which gates none
     retrieval        k, recall, mrr, answerable_cases, unanswerable_cases, by_k[] {k, recall, mrr},
                      cases[] {id, language, answerable, rank, top_similarity}; null when not measured
     spend            answering, judging, embedding: each {calls, input_tokens, output_tokens, cost_eur};
@@ -36,13 +38,14 @@ from decimal import Decimal
 from assistant.core.confidential import mask
 from assistant.core.turn import ToolCallRecord
 from evals.budget import KINDS, RunBudget
-from evals.cases import CATEGORIES
+from evals.cases import CATEGORIES, GATING, PENDING
 from evals.checks import ERROR, FAILED, PASSED, CheckResult
 from evals.scoring import Thresholds, Verdict, case_passed, deterministic_failure
 
 # 2: `known_failures[].still_fails` counts deterministic checks only, as the verdict does (story 10.2)
 # 3: `pass_rates` leave the pending cases out; `pending`, and per case `pending` and `tool_calls` (story 11.2)
-FORMAT = 3
+# 4: `selection`: a run asks the gating cases or the pending ones, never both (story 13.1, the run budget)
+FORMAT = 4
 COMPLETE = 'complete'
 PARTIAL = 'partial'
 JUDGE_VERDICTS = {PASSED: 'pass', FAILED: 'fail', ERROR: 'error'}
@@ -211,11 +214,13 @@ def build_report(
     duration_seconds: float,
     stopped: str | None,
     terms: Sequence[str],
+    selection: str = GATING,
 ) -> dict:
     """The report, every string masked with `terms`. `breaches` are the verdict's plus any of the run itself (a stop);
     the report's verdict passes only when there are none."""
     report = {
         'report_version': {'format': FORMAT, **version},
+        'selection': selection,
         'status': PARTIAL if stopped else COMPLETE,
         'stopped': stopped,
         'started_at': started_at,
@@ -223,7 +228,7 @@ def build_report(
         'cases': [_case_entry(run) for run in runs],
         'pass_rates': pass_rates([run.result() for run in runs]),
         'pending': pending_rates([run.result() for run in runs]),
-        'known_failures': _known_failures(runs, thresholds),
+        'known_failures': [] if selection == PENDING else _known_failures(runs, thresholds),
         'retrieval': retrieval,
         'spend': {
             **{
@@ -277,7 +282,12 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
         f'- Models: answers `{_cell(version["answer_model"])}`, judge `{_cell(version["judge_model"])}` (instructions '
         f'`{_short(version["judge_instructions_sha256"])}`), embeddings `{_cell(version["embedding_model"])}`; '
         f'k = {version["k"]}',
-        f'- {len(report["cases"])} cases in {report["duration_seconds"]:.0f} s',
+        f'- {len(report["cases"])} cases in {report["duration_seconds"]:.0f} s: '
+        + (
+            'the pending cases alone, which gate no threshold'
+            if report['selection'] == PENDING
+            else 'the gating cases; the pending ones run apart (`run_evals --cases pending`)'
+        ),
         '',
     ]
 

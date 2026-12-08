@@ -224,7 +224,11 @@ def test_the_workflow_runs_on_pull_requests_to_main_weekly_and_by_hand_never_on_
     triggers = _triggers(_workflow())
 
     assert set(triggers) == {'pull_request', 'schedule', 'workflow_dispatch'}
-    assert triggers['pull_request'] == {'branches': ['main']}
+    # GitHub's default activity types, and ready_for_review: marking a draft ready runs the live tier
+    assert triggers['pull_request'] == {
+        'branches': ['main'],
+        'types': ['opened', 'synchronize', 'reopened', 'ready_for_review'],
+    }
     assert triggers['schedule'] == [{'cron': '17 5 * * 1'}]
     code = [line.split('#')[0] for line in WORKFLOW_FILE.read_text(encoding='utf-8').splitlines()]
     assert not any('pull_request_target' in line for line in code)
@@ -317,6 +321,7 @@ def _run_gate_step(monkeypatch, tmp_path, cwd, **env):
     variables = {
         'GITHUB_OUTPUT': output.as_posix(),
         'GITHUB_STEP_SUMMARY': summary.as_posix(),
+        'DRAFT': '',
         'BASE_SHA': '',
         'HEAD_SHA': '',
         **env,
@@ -325,6 +330,30 @@ def _run_gate_step(monkeypatch, tmp_path, cwd, **env):
         monkeypatch.setenv(name, value)
     subprocess.run([bash, '-eo', 'pipefail', '-c', python3 + step['run']], cwd=cwd, check=True, capture_output=True)
     return output.read_text(encoding='utf-8'), summary.read_text(encoding='utf-8')
+
+
+def test_a_run_asks_the_gating_cases_unless_a_manual_run_picks_the_pending_ones():
+    """Each run fits EVAL_RUN_BUDGET_EUR: pull requests and the weekly run ask the gating cases, a manual run either
+    those or the pending ones, never both (AD-27)."""
+    cases = _triggers(_workflow())['workflow_dispatch']['inputs']['cases']
+    assert cases == {
+        'description': cases['description'],
+        'type': 'choice',
+        'options': ['gating', 'pending'],
+        'default': 'gating',
+    }
+    step = next(step for step in _workflow()['jobs']['live-evals']['steps'] if step.get('id') == 'run_evals')
+    assert step['env']['CASES'] == "${{ inputs.cases || 'gating' }}"
+    assert step['run'] == 'python manage.py run_evals --cases "$CASES"'
+
+
+def test_the_gate_step_calls_no_provider_for_a_draft_whatever_it_changed(monkeypatch, tmp_path):
+    output, summary = _run_gate_step(
+        monkeypatch, tmp_path, ROOT, EVENT='pull_request', DRAFT='true', BASE_SHA='not-a-commit', HEAD_SHA='nor-this'
+    )
+
+    assert output == 'live=false\n'
+    assert summary == 'A draft pull request: no provider was called. Mark it ready for review to run the live tier.\n'
 
 
 def test_the_gate_step_runs_live_on_a_schedule(monkeypatch, tmp_path):
@@ -353,4 +382,10 @@ def test_the_gate_step_compares_a_pull_request_with_its_base(monkeypatch, tmp_pa
     assert 'no provider was called' in summary
 
     output, _ = _run_gate_step(monkeypatch, tmp_path, repo, EVENT='pull_request', BASE_SHA=base, HEAD_SHA=behaviour)
+    assert output == 'live=true\n'
+
+    # Ready for review: GitHub gives `draft` as false
+    output, _ = _run_gate_step(
+        monkeypatch, tmp_path, repo, EVENT='pull_request', DRAFT='false', BASE_SHA=base, HEAD_SHA=behaviour
+    )
     assert output == 'live=true\n'

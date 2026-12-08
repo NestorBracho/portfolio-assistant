@@ -2,7 +2,8 @@
 
 Phase 1 has four ports: `LanguageModel`, `ConversationStore`, `KnowledgeSource` and `Clock`. Phase 4 adds ports
 where the tools meet the outside world: `KnowledgeLookup` (the published cases and stack areas, read from the index;
-AD-30) and `Calendar` (the free periods of Nestor's booking calendar; AD-32). Each has a fake in `tests/fakes.py`.
+AD-30), `Calendar` (the free periods of Nestor's booking calendar; AD-32) and `LeadStore` (the leads and their limits;
+AD-33). Each has a fake in `tests/fakes.py`.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, time
 from decimal import Decimal
+from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 from uuid import UUID
 
@@ -166,6 +168,49 @@ class FreePeriod:
 
 
 @dataclass(frozen=True)
+class LeadRequest:
+    """A lead the visitor agreed to pass on (FR44, FR49, AD-33): the turn that asks for it, by its conversation, its
+    message id and the visitor key `api` computed (None when the turn has none), and the validated details. The
+    details never appear in the representation, so a lead printed by mistake leaks nothing (NFR16)."""
+
+    conversation_id: UUID
+    message_id: UUID
+    visitor_key: str | None = field(repr=False)
+    visitor_type: str
+    name: str = field(repr=False)
+    email: str = field(repr=False)
+    message: str = field(repr=False)
+    company: str = field(default='', repr=False)
+
+
+class LeadOutcome(StrEnum):
+    """What `LeadStore.create` did (AD-33)."""
+
+    CREATED = 'created'
+    # The same email already made a lead within the last day: nothing changed
+    DUPLICATE = 'duplicate'
+    # The conversation already has its lead, a daily limit is reached, or the limits cannot be read (fail closed)
+    REFUSED = 'refused'
+
+
+class LeadRefusal(StrEnum):
+    """Why a lead was refused, so the model can tell the visitor in those terms (FR44, FR50)."""
+
+    CONVERSATION = 'conversation'
+    LIMIT = 'limit'
+    UNAVAILABLE = 'unavailable'
+
+
+@dataclass(frozen=True)
+class LeadCreation:
+    """The outcome of one `LeadStore.create`, the new lead's id when it was created, and why when it was refused."""
+
+    outcome: LeadOutcome
+    lead_id: UUID | None = None
+    refusal: LeadRefusal | None = None
+
+
+@dataclass(frozen=True)
 class TurnRecord:
     """A finished turn as the runner saves it (AD-5). `error_kind` is set only when `reason` is `error`."""
 
@@ -249,4 +294,15 @@ class Calendar(Protocol):
     def free_periods(self, query: FreeTimeQuery) -> tuple[FreePeriod, ...]:
         """The calendar's free periods for `query`, as start and end times only. A calendar that cannot be read
         within its budget returns none, and logs why by kind only."""
+        ...
+
+
+@runtime_checkable
+class LeadStore(Protocol):
+    """The leads and their limits (AD-33): one call saves a lead or refuses it."""
+
+    def create(self, request: LeadRequest) -> LeadCreation:
+        """Saves `request` as a new, unsent lead, or refuses it: `refused` when the conversation already has a lead or
+        a daily limit (per visitor key, per site) is reached or cannot be read; `duplicate`, changing nothing, when
+        the same email made a lead within the last day. Never logs or raises with the lead's details."""
         ...

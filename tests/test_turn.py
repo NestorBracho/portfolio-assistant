@@ -13,6 +13,7 @@ RUNNER_FIELDS = {
     'started_at',
     'question',
     'page_language',
+    'visitor_key',
     'history',
     'page_path',
     'page_title',

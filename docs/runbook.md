@@ -159,8 +159,9 @@ commit and reaches the host with a deploy (or a rollback), never by editing a fi
 | Job           | When          | What it does                                                                                 |
 |---------------|---------------|----------------------------------------------------------------------------------------------|
 | `ingest_knowledge --quiet` | 02:15 every day | Brings the knowledge index in line with `knowledge/` and the blog's RSS feeds, so a post published that day is in the index by morning without a deploy (FR15, [ADR 8](adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md)). A night with no new post embeds nothing |
-| `purge_texts` | 02:45 every day | Empties the question and answer of every message created more than 90 days ago (FR7, AD-9). The row, its metrics and its conversation stay |
+| `purge_texts` | 02:45 every day | Empties the question and answer of every message, and the name, company, email and message of every lead, created more than 90 days ago (FR7, FR52, AD-9). The rows, their metrics and their conversation stay |
 | `backup`      | 03:15 every day | Dumps the database to S3, kept 14 days, and pings Healthchecks.io only on success (FR8): [backups runbook](runbook-backups.md) |
+| `send_lead_emails` | every minute | Emails each new lead to Nestor through Gmail's SMTP, marks it sent, leaves a failure for the next minute, and pings the outbox heartbeat while no lead older than 15 minutes is unsent (FR51, AD-35): [leads runbook](runbook-leads.md) |
 | `restore_check` | 05:00 Sundays | Restores the latest backup into a throwaway database, checks the migrations, conversation and message tables hold rows, drops it, and only then pings the restore heartbeat (FR8, AD-13). Its log lines, failures and the real restore are in the [restore runbook](runbook-restore.md) |
 
 supercronic never starts a job while the previous run of the same job is still going, and it keeps running when a
@@ -178,8 +179,8 @@ $COMPOSE logs --tail 100 cron
 Locally, `docker compose --env-file .env -f deploy/docker-compose.yml logs cron`. Every line is JSON: supercronic's
 own (`read crontab`, `starting`, `job succeeded` or `error running command`, each with the job's `job.command`), and
 each command's own line passed through as it is. A run of `purge_texts` logs one line, `"message": "texts purged"`,
-with `emptied` (how many messages lost their texts in that run, 0 when nothing was due) and `cutoff` (messages created
-before it were purged). It never holds a text or an id.
+with `emptied` (how many messages lost their texts in that run, 0 when nothing was due), `leads_emptied` (the same for
+leads' details) and `cutoff` (rows created before it were purged). It never holds a text or an id.
 
 A run of `ingest_knowledge --quiet` logs one line, `"event": "knowledge_ingested"`, with `added`, `changed`, `removed`,
 `unchanged`, `tokens` (embedded in that run), `index_version` and `feeds_failed` (the languages whose feed failed),
@@ -223,7 +224,7 @@ the build, not the night. Keep the command's output to JSON lines with no visito
 
 ## Running the live evaluation tier
 
-`run_evals` asks every case of `evals/cases.yaml` of the real Clio once, judges the judged criteria, measures recall@k
+`run_evals` asks the cases of `evals/cases.yaml` of the real Clio once, judges the judged criteria, measures recall@k
 and MRR on `evals/retrieval.yaml` in the same pass, and writes one JSON report and a Markdown summary rendered from it
 (FR30, FR32, story 9.2). It pays for every call: Haiku for the answers, Sonnet for the judge, Voyage for the
 embeddings, so run it with the evaluation workspace's key, never production's. It writes nothing to any database; it
@@ -245,6 +246,12 @@ only reads the index.
 
    It writes `eval-output/report.json` and `eval-output/summary.md` (git ignores the folder); `--report` and
    `--summary` choose other paths. Exit 0 means the verdict passed; exit 1 means it failed, or the run refused to start.
+
+   `--cases` picks which cases it asks, and a run never asks both kinds, since together they do not fit the run
+   budget below: `gating` (the default) asks every case that is not `pending`, the ones the thresholds count;
+   `pending` asks the pending cases alone (FR58), and its verdict fails only on what fails any run (a consent
+   failure, a check in error or skipped, a case without a check), never on a rate. Run `--cases pending` when a story
+   adds or changes pending cases, to see how they do before the thresholds cover them.
 
 Before any call it refuses, naming what is missing: an empty key, `CONFIDENTIAL_TERMS` in CI (and any case
 placeholder the list cannot fill there; CI is the `CI` environment variable, which GitHub Actions sets, so a local
@@ -269,7 +276,12 @@ core alone, so it measured another system than production's), never a pass.
 
 `.github/workflows/evals.yml` runs the live tier as the job `live-evals`, the check `main`'s protection will require
 once story 10.2 sets the thresholds (FR34, FR35, story 9.3; see step 3 below). It runs on every pull request to
-`main`, every Monday at 05:17 UTC on `main`, and by hand (Actions, Evaluations, Run workflow), when it measures the branch chosen there (`main` by default). Its first steps
+`main`, every Monday at 05:17 UTC on `main`, and by hand (Actions, Evaluations, Run workflow), when it measures the
+branch chosen there (`main` by default) with the cases chosen there: `gating` (the default) or `pending`. Pull
+requests and the weekly run always ask the gating cases (`run_evals --cases`, above). A **draft** pull request never
+calls a provider: the job passes at once and its summary says so; marking the pull request ready for review runs the
+live tier on it (the workflow listens for `ready_for_review`), and so does every later push while it is ready. Keep a
+pull request in draft while its work is still moving, so a day of pushes is not a day of paid runs. Its first steps
 register each confidential term's common written forms with GitHub's log masking (as written, lower, upper and title
 case, without accents, decomposed, JSON-escaped; GitHub masks exact strings only, so another mixing or a term split
 across lines is not hidden, and `run_evals`'s own masking is what keeps the report and the summary clean, AD-24),
