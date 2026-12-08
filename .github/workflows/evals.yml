@@ -2,17 +2,27 @@ name: Evaluations
 
 # The live evaluation tier as the required check `live-evals` (FR34, FR35, AD-26; story 9.3, docs/runbook.md). It
 # runs on every pull request to main, so the required check always reports; it pays for providers only when the pull
-# request changes a path of evals/ci.py's LIVE_PATHS. Weekly (on main) and by hand it always runs live; a manual run
-# measures the branch chosen in Run workflow (main by default). Never
+# request is ready for review (a draft never pays: marking it ready runs it) and changes a path of evals/ci.py's
+# LIVE_PATHS. Pull requests and the weekly run (on main) ask the gating cases; by hand it always runs live, on the
+# branch chosen in Run workflow (main by default), with the gating cases or the pending ones (AD-27: each run fits
+# EVAL_RUN_BUDGET_EUR, both together would not). Never
 # pull_request_target: a pull request's code never runs with secrets it was not meant to reach, and a fork's pull
 # request gets no secrets, so it fails when it would run live. No `paths:` filter either: a check that does not run
 # never reports, and a required check that never reports blocks the merge forever
 on:
   pull_request:
     branches: [main]
+    # GitHub's default three, and ready_for_review: a draft's runs pass without a provider, so marking it ready runs it
+    types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: '17 5 * * 1'  # Mondays at 05:17 UTC; a failure fails the workflow, so GitHub notifies Nestor
   workflow_dispatch:
+    inputs:
+      cases:
+        description: 'Which cases: gating (those the thresholds count) or pending (FR58), never both'
+        type: choice
+        options: [gating, pending]
+        default: gating
 
 permissions:
   contents: read
@@ -73,9 +83,16 @@ jobs:
         id: gate
         env:
           EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          if [ "$EVENT" = pull_request ] && [ "$DRAFT" = true ]; then
+            echo "live=false" >> "$GITHUB_OUTPUT"
+            echo "A draft pull request: no provider was called. Mark it ready for review to run the live tier." \
+              >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [ "$EVENT" = pull_request ]; then
             live="$(git diff -z --no-renames --name-only "$BASE_SHA...$HEAD_SHA" \
               | python3 -m evals.ci gate)"
@@ -139,7 +156,9 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
           CONFIDENTIAL_TERMS: ${{ secrets.CONFIDENTIAL_TERMS }}
-        run: python manage.py run_evals
+          # Only a manual run picks; pull requests and the weekly run ask the gating cases
+          CASES: ${{ inputs.cases || 'gating' }}
+        run: python manage.py run_evals --cases "$CASES"
 
       # Whenever the live tier was meant to run, whatever failed before or in it: run_evals's report and summary when
       # it wrote them (passed, failed or stopped at the budget), masked by run_evals itself (AD-24, AD-27)

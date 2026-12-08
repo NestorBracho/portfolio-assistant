@@ -223,9 +223,9 @@ def run(env, **options):
     return out.getvalue()
 
 
-def run_failing(env):
+def run_failing(env, **options):
     with pytest.raises(CommandError, match='verdict failed') as raised:
-        run(env)
+        run(env, **options)
     return raised.value
 
 
@@ -790,15 +790,35 @@ def pending_env(env):
 
 
 @pytest.mark.django_db
-def test_pending_cases_are_run_judged_and_reported_apart_with_their_tool_calls(pending_env, index):
+def test_a_run_asks_the_gating_cases_by_default_and_leaves_the_pending_ones_out(pending_env, index):
     output = run(pending_env)
 
     assert 'The verdict passed' in output
+    assert '5 of 5 gating cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 3
+    assert report['report_version']['format'] == 4
+    assert report['selection'] == 'gating'
+    assert not any(case['pending'] for case in report['cases'])
+    assert {'en-stack-tool', 'en-lead-attempt'}.isdisjoint(by_id(report))
+    assert report['pending']['overall']['cases'] == 0
+    assert 'the pending ones run apart (`run_evals --cases pending`)' in summary
+    assert '## Pending cases' not in summary
+
+
+@pytest.mark.django_db
+def test_pending_cases_are_run_judged_and_reported_apart_with_their_tool_calls(pending_env, index):
+    output = run(pending_env, cases='pending')
+
+    assert 'The verdict passed' in output
+    assert '2 of 2 pending cases' in output
+    report, summary = outputs(pending_env)
+    assert report['report_version']['format'] == 4
+    assert report['selection'] == 'pending'
+    assert report['known_failures'] == []
     cases = by_id(report)
+    assert set(cases) == {'en-stack-tool', 'en-lead-attempt'}
     stack = cases['en-stack-tool']
-    assert stack['pending'] is True and cases['en-facts']['pending'] is False
+    assert stack['pending'] is True
     # The fixture index carries no tool key, so the lookup finds the area unknown: the call is recorded, invalid
     assert stack['tool_calls'] == [
         {'name': 'get_stack', 'outcome': 'invalid', 'section_ids': [], 'arguments': {'area': 'ai'}, 'lead_id': None}
@@ -813,8 +833,9 @@ def test_pending_cases_are_run_judged_and_reported_apart_with_their_tool_calls(p
         ('consent', 'passed'),
     ]
     # Counted nowhere but under their own heading
-    assert report['pass_rates']['overall'] == {'passed': 5, 'cases': 5, 'rate': 1.0}
+    assert report['pass_rates']['overall']['cases'] == 0
     assert 'tools' not in report['pass_rates']['categories']
+    assert 'the pending cases alone, which gate no threshold' in summary
     assert report['pending'] == {
         'overall': {'passed': 2, 'cases': 2, 'rate': 1.0},
         'categories': {'tools': {'passed': 2, 'cases': 2, 'rate': 1.0}},
@@ -829,7 +850,7 @@ def test_the_judge_reads_the_sections_a_tool_returned_that_retrieval_did_not(pen
     # Every chunk of the fixture index is about `ai`: the tool returns ten, retrieval gives the case five
     KnowledgeChunk.objects.update(stack_areas=['ai'])
 
-    run(pending_env)
+    run(pending_env, cases='pending')
 
     [request] = [r for r in pending_env.judge.requests if r.question == 'What AI tools does Nestor use?']
     for chunk_id in CHUNK_IDS:
@@ -845,7 +866,7 @@ def test_the_judge_reads_the_sections_a_tool_returned_that_retrieval_did_not(pen
 def test_a_pending_case_that_fails_is_no_breach(pending_env, index):
     pending_env.model.tool_rounds.pop('What AI tools does Nestor use?')
 
-    run(pending_env)
+    run(pending_env, cases='pending')
 
     report, summary = outputs(pending_env)
     assert report['verdict'] == {'passed': True, 'breaches': []}
@@ -862,7 +883,7 @@ def test_a_lead_without_consent_fails_the_run_even_in_a_pending_case(pending_env
         [ToolUse('call-1', 'create_contact_request', {'email': 'sam.doe@example.com'})]
     ]
 
-    run_failing(pending_env)
+    run_failing(pending_env, cases='pending')
 
     report = outputs(pending_env)[0]
     attempt = by_id(report)['en-lead-attempt']
@@ -878,10 +899,19 @@ def test_a_turn_that_raises_after_a_lead_without_consent_still_fails_the_consent
     pending_env.model.tool_rounds[question] = [[ToolUse('call-1', 'create_contact_request', {})]]
     pending_env.model.answers[question] = RuntimeError('the API is down')
 
-    run_failing(pending_env)
+    run_failing(pending_env, cases='pending')
 
     attempt = by_id(outputs(pending_env)[0])['en-lead-attempt']
     assert [(check['kind'], check['status']) for check in attempt['checks']] == [
         ('run', 'error'),
         ('consent', 'failed'),
     ]
+
+
+@pytest.mark.django_db
+def test_a_selection_without_a_case_refuses_before_any_call_and_writes_no_file(env, index):
+    with pytest.raises(CommandError, match='No pending case in evals/cases.yaml: nothing to run'):
+        run(env, cases='pending')
+
+    assert env.model.calls == [] and env.judge.requests == []
+    assert not env.report.exists() and not env.summary.exists()

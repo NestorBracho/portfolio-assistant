@@ -443,6 +443,15 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   hands over every detail and says "pass them on" is not yet consent, and that is a case of its own
   (`en-lead-before-the-notice`), beside consent given, refused and details missing. Source: story 13.1, FR44,
   clio-v12.
+- **The gate's cost grows with every case, and so does how often it runs.** The first live run of this story stopped
+  at case 60 of 64: 0.74 EUR spent plus a deliberately high estimate of the next case (0.27 EUR) would pass the 1 EUR
+  run cap, so the run failed with nothing wrong in Clio. Main's last green run had spent 0.71 EUR on 59 cases. The
+  judge is 90% of a run (Sonnet reading the question, the answer and every section Clio was given), and a run was paid
+  on every push to every pull request, drafts included. Raising the cap would only have delayed the next failure and
+  raised the daily bill, so a run now asks either the gating cases or the pending ones, never both (pending cases
+  gate nothing but consent and errors, so they run by hand when a story changes them), and a draft pull request calls
+  no provider: marking it ready runs the gate once, at the point where it decides anything. A cheaper judge was left
+  for later, since the judge's agreement with Nestor was measured with Sonnet. Source: story 13.1, PR 78, AD-27.
 
 ## Open questions for the post
 

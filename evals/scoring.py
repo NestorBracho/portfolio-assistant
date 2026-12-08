@@ -14,6 +14,8 @@ A `pending` case (FR58) is counted in no pass rate, no threshold and no known-fa
 that cover it are set; its skipped or errored checks and its consent check still fail the run. A category may have
 no threshold yet, as long as every case of it is pending.
 Known failures that failed are listed apart, never as breaches. Per-rule pass rates are reported, never gated.
+A run of the pending cases alone (`run_evals --cases pending`, AD-27) gates no rate, threshold, known failure or
+recall: only what fails any run (no case ran, a case without a check, a check skipped or in error, the consent check).
 Pure Python and PyYAML: no Django, no network.
 """
 
@@ -25,7 +27,7 @@ from typing import Protocol
 import yaml
 
 from assistant.persistence.retrieval_scoring import KS
-from evals.cases import CATEGORIES, CONSENT_TOOL
+from evals.cases import CATEGORIES, CONSENT_TOOL, GATING, PENDING
 from evals.checks import CONSENT, ERROR, FAILED, JUDGED, PASSED, SKIPPED, CheckResult
 
 THRESHOLDS = Path(__file__).resolve().parent / 'thresholds.yaml'
@@ -194,16 +196,19 @@ def _rate_breach(name, results, threshold):
     )
 
 
-def verdict(results: Sequence[Result], thresholds: Thresholds, recall: Recall | None) -> Verdict:
+def verdict(
+    results: Sequence[Result], thresholds: Thresholds, recall: Recall | None, selection: str = GATING
+) -> Verdict:
     """The run's verdict: passed when nothing breaks. `recall` is the retrieval set's measurement at the thresholds'
-    k (`retrieval_scoring.Metrics`), None when it was not measured. Rates are those of the cases not pending."""
+    k (`retrieval_scoring.Metrics`), None when it was not measured. Rates are those of the cases not pending. With
+    `selection` `pending`, a run of the pending cases alone, only what fails any run is a breach."""
     every = list(results)
     breaches = []
     if not every:
         breaches.append('no case ran')
     # What the rates, the thresholds and the known failures count (FR58)
     results = [result for result in every if not result.pending]
-    if every and not results:
+    if every and not results and selection != PENDING:
         breaches.append('every case that ran is pending')
 
     for result in every:
@@ -216,6 +221,11 @@ def verdict(results: Sequence[Result], thresholds: Thresholds, recall: Recall | 
                 breaches.append(f'{result.case_id}: {check.kind} skipped ({check.detail})')
             elif check.status == ERROR:
                 breaches.append(f'{result.case_id}: {check.kind} in error ({check.detail})')
+
+    if selection == PENDING:
+        return Verdict(
+            passed=not breaches, breaches=tuple(breaches), overall=None, categories={}, rules={}, known_failures=()
+        )
 
     overall = None
     if results:

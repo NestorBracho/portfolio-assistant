@@ -1,7 +1,12 @@
 """The live tier: asks every case of the real Clio once, judges it, measures retrieval in the same pass, and reports
 the run (FR30, FR32, AD-22, AD-25, AD-27; story 9.2).
 
-    python manage.py run_evals [--report eval-output/report.json] [--summary eval-output/summary.md]
+    python manage.py run_evals [--cases gating|pending] [--report eval-output/report.json]
+                               [--summary eval-output/summary.md]
+
+`--cases` picks the cases the run asks (AD-27): `gating` (the default), every case not pending, which the
+thresholds count, as every pull request and the weekly run ask them; or `pending`, the pending cases alone (FR58),
+by hand, whose verdict gates only what fails any run. Never both: together they would not fit `EVAL_RUN_BUDGET_EUR`.
 
 Before any call it checks everything the run needs and refuses, with exit 1, naming what is missing: the keys
 (`ANTHROPIC_API_KEY`, `VOYAGE_API_KEY`), `CONFIDENTIAL_TERMS` in CI (`EVAL_IN_CI`) and every case placeholder the
@@ -15,16 +20,16 @@ root, which git ignores.
 Then, in order:
   1. Retrieval: every question of `evals/retrieval.yaml` embedded in one batch and searched, recall@k and MRR for
      k = 3, 5, 8 and `RETRIEVAL_K`, through `persistence/retrieval_run`, as `evaluate_retrieval` measures them.
-  2. Each case of `evals/cases.yaml`, in order: its placeholders filled; a runner composed by `config.wiring.compose`
-     with only the store replaced by a `CaseStore`, the calendar by fixed slots and the lead store by an in-memory
-     one (production's stages, prompt, model and retrieval; no lead written, no email sent); one turn; the
-     deterministic checks, the tool criteria and the consent check reading the tool calls the turn recorded; then one
-     judge call with its judged criteria, given the sections the tools returned as well as those retrieved. A
-     `pending` case runs like any other and is reported apart (FR58). A turn that raises gives the case one `run`
-     check in error (and the consent check, on the calls it recorded) and every judged criterion in error; a turn
-     whose retrieval degraded gets a `retrieval` check in error, since it measured another system than production's;
-     a judge that fails gives errors, never a pass; any other failure stops the run with a partial report. Locally, a
-     case whose placeholder has no term is skipped, and the run cannot pass.
+  2. Each case of `evals/cases.yaml` that `--cases` selects, in order: its placeholders filled; a runner composed by
+     `config.wiring.compose` with only the store replaced by a `CaseStore`, the calendar by fixed slots and the lead
+     store by an in-memory one (production's stages, prompt, model and retrieval; no lead written, no email sent); one
+     turn; the deterministic checks, the tool criteria and the consent check reading the tool calls the turn recorded;
+     then one judge call with its judged criteria, given the sections the tools returned as well as those retrieved. A
+     `pending` case runs like any other and is reported apart (FR58). A turn that raises gives the case one `run` check
+     in error (and the consent check, on the calls it recorded) and every judged criterion in error; a turn whose
+     retrieval degraded gets a `retrieval` check in error, since it measured another system than production's; a judge
+     that fails gives errors, never a pass; any other failure stops the run with a partial report. Locally, a case whose
+     placeholder has no term is skipped, and the run cannot pass.
   3. The verdict from `evals/thresholds.yaml`, the JSON report and the Markdown summary rendered from it, every
      string masked with the confidential terms. Exit 1 when the verdict fails.
 
@@ -72,7 +77,7 @@ from assistant.prompts.versions import canonical_tools, read_log
 from config.wiring import compose, current_prompt, tool_definitions
 from evals.budget import ANSWERING, EMBEDDING, JUDGING, BudgetExceeded, RunBudget, estimate_eur
 from evals.calendar import calendar_adapters
-from evals.cases import CASES, CaseFileError, load_cases
+from evals.cases import CASES, GATING, SELECTIONS, CaseFileError, load_cases, select
 from evals.checks import (
     ERROR,
     FAILED,
@@ -150,12 +155,22 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('--report', default=str(REPORT), help='the JSON report to write (default: %(default)s)')
         parser.add_argument('--summary', default=str(SUMMARY), help='the Markdown summary (default: %(default)s)')
+        parser.add_argument(
+            '--cases',
+            choices=SELECTIONS,
+            default=GATING,
+            help='the gating cases, which the thresholds count, or the pending ones (default: %(default)s)',
+        )
 
     def handle(self, *args, **options):
         terms = tuple(settings.CONFIDENTIAL_TERMS)
         self.terms = terms
         report_path, summary_path = Path(options['report']), Path(options['summary'])
         cases, thresholds, retrieval_set, commit, clean, index = self._preflight(report_path, summary_path)
+        selection = options['cases']
+        cases = select(cases, selection)
+        if not cases:
+            raise CommandError(f'No {selection} case in evals/cases.yaml: nothing to run')
 
         prices = settings.EVAL_PRICES
         self.prices = prices
@@ -211,7 +226,7 @@ class Command(BaseCommand):
             stopped = f'the run failed: {type(error).__name__}'
 
         results = [run.result() for run in runs]
-        outcome = verdict(results, thresholds, recall)
+        outcome = verdict(results, thresholds, recall, selection)
         breaches = list(outcome.breaches)
         if stopped:
             breaches.append(f'the run stopped before every case ran: {stopped}')
@@ -227,14 +242,15 @@ class Command(BaseCommand):
             duration_seconds=time.monotonic() - clock,
             stopped=stopped,
             terms=terms,
+            selection=selection,
         )
         self._write(report_path, json.dumps(report, ensure_ascii=False, indent=2) + '\n')
         self._write(summary_path, render_summary(report, terms))
 
         spend = report['spend']
         self.stdout.write(
-            f'{len(runs)} of {len(cases)} cases, {spend["total_eur"]:.4f} EUR of {spend["budget_eur"]:.2f}, '
-            f'{report["duration_seconds"]:.0f} s'
+            f'{len(runs)} of {len(cases)} {selection} cases, {spend["total_eur"]:.4f} EUR of '
+            f'{spend["budget_eur"]:.2f}, {report["duration_seconds"]:.0f} s'
         )
         self.stdout.write(mask(f'Report: {report_path}; summary: {summary_path}', terms))
         if not report['verdict']['passed']:

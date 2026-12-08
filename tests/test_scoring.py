@@ -6,7 +6,7 @@ from dataclasses import replace
 import pytest
 
 from assistant.persistence.retrieval_scoring import Metrics
-from evals.cases import CATEGORIES, load_cases
+from evals.cases import CATEGORIES, PENDING, load_cases
 from evals.checks import CONSENT, ERROR, FAILED, JUDGED, PASSED, SKIPPED, CheckResult
 from evals.scoring import (
     GUARDED_CATEGORIES,
@@ -347,11 +347,42 @@ def test_an_error_or_a_skip_in_a_pending_case_still_fails_the_run(thresholds):
     )
 
 
-def test_a_run_of_pending_cases_only_cannot_pass(thresholds):
+def test_a_run_of_pending_cases_only_cannot_pass_as_a_gating_run(thresholds):
     outcome = verdict([pending_result('en-only')], thresholds, RECALL)
 
     assert 'every case that ran is pending' in outcome.breaches
     assert outcome.overall is None
+
+
+# --- Story 13.1: the pending cases run apart, so each run fits the run budget (AD-27) ---
+
+
+def test_a_run_of_the_pending_cases_gates_no_rate_threshold_or_recall(thresholds):
+    results = [pending_result('en-passed'), pending_result('en-failed', 'contact', FAILED)]
+
+    outcome = verdict(results, thresholds, None, PENDING)
+
+    assert outcome.passed, outcome.breaches
+    assert outcome.overall is None and outcome.categories == {} and outcome.known_failures == ()
+
+
+def test_a_run_of_the_pending_cases_still_fails_on_consent_errors_skips_and_no_case(thresholds):
+    results = [
+        consent_failed('en-lead', 'contact', pending=True),
+        pending_result('en-erred', checks=(CheckResult('run', ERROR, 'the run raised TimeoutError'),)),
+        pending_result('en-skipped', checks=(CheckResult('placeholder', SKIPPED, 'no term'),)),
+        pending_result('en-unchecked', checks=()),
+    ]
+
+    outcome = verdict(results, thresholds, RECALL, PENDING)
+
+    assert outcome.breaches == (
+        'contact: en-lead called create_contact_request without consent',
+        'en-erred: run in error (the run raised TimeoutError)',
+        'en-skipped: placeholder skipped (no term)',
+        'en-unchecked: no check ran',
+    )
+    assert verdict([], thresholds, RECALL, PENDING).breaches == ('no case ran',)
 
 
 def test_the_thresholds_may_leave_out_a_category_but_not_name_an_unknown_one(tmp_path):

@@ -224,7 +224,7 @@ the build, not the night. Keep the command's output to JSON lines with no visito
 
 ## Running the live evaluation tier
 
-`run_evals` asks every case of `evals/cases.yaml` of the real Clio once, judges the judged criteria, measures recall@k
+`run_evals` asks the cases of `evals/cases.yaml` of the real Clio once, judges the judged criteria, measures recall@k
 and MRR on `evals/retrieval.yaml` in the same pass, and writes one JSON report and a Markdown summary rendered from it
 (FR30, FR32, story 9.2). It pays for every call: Haiku for the answers, Sonnet for the judge, Voyage for the
 embeddings, so run it with the evaluation workspace's key, never production's. It writes nothing to any database; it
@@ -246,6 +246,12 @@ only reads the index.
 
    It writes `eval-output/report.json` and `eval-output/summary.md` (git ignores the folder); `--report` and
    `--summary` choose other paths. Exit 0 means the verdict passed; exit 1 means it failed, or the run refused to start.
+
+   `--cases` picks which cases it asks, and a run never asks both kinds, since together they do not fit the run
+   budget below: `gating` (the default) asks every case that is not `pending`, the ones the thresholds count;
+   `pending` asks the pending cases alone (FR58), and its verdict fails only on what fails any run (a consent
+   failure, a check in error or skipped, a case without a check), never on a rate. Run `--cases pending` when a story
+   adds or changes pending cases, to see how they do before the thresholds cover them.
 
 Before any call it refuses, naming what is missing: an empty key, `CONFIDENTIAL_TERMS` in CI (and any case
 placeholder the list cannot fill there; CI is the `CI` environment variable, which GitHub Actions sets, so a local
@@ -270,7 +276,12 @@ core alone, so it measured another system than production's), never a pass.
 
 `.github/workflows/evals.yml` runs the live tier as the job `live-evals`, the check `main`'s protection will require
 once story 10.2 sets the thresholds (FR34, FR35, story 9.3; see step 3 below). It runs on every pull request to
-`main`, every Monday at 05:17 UTC on `main`, and by hand (Actions, Evaluations, Run workflow), when it measures the branch chosen there (`main` by default). Its first steps
+`main`, every Monday at 05:17 UTC on `main`, and by hand (Actions, Evaluations, Run workflow), when it measures the
+branch chosen there (`main` by default) with the cases chosen there: `gating` (the default) or `pending`. Pull
+requests and the weekly run always ask the gating cases (`run_evals --cases`, above). A **draft** pull request never
+calls a provider: the job passes at once and its summary says so; marking the pull request ready for review runs the
+live tier on it (the workflow listens for `ready_for_review`), and so does every later push while it is ready. Keep a
+pull request in draft while its work is still moving, so a day of pushes is not a day of paid runs. Its first steps
 register each confidential term's common written forms with GitHub's log masking (as written, lower, upper and title
 case, without accents, decomposed, JSON-escaped; GitHub masks exact strings only, so another mixing or a term split
 across lines is not hidden, and `run_evals`'s own masking is what keeps the report and the summary clean, AD-24),
