@@ -452,6 +452,24 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   gate nothing but consent and errors, so they run by hand when a story changes them), and a draft pull request calls
   no provider: marking it ready runs the gate once, at the point where it decides anything. A cheaper judge was left
   for later, since the judge's agreement with Nestor was measured with Sonnet. Source: story 13.1, PR 78, AD-27.
+- **Most of the admin's locks were already there; the new risk was a list that went stale.** Phase 1 left nginx's
+  refusal, the localhost-only middleware and the flag-mounted routes, each with tests. What "every admin URL sends an
+  anonymous request to the login page" needed was a test that does not name the URLs: it walks the resolver under
+  `admin/`, fills each route with a real object of its model, and found 42, from the lead pages to `view_on_site` and
+  the catch-all. A hand-written list would have passed the day a new model was registered without anyone checking
+  it. The one surprise: an anonymous GET of `/admin/logout/` is not a 405 but a redirect to the index, and from there
+  to the login. Source: story 13.2, AD-36.
+- **"Only the status can be changed" has to hold against a stale page, not only a form.** The lead's details are
+  emptied by the purge at 90 days; a lead page opened the day before and saved the day after would write them back if
+  the save wrote the whole row. So the lead admin saves with `update_fields=('status',)`, like the labels of story 4.2,
+  and the test empties the details between loading and saving. A second inline on the conversation page brought one
+  more catch: a formset the admin skips saving lacks the attributes its history message reads, so every formset is
+  still saved with `commit=False`, and only messages write anything. Source: story 13.2, FR54.
+- **The baseline counts leads without reading them.** The report reads a lead's conversation, status and visitor type,
+  never its name, company, email or message, and a test checks the SQL itself for those columns, as story 4.1's checks
+  it for the question and answer. Tool use is read from `tool_calls`, which already keeps no lead's details (AD-34),
+  and the report prints only names and outcomes, not the slugs, areas or section ids the read-only tools recorded.
+  Source: story 13.2, NFR16.
 
 ## Open questions for the post
 

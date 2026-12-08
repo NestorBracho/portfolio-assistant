@@ -31,6 +31,7 @@ def row(
     knowledge_degraded=None,
     knowledge_degraded_kind=None,
     cited_source_ids=None,
+    tool_calls=None,
 ):
     return {
         'conversation_id': conversation,
@@ -47,6 +48,7 @@ def row(
         'knowledge_degraded': knowledge_degraded,
         'knowledge_degraded_kind': knowledge_degraded_kind,
         'cited_source_ids': cited_source_ids,
+        'tool_calls': tool_calls,
     }
 
 
@@ -179,7 +181,8 @@ def test_a_new_section_prints_after_the_existing_ones(monkeypatch):
 
     monkeypatch.setattr(baseline, 'SECTIONS', (*baseline.SECTIONS, flagged))
     text = render(report([{**row(CONVERSATIONS[0]), 'bad_answer': True}]))
-    assert text.rstrip().endswith('Flagged\n  flagged answers: 1')
+    # After every message section, and before the leads, which always print last
+    assert text.index('Tool use, per tool') < text.index('Flagged\n  flagged answers: 1') < text.index('Leads against')
     assert text.index('Cut-off answers') < text.index('Flagged')
 
 
@@ -210,9 +213,14 @@ def test_labels_with_no_rows_print_n_a():
     }
 
 
-def test_retrieval_prints_last_right_after_labels():
+def test_retrieval_prints_right_after_labels_then_tools_and_leads_last():
     titles = [section.title for section in report([row(CONVERSATIONS[0])])]
-    assert titles[-2:] == ['Labels, set by hand in the admin', 'Retrieval, answered messages only']
+    assert titles[-4:] == [
+        'Labels, set by hand in the admin',
+        'Retrieval, answered messages only',
+        'Tool use, per tool',
+        'Leads against conversations',
+    ]
 
 
 def test_retrieval_shares_over_the_answers_it_recorded():
@@ -278,6 +286,7 @@ def test_the_fields_hold_no_text():
         'knowledge_degraded',
         'knowledge_degraded_kind',
         'cited_source_ids',
+        'tool_calls',
     )
     for text_field in ('question', 'answer', 'error_kind', 'bad_answer_note', 'source_ids'):
         assert text_field not in baseline.METRIC_FIELDS
@@ -287,3 +296,95 @@ def test_the_module_imports_no_django():
     code = 'import sys, assistant.persistence.baseline; print(any(m.split(".")[0] == "django" for m in sys.modules))'
     result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, check=True, cwd=ROOT)
     assert result.stdout.strip() == 'False'
+
+
+# --- Story 13.2: tool use per tool, and leads against conversations ---
+
+
+def call(name, outcome, **fields):
+    return {'name': name, 'outcome': outcome, 'section_ids': [], 'arguments': None, 'lead_id': None, **fields}
+
+
+def test_tool_use_counts_calls_and_outcomes_per_tool_by_name():
+    rows = [
+        row(CONVERSATIONS[0], tool_calls=[call('get_stack', 'ok'), call('get_case_study', 'ok')]),
+        row(CONVERSATIONS[0], tool_calls=[call('get_case_study', 'invalid'), call('get_case_study', 'ok')]),
+        row(CONVERSATIONS[1], tool_calls=[call('create_contact_request', 'ok', lead_id=str(uuid.uuid4()))]),
+        row(CONVERSATIONS[1], tool_calls=[call('Unknown_tool', 'invalid')]),
+        row(CONVERSATIONS[2]),
+    ]
+    assert baseline.tools(rows).lines == (
+        ('messages with a tool call', '4 (80.0 %)'),
+        ('tool calls', '6'),
+        ('create_contact_request calls', '1'),
+        ('create_contact_request ok', '1 (100.0 %)'),
+        ('get_case_study calls', '3'),
+        ('get_case_study invalid', '1 (33.3 %)'),
+        ('get_case_study ok', '2 (66.7 %)'),
+        ('get_stack calls', '1'),
+        ('get_stack ok', '1 (100.0 %)'),
+        ('Unknown_tool calls', '1'),
+        ('Unknown_tool invalid', '1 (100.0 %)'),
+    )
+
+
+def test_tool_use_with_no_rows_or_no_calls():
+    assert baseline.tools([]).lines == (('messages with a tool call', '0 (n/a)'), ('tool calls', '0'))
+    assert baseline.tools([row(CONVERSATIONS[0])]).lines == (
+        ('messages with a tool call', '0 (0.0 %)'),
+        ('tool calls', '0'),
+    )
+
+
+def test_tool_use_prints_no_argument_section_or_lead_id():
+    lead_id = str(uuid.uuid4())
+    rows = [
+        row(
+            CONVERSATIONS[0],
+            tool_calls=[
+                call('get_case_study', 'ok', section_ids=['case-secret-section'], arguments={'slug': 'secret-slug'}),
+                call('create_contact_request', 'ok', lead_id=lead_id),
+            ],
+        )
+    ]
+    text = render([baseline.tools(rows)])
+    for value in ('case-secret-section', 'secret-slug', lead_id):
+        assert value not in text
+
+
+def lead(conversation, status='new', visitor_type='recruiter'):
+    return {'conversation_id': conversation, 'status': status, 'visitor_type': visitor_type}
+
+
+def test_leads_against_conversations_by_status_and_visitor_type():
+    rows = [row(conversation) for conversation in CONVERSATIONS] + [row(uuid.uuid4())]
+    leads = [
+        lead(CONVERSATIONS[0]),
+        lead(CONVERSATIONS[1], status='handled', visitor_type='client'),
+        lead(CONVERSATIONS[2], status='spam', visitor_type='other'),
+    ]
+    assert lines(report(rows, leads))['Leads against conversations'] == {
+        'leads': '3',
+        'per conversation': '75.0 %',
+        'leads new': '1 (33.3 %)',
+        'leads handled': '1 (33.3 %)',
+        'leads spam': '1 (33.3 %)',
+        'leads recruiter': '1 (33.3 %)',
+        'leads client': '1 (33.3 %)',
+        'leads other': '1 (33.3 %)',
+    }
+
+
+def test_no_lead_prints_zeros_and_n_a():
+    assert dict(baseline.leads([row(CONVERSATIONS[0])], []).lines) == {
+        'leads': '0',
+        'per conversation': '0.0 %',
+        **{f'leads {status}': '0 (n/a)' for status in baseline.LEAD_STATUSES},
+        **{f'leads {kind}': '0 (n/a)' for kind in baseline.LEAD_VISITOR_TYPES},
+    }
+    assert dict(baseline.leads([], []).lines)['per conversation'] == 'n/a'
+
+
+def test_the_lead_fields_hold_no_details():
+    # Exact: adding a field is a deliberate change to this test (NFR16)
+    assert baseline.LEAD_FIELDS == ('conversation_id', 'status', 'visitor_type')

@@ -27,10 +27,11 @@ if not SECRET_KEY:
     raise ImproperlyConfigured('Set the DJANGO_SECRET_KEY environment variable')
 DEBUG = env.bool('DJANGO_DEBUG', default=False)
 ALLOWED_HOSTS = env.list('ALLOWED_HOSTS', default=[])
-# The Django admin, where Nestor labels conversations (story 4.2). Off by default; DEBUG mounts it too, locally. In
-# production nginx refuses /admin and /static, and the admin is reached only through an SSM tunnel to the api's
-# loopback port, whose Host is localhost: the two names are added after the configured hosts, so the healthcheck
-# still sends the first configured one. docs/runbook.md, "Labelling conversations", says how
+# The Django admin, where Nestor labels conversations (story 4.2) and reviews leads (story 13.2). Off by default; DEBUG
+# mounts it too, locally. In production it stays on from phase 4 (AD-36): nginx refuses /admin and /static, and the
+# admin is reached only through an SSM tunnel to the api's loopback port, whose Host is localhost: the two names are
+# added after the configured hosts, so the healthcheck still sends the first configured one. docs/runbook.md, "The
+# admin in production", says how
 ADMIN_ENABLED = env.bool('ADMIN_ENABLED', default=False)
 if ADMIN_ENABLED:
     ALLOWED_HOSTS += [host for host in ('localhost', '127.0.0.1') if host not in ALLOWED_HOSTS]

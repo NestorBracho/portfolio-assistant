@@ -73,15 +73,25 @@ nothing can be added or deleted.
 The note outlives the purge, so it must never quote the visitor or hold anything that identifies them: say what was
 wrong with the answer ("invented a client", "wrong dates for the 2021 job"), not what was asked.
 
-### Switching the admin on
+### The admin in production
 
-In production the admin is not public: nginx answers 404 to `/admin` and `/static` however they are spelled, and
-the instance has no SSH port. The `api` container is published on `127.0.0.1:8000`, and an AWS Systems Manager
+From phase 4 the admin stays on in production (`ADMIN_ENABLED=True`, AD-36), so Nestor can read leads
+([Reviewing leads](#reviewing-leads)) without a restart. It is still not public, behind three locks that tests cover
+(story 13.2):
+
+1. **nginx** answers 404 to `/admin` and `/static` on the public host, however they are spelled.
+2. **`LocalAdminOnlyMiddleware`** answers 404 to any admin URL whose `Host` is not `localhost` or `127.0.0.1`, so a
+   request that reaches Django under the public host is not served whatever nginx does.
+3. **Django's login** sends every admin URL to the login page until someone signs in, and admits staff users only.
+
+The instance has no SSH port: the `api` container is published on `127.0.0.1:8000`, and an AWS Systems Manager
 port-forwarding session carries it to the laptop. The security group, with no inbound rule on 8000, is what keeps
-that port private; the loopback bind, and Django answering the admin only to `localhost` and `127.0.0.1` with
-DEBUG off, are extra layers.
+that port private; the loopback bind is one more layer. No migration or fixture creates a user: Nestor's account is
+created by hand, once.
 
-1. On the host (an SSM session, as root, in `/opt/portfolio-assistant`), set in `.env`:
+#### Switching it on, once
+
+1. On the host (an SSM session, as root, in `/opt/portfolio-assistant`), set in `.env`, and leave it set:
 
    ```text
    ADMIN_ENABLED=True
@@ -103,9 +113,15 @@ DEBUG off, are extra layers.
    $COMPOSE exec api python manage.py createsuperuser
    ```
 
+4. Check the public host still refuses it. From the laptop, this prints `404`:
+
+   ```sh
+   curl -s -o /dev/null -w '%{http_code}' https://clio.nestorbracho.com/admin/
+   ```
+
 ### Opening the tunnel
 
-From the laptop, with the AWS CLI and the Session Manager plugin
+This is how Nestor reaches the admin, every time. From the laptop, with the AWS CLI and the Session Manager plugin
 ([installing it](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)),
 and credentials whose IAM policy allows `ssm:StartSession` on both the instance
 (`arn:aws:ec2:<region>:<account-id>:instance/<instance-id>`) and the `AWS-StartPortForwardingSession` document
@@ -120,7 +136,7 @@ aws ssm start-session --target <instance-id> \
 While it runs, open `http://localhost:8000/admin/` in Chrome or Firefox and log in. Use those: production marks the
 session and CSRF cookies `Secure`, which Chrome and Firefox accept on `http://localhost` and Safari does not (Safari
 logs in and then loses the session). If port 8000 is taken on the laptop, pick another `localPortNumber` and use it
-in the address. `Ctrl-C` closes the tunnel.
+in the address. `Ctrl-C` closes the tunnel; the admin stays on, reachable again only through a new tunnel.
 
 ### Labelling
 
@@ -129,22 +145,42 @@ in the address. `Ctrl-C` closes the tunnel.
 - **Bad answers:** on a conversation's page, each message is a row: tick **bad answer** on one that is wrong or
   invented and write a short note (at most 280 characters), then **Save**. The same two fields are on each message's
   own page, and **Messages** can be filtered by **bad answer**.
+- **What each turn did:** each message shows, under **tools**, every tool its turn called with the call's outcome
+  (`ok`, `invalid`, `failed`, `refused`), a link to the lead a `create_contact_request` call created, and the cost of
+  the turn's model calls in euros, fixed when it was saved.
 
 A save writes only these fields, so it can never bring back a text the purge emptied while the page was open.
 
 `baseline_report` ([Running one by hand](#running-one-by-hand)) then prints, for its range, the share of
 conversations by visitor type and the number of flagged answers. It never prints a note.
 
+### Reviewing leads
+
+**Leads** lists the leads Clio passed on ([leads runbook](runbook-leads.md)), newest first, with their status, the
+visitor type the visitor gave, their name and company, a link to the conversation and when Nestor was emailed. Filter
+by **status** (`new` to see what is waiting) and **visitor type**. A lead's page shows the details the visitor agreed
+to pass on; the conversation's page shows its lead above its messages, so the lead can be read beside what was said.
+
+Only the **status** can be changed: `handled` once followed up, `spam` for one that was not real. Change it in the list
+(then **Save**) or on the lead's page. No lead can be added or deleted, and a save writes only the status, so it can
+never bring back the details `purge_texts` emptied at 90 days. The details stay inside the admin: never paste them
+into a note, an issue or a report.
+
+`baseline_report` prints the leads created in its range against its conversations, by status and visitor type, and
+the tool calls per tool with their outcomes. It never prints a lead's details or id.
+
 ### Switching it off
 
-When done, set `ADMIN_ENABLED=False` in `.env` and recreate the `api` container with the same command as above. The
-admin then answers 404 on the loopback port too; check it on the host, where this prints `404`:
+Only to take the admin down altogether (for example, if a lock were in doubt): set `ADMIN_ENABLED=False` in `.env`
+and recreate the `api` container with the same command as above. The admin then answers 404 on the loopback port too;
+check it on the host, where this prints `404`:
 
 ```sh
 curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/admin/
 ```
 
-The superuser stays in the database for next time.
+The superuser stays in the database for next time. Leads are still saved and emailed while it is off; they wait for
+the admin to be switched back on.
 
 Locally, `DJANGO_DEBUG=True` mounts the admin at `http://localhost:8000/admin/` without any of this; create a local
 superuser with `python manage.py createsuperuser`.

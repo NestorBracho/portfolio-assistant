@@ -17,10 +17,11 @@ urlpatterns = [
     path('mcp', McpView.as_view(get_server=lambda: wiring.get_mcp_server()), name='mcp'),
 ]
 
-# The admin, where Nestor labels conversations (story 4.2): locally under DEBUG, in production only with
-# ADMIN_ENABLED, through an SSM tunnel (nginx refuses /admin and /static). gunicorn serves no static files, so the
-# admin's own are served by Django, from the apps' directories, with it: `insecure` lets them through with DEBUG off.
-# One user through a tunnel, so no collectstatic step and no new dependency. With DEBUG off, LocalAdminOnlyMiddleware
+# The admin, where Nestor labels conversations (story 4.2) and reviews leads (story 13.2): locally under DEBUG, in
+# production with ADMIN_ENABLED, on from phase 4 (AD-36), through an SSM tunnel (nginx refuses /admin and /static).
+# gunicorn serves no static files, so the admin's own are served by Django, from the apps' directories, with it:
+# `insecure` lets them through with DEBUG off. One user through a tunnel, so no collectstatic step and no new
+# dependency. With DEBUG off, LocalAdminOnlyMiddleware
 # answers 404 to both unless the Host is localhost or 127.0.0.1
 if settings.DEBUG or settings.ADMIN_ENABLED:
     urlpatterns += [
