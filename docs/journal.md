@@ -562,6 +562,12 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   the prompt hash, so story 15.2 needs a new prompt version while story 15.1 writes `clio-v14` in parallel. 15.2 took
   `clio-v15`, changing only the version line of `clio.md`; whichever merges second rebases and records its hash
   again. Source: story 15.2's backend PR.
+- **A label says what the page did, and only at that moment.** The theme's protest leaves the theme dark, so its
+  label says so; otherwise Clio, reading "the visitor clicked to switch to light", could assume the page is light. The
+  first wording, "the theme stayed dark", was wrong the other way: only the protest is significant, so the give-in that
+  follows a second later is never stored, and the history would have kept the page dark for good. The review caught
+  it; the label now says "that click left the theme dark (a second click switches it)". Source: story 15.4's backend
+  PR.
 
 ## Open questions for the post
 

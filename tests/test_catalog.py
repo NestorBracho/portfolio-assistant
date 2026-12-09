@@ -42,6 +42,30 @@ def test_the_committed_catalog_is_valid_and_versioned():
         assert set(entry['phrases']) == set(LANGUAGES)
 
 
+def test_the_theme_has_its_five_events_and_only_the_protest_is_significant():
+    # Story 15.4 (FR65): the ids blogweb's theme.js sends; the protest is stored, the rest pass
+    entries = {entry['id']: entry for entry in load_catalog()['entries']}
+    assert {entry_id for entry_id in entries if entry_id.startswith('theme-')} == {
+        'theme-protest',
+        'theme-give-in',
+        'theme-back-to-dark',
+        'theme-keeps-changing',
+        'theme-system-light',
+    }
+    theme = {
+        entry_id: entries.get(entry_id)
+        for entry_id in (
+            'theme-protest',
+            'theme-give-in',
+            'theme-back-to-dark',
+            'theme-keeps-changing',
+            'theme-system-light',
+        )
+    }
+    assert all(entry is not None and entry['kind'] == 'event' for entry in theme.values()), theme
+    assert {entry_id for entry_id, entry in theme.items() if entry['significant']} == {'theme-protest'}
+
+
 def test_the_catalog_is_public_text(settings):
     # NFR26: no confidential term; the terms come from the setting the evaluations use
     text = CATALOG_PATH.read_text(encoding='utf-8')
