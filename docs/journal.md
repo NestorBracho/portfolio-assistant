@@ -576,6 +576,20 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 - **A phrase the server fills still has to be the catalog's.** When the absence line is the last title the visitor saw,
   the widget sends the event `tab-absence-line`, and the history shows the template with its `{topic}` slot and a label
   saying what the slot stands for: the browser never sends the filled line back (NFR25). Source: story 15.3.
+- **A turn without a question still has to say what it was.** The owl's first click on a page is a model call with
+  no visitor text (AD-38). The request carries a catalog id in place of the message, and the runner checks it is a
+  trigger before it opens a conversation, so a forged id costs nothing and leaves no row. The message stores an empty
+  question and the trigger. The store's history used to skip empty questions, which are what the 90-day purge leaves
+  behind; a trigger turn would have vanished from the next turn's history too, and Clio would not have known what she
+  had just said. The history now keeps empty questions that carry a trigger, and shows them as the same
+  `<page_trigger>` note the model read. Source: story 15.6's backend PR.
+- **Retrieval needs something to search for.** Retrieval embeds the question, so a trigger turn would have searched
+  for nothing. The knowledge stage asks with the trigger's label and the page's path, and the page title still goes
+  first, so the sections it finds are about the page the owl sits on. A trigger therefore needs `page_path`. Source:
+  story 15.6.
+- **"¿Sí?" is a question.** The first scripted answer for the owl case opened with the owl's own "¿Sí?" and failed
+  `max_questions: 1` offline, before any live run. The line of her own and the closing invitation both want a
+  question mark, so the live run will tell whether the trigger cases can keep that check. Source: story 15.6.
 
 ## Open questions for the post
 

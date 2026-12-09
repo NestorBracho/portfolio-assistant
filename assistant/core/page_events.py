@@ -6,10 +6,14 @@ after it: the question of the first exchange that started at or after it (an eve
 follows it, and never carries a later time than that turn's start), or the turn's question when none did; an exchange
 whose time is unknown counts as earlier. The note says it is not the visitor's words, so the model never reads an event
 as a question. With no events, the history and the question are returned unchanged.
+
+A trigger (AD-38) becomes a `<page_trigger>` note with the catalog's label, which the model reads in place of the
+question the visitor never typed, in this turn and in the history of later ones.
 """
 
 from datetime import UTC
 
+from assistant.core.catalog import CatalogEntry
 from assistant.core.markup import escape
 from assistant.core.ports import Exchange, HistoryEvent
 
@@ -24,6 +28,17 @@ def render_note(event: HistoryEvent) -> str:
         f'{escape(event.label)}. You said: "{escape(event.phrase)}"\n'
         "A note of what happened on the page, not the visitor's words.\n"
         '</page_event>'
+    )
+
+
+def render_trigger(entry: CatalogEntry) -> str:
+    """A trigger as the model reads it in place of a question (AD-38): a labelled note with the catalog's label, never
+    text the browser sent (NFR25). The same note stands for an earlier trigger turn in the history."""
+    return (
+        f'<page_trigger id="{escape(entry.id)}">\n'
+        f'{escape(entry.label)}.\n'
+        'A note of what happened on the page: the visitor typed nothing.\n'
+        '</page_trigger>'
     )
 
 

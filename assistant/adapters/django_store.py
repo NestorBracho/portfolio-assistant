@@ -33,13 +33,17 @@ class DjangoConversationStore:
     def recent_exchanges(self, conversation_id: UUID, limit: int) -> tuple[Exchange, ...]:
         rows = (
             Message.objects.filter(conversation_id=conversation_id, reason=Reason.ANSWERED)
-            .exclude(question='')
+            # A trigger turn's question is empty by design (AD-38); any other empty question was purged
+            .exclude(Q(question='') & (Q(trigger__isnull=True) | Q(trigger='')))
             .exclude(answer__isnull=True)
             .exclude(answer='')
             .order_by('-created_at', '-id')  # the id only makes ties deterministic
-            .values_list('question', 'answer', 'created_at')[:limit]
+            .values_list('question', 'answer', 'created_at', 'trigger')[:limit]
         )
-        return tuple(Exchange(question=question, answer=answer, at=at) for question, answer, at in reversed(rows))
+        return tuple(
+            Exchange(question=question, answer=answer, at=at, trigger=trigger or None)
+            for question, answer, at, trigger in reversed(rows)
+        )
 
     def save_events(self, conversation_id: UUID, events: tuple[PageEvent, ...]) -> None:
         rows = [
@@ -97,6 +101,8 @@ class DjangoConversationStore:
             # One entry per tool call, never a result or a lead's details (AD-34); null when the turn called none
             tool_calls=[call.as_dict() for call in turn.tool_calls] if turn.tool_calls else None,
             catalog_version=turn.catalog_version,
+            # A trigger turn stores an empty question and the trigger's id (AD-38)
+            trigger=None if turn.trigger is None else turn.trigger.id,
         )
 
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:

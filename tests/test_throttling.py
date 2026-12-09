@@ -47,6 +47,7 @@ class RecordingRunner:
         page_title=None,
         visitor_key=None,
         events=(),
+        trigger=None,
     ):
         self.calls.append((question, page_language, conversation_id))
         return TurnResult(conversation_id or CONVERSATION_ID, 'An answer.', Reason.ANSWERED)

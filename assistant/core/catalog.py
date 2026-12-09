@@ -49,3 +49,8 @@ class Catalog:
         """The entry for `event_id` when it is an event, else None: an unknown id or a trigger is not an event."""
         entry = self.entries.get(event_id)
         return entry if entry is not None and entry.kind is EntryKind.EVENT else None
+
+    def trigger(self, trigger_id: str) -> CatalogEntry | None:
+        """The entry for `trigger_id` when it is a trigger (AD-38), else None: an unknown id or an event is not one."""
+        entry = self.entries.get(trigger_id)
+        return entry if entry is not None and entry.kind is EntryKind.TRIGGER else None

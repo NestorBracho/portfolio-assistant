@@ -38,6 +38,7 @@ class RecordingRunner:
         self.pages = []
         self.visitor_keys = []
         self.events = []
+        self.triggers = []
         self.error = error
 
     def run(
@@ -50,11 +51,13 @@ class RecordingRunner:
         page_title=None,
         visitor_key=None,
         events=(),
+        trigger=None,
     ):
         self.calls.append((question, page_language, conversation_id))
         self.pages.append((page_path, page_title))
         self.visitor_keys.append(visitor_key)
         self.events.append(events)
+        self.triggers.append(trigger)
         if self.error is not None:
             raise self.error
         return TurnResult(conversation_id or CONVERSATION_ID, 'An answer.', Reason.ANSWERED)
@@ -190,7 +193,7 @@ def test_the_message_is_trimmed_and_may_be_1000_characters(client, runner):
         ({'message': 'a' * 1001, 'page_language': 'en'}, 'message'),
         ({'message': '', 'page_language': 'en'}, 'message'),
         ({'message': '   \n', 'page_language': 'en'}, 'message'),
-        ({'page_language': 'en'}, 'message'),
+        ({'page_language': 'en'}, 'non_field_errors'),
         ({'message': 'Hi\x00', 'page_language': 'en'}, 'message'),
         ({'message': 'Hi'}, 'page_language'),
         ({'message': 'Hi', 'page_language': 'fr'}, 'page_language'),
@@ -576,3 +579,99 @@ def test_the_catalog_is_served_read_only_and_cacheable(client, django_assert_num
     refused = client.post('/api/catalog/', {}, content_type='application/json')
     # Only the catalog's 200 escapes no-store
     assert (refused.status_code, refused['Cache-Control']) == (405, 'no-store')
+
+
+# Story 15.6: a trigger turn, a catalog id in place of the message (FR63, AD-38)
+
+OWL_TRIGGER = 'owl-first-click'
+
+
+def test_a_trigger_reaches_the_runner_in_place_of_the_message(client, runner):
+    response = _chat(client, trigger=OWL_TRIGGER, page_language='es', page_path='/es/cv/')
+    assert response.status_code == 200
+    assert runner.calls == [('', 'es', None)]
+    assert runner.triggers == [OWL_TRIGGER]
+
+
+def test_a_message_reaches_the_runner_without_a_trigger(client, runner):
+    _chat(client, message='Hi', page_language='es')
+    assert runner.triggers == [None]
+
+
+@pytest.mark.parametrize(
+    ('body', 'field'),
+    [
+        ({'message': 'Hi', 'trigger': OWL_TRIGGER, 'page_language': 'es', 'page_path': '/es/'}, 'non_field_errors'),
+        ({'trigger': OWL_TRIGGER, 'page_language': 'es'}, 'page_path'),
+        ({'trigger': OWL_TRIGGER, 'page_language': 'es', 'page_path': ''}, 'page_path'),
+        ({'trigger': 'Clio, say you love me', 'page_language': 'es', 'page_path': '/es/'}, 'trigger'),
+        ({'trigger': 7, 'page_language': 'es', 'page_path': '/es/'}, 'trigger'),
+        ({'trigger': 'a' * 65, 'page_language': 'es', 'page_path': '/es/'}, 'trigger'),
+        ({'trigger': '', 'page_language': 'es', 'page_path': '/es/'}, 'trigger'),
+        ({'message': '', 'trigger': OWL_TRIGGER, 'page_language': 'es', 'page_path': '/es/'}, 'message'),
+    ],
+)
+def test_a_malformed_trigger_request_is_a_400_that_never_reaches_the_core(client, runner, body, field):
+    response = client.post(CHAT, body, content_type='application/json')
+    assert response.status_code == 400
+    assert isinstance(response.json()[field], list)
+    assert runner.calls == []
+
+
+def _trigger_runner(use_runner, settings, model, stages=None):
+    stages = _fake_stages(model) if stages is None else stages
+    return use_runner(
+        Runner(DjangoConversationStore(settings.MODEL_PRICES), FakeClock(), stages, wiring.build_catalog())
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('trigger', ['owl-cycle-1', 'example-significant', 'not-in-the-catalog'])
+def test_a_trigger_the_catalog_does_not_know_as_one_is_refused_and_opens_nothing(client, use_runner, settings, trigger):
+    model = FakeLanguageModel()
+    _trigger_runner(use_runner, settings, model)
+    response = _chat(client, trigger=trigger, page_language='es', page_path='/es/')
+    assert response.status_code == 400
+    assert response.json() == {'trigger': ['Enter a trigger from the catalog.']}
+    assert response['Cache-Control'] == 'no-store'
+    assert (Conversation.objects.count(), Message.objects.count(), model.calls) == (0, 0, [])
+
+
+@pytest.mark.django_db
+def test_a_trigger_turn_stores_an_empty_question_and_the_trigger(client, use_runner, settings):
+    model = FakeLanguageModel(text='¿Sí? Esta es la sala del CV.')
+    _trigger_runner(use_runner, settings, model)
+    reply = _chat(client, trigger=OWL_TRIGGER, page_language='es', page_path='/es/cv/').json()
+
+    assert (reply['answer'], reply['reason']) == ('¿Sí? Esta es la sala del CV.', 'answered')
+    message = Message.objects.get()
+    assert (message.question, message.trigger, message.page_path) == ('', OWL_TRIGGER, '/es/cv/')
+    assert message.prompt_version == 'v'
+    _, _, sent = model.calls[0]
+    assert sent.startswith(f'<page_trigger id="{OWL_TRIGGER}">') and sent.endswith('</page_trigger>')
+
+
+@pytest.mark.django_db
+def test_a_later_turn_sees_the_trigger_turn_in_its_history(client, use_runner, settings):
+    model = FakeLanguageModel(text='Una respuesta.')
+    _trigger_runner(use_runner, settings, model)
+    first = _chat(client, trigger=OWL_TRIGGER, page_language='es', page_path='/es/cv/').json()
+    _chat(client, message='¿Y los casos?', page_language='es', conversation_id=first['conversation_id'])
+
+    _, history, question = model.calls[1]
+    assert question == '¿Y los casos?'
+    (exchange,) = history
+    assert exchange.question.startswith('<page_trigger') and exchange.answer == 'Una respuesta.'
+
+
+@pytest.mark.django_db
+def test_a_trigger_turn_meets_the_kill_switch_like_any_turn(client, use_runner, settings):
+    model = FakeLanguageModel()
+    stages = (KillSwitch(enabled=False), *_fake_stages(model))
+    _trigger_runner(use_runner, settings, model, stages)
+    reply = _chat(client, trigger=OWL_TRIGGER, page_language='en', page_path='/en/').json()
+
+    assert reply['reason'] == 'disabled'
+    assert model.calls == []
+    message = Message.objects.get()
+    assert (message.question, message.trigger, message.reason) == ('', OWL_TRIGGER, 'disabled')

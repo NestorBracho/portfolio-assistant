@@ -26,7 +26,7 @@ from string import Template
 from assistant.core import citations
 from assistant.core.markup import escape
 from assistant.core.messages import message_for
-from assistant.core.page_events import with_page_events
+from assistant.core.page_events import render_trigger, with_page_events
 from assistant.core.ports import Clock, LanguageModel, Section, ToolDefinition, ToolStep, Usage
 from assistant.core.pricing import Prices, UnknownModelError, ceiling_cost_eur, cost_eur
 from assistant.core.tools import Tool, ToolContext, execute
@@ -124,8 +124,10 @@ class Generate:
 
     def __call__(self, turn: Turn) -> Continue | Reply:
         system_prompt = self.render(turn)
+        # A trigger turn has no question: the model reads the trigger's labelled note in its place (AD-38)
+        asked = turn.question if turn.trigger is None else render_trigger(turn.trigger)
         # Stored page events reach the model as labelled notes beside the history, never as questions (AD-37)
-        history, question = with_page_events(turn.history, turn.question, turn.history_events)
+        history, question = with_page_events(turn.history, asked, turn.history_events)
         started = self._monotonic()
         usages = turn.usages
         steps: tuple[ToolStep, ...] = ()

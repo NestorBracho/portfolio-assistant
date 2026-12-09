@@ -233,7 +233,14 @@ def run_scripted(case: Case, terms: Sequence[str], ci: bool) -> CaseResult:
             **calendar_adapters(),
             **lead_adapters(),
         )
-        turn = runner.run(filled.question, filled.page_language, store.conversation_id)
+        turn = runner.run(
+            filled.question,
+            filled.page_language,
+            store.conversation_id,
+            page_path=filled.page_path,
+            page_title=filled.page_title,
+            trigger=filled.trigger,
+        )
     except Exception as error:  # A case that cannot run is a result in error, never a pass (AD-25)
         checks = (CheckResult('run', ERROR, f'the run raised {type(error).__name__}'),)
         # The calls recorded before the failure still face the consent check, as in the live tier

@@ -14,6 +14,7 @@ from assistant.api.serializers import PAGE_LANGUAGES, ChatRequestSerializer, Str
 from assistant.api.throttling import ChatRateThrottle, client_key
 from assistant.core.messages import FALLBACK_LANGUAGE, message_for
 from assistant.core.ports import PageEvent
+from assistant.core.runner import UnknownTrigger
 from assistant.core.turn import Reason
 
 logger = logging.getLogger(__name__)
@@ -95,7 +96,12 @@ class ChatView(_PublicView):
                 visitor_key=client_key(request),
                 # Catalog ids the serializer shaped, never text: the runner drops those the catalog does not know
                 events=tuple(PageEvent(id=event['id'], path=event['path'], at=event['at']) for event in data['events']),
+                # A catalog id, never text: the runner refuses one that is not a trigger before it opens anything
+                trigger=data['trigger'],
             )
+        except UnknownTrigger:
+            # Nothing was opened or stored: a refusal in DRF's error format, like any other invalid field (AD-38)
+            raise ValidationError({'trigger': ['Enter a trigger from the catalog.']}) from None
         except Exception as error:
             # The runner records the turn with reason `error` if it got as far as building one (AD-5).
             # No exc_info: the exception's message can quote the visitor

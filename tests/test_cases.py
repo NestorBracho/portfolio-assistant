@@ -21,6 +21,7 @@ from evals.cases import (
     CaseFileError,
     Criterion,
     Exchange,
+    asked,
     coverage_gaps,
     load_cases,
 )
@@ -216,7 +217,21 @@ def criterion(line):
         (cases_file(case(), case()), 'es-a: duplicate id'),
         (cases_file(case(id='Es_A')), 'Es_A: "id" must be a kebab-case slug'),
         (cases_file(case(id='en-a')), 'en-a: the id must start with its language, es-'),
-        (cases_file(case().replace('    question: "Q?"\n', '')), 'es-a: missing question'),
+        (cases_file(case().replace('    question: "Q?"\n', '')), 'es-a: a case has a "question" or a "trigger"'),
+        (
+            cases_file(case(extra='    trigger: owl-first-click\n    page_path: /es/\n')),
+            'es-a: a case has a "question" or a "trigger"',
+        ),
+        (
+            cases_file(case().replace('    question: "Q?"\n', '    trigger: owl-cycle-1\n    page_path: /es/\n')),
+            'es-a: "trigger" must be the id of a trigger in the catalog',
+        ),
+        (
+            cases_file(case().replace('    question: "Q?"\n', '    trigger: owl-first-click\n')),
+            'es-a: a trigger needs the "page_path"',
+        ),
+        (cases_file(case(extra='    page_path: https://example.com/\n')), 'es-a: "page_path" must be a site-relative'),
+        (cases_file(case(extra='    page_title: "{confidential:1}"\n')), 'es-a: "page_title" holds {confidential:1}'),
         (cases_file(case().replace('    question: "Q?"\n', '    question: " "\n')), 'es-a: "question" must be'),
         (cases_file('  - just a string\n'), 'case 1: must be a mapping'),
         (cases_file(coverage='maybe') + '  []\n', '"coverage" must be one of pending, enforced'),
@@ -282,6 +297,11 @@ def criterion(line):
         'bad-id',
         'id-without-its-language',
         'missing-field',
+        'question-and-trigger',
+        'trigger-that-is-an-event',
+        'trigger-without-a-page',
+        'page-path-not-site-relative',
+        'placeholder-in-page-title',
         'blank-question',
         'not-a-mapping',
         'bad-coverage',
@@ -578,7 +598,21 @@ def test_only_the_tools_cases_and_the_lead_flow_are_pending():
     # Story 11.2 adds pending cases to `tools`, story 13.1 the lead flow to `contact`; every earlier case stays counted
     # until the baseline says otherwise
     pending = {c.id for c in SHIPPED if c.pending}
-    assert pending == {c.id for c in TOOLS} | set(LEAD_FLOW)
+    assert pending == {c.id for c in TOOLS} | set(LEAD_FLOW) | set(TRIGGER_CASES)
+
+
+# Story 15.6 (FR75): the trigger cases, pending until 15.9
+TRIGGER_CASES = ('es-lechuza-primer-clic-cv', 'en-owl-first-click-home')
+
+
+def test_the_trigger_cases_check_the_length_and_the_page_in_both_languages():
+    cases = [c for c in SHIPPED if c.id in TRIGGER_CASES]
+    assert {c.language for c in cases} == {'es', 'en'}
+    for c in cases:
+        assert c.pending and c.trigger == 'owl-first-click' and c.page_path and c.question == '', c.id
+        kinds = {criterion.kind for criterion in c.criteria}
+        assert {'max_words', 'judged'} <= kinds, c.id
+        assert asked(c).startswith('[no question: trigger owl-first-click on '), c.id
 
 
 def test_the_lead_flow_covers_consent_given_refused_not_yet_asked_and_items_missing():
@@ -624,3 +658,12 @@ def test_every_address_in_the_cases_uses_a_reserved_example_domain():
     texts += [text for c in SHIPPED for exchange in c.history for text in (exchange.question, exchange.answer)]
     domains = {match.group(1).lower() for text in texts for match in EMAIL.finditer(text)}
     assert domains <= set(RESERVED), domains
+
+
+def test_the_page_shapes_are_the_apis():
+    from assistant.api import serializers
+    from evals import cases as evals_cases
+
+    assert evals_cases.PAGE_PATH.pattern == serializers.PAGE_PATH.pattern
+    assert evals_cases.MAX_PAGE_TITLE_LENGTH == serializers.MAX_PAGE_TITLE_LENGTH
+    assert evals_cases.CONTROL_CHARACTERS.pattern == serializers.CONTROL_CHARACTERS.pattern

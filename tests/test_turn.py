@@ -16,6 +16,7 @@ RUNNER_FIELDS = {
     'visitor_key',
     'history_events',
     'catalog_version',
+    'trigger',
     'history',
     'page_path',
     'page_title',

@@ -224,6 +224,16 @@ or as facts about Nestor.
   catalog does not know is dropped and logged by id, without failing the turn. Only the catalog's significant events
   are stored, in the conversation the message opens or continues; the model reads the last five beside the last ten
   exchanges, as notes of what happened and the phrase Clio said, never as questions. Any other shape is a `400`.
+- `trigger` (in place of `message`): the id of a catalog entry of kind `trigger`, such as `owl-first-click` when a
+  visitor first clicks the owl on a page. It needs `page_path`. The turn runs every stage as a question does (the kill
+  switch, the cap, the rate limit, the knowledge, the model), and Clio answers in about 40 words: one line of her own
+  and something useful about the page. The message stores an empty question and the trigger. A request with both
+  `message` and `trigger`, with neither, or with a trigger that is not one in the catalog is a `400`, and opens no
+  conversation:
+
+```json
+{"trigger": "owl-first-click", "page_language": "es", "page_path": "/es/cv/", "page_title": "CV", "conversation_id": null}
+```
 
 `GET /api/catalog/` serves that catalog (`assistant/prompts/catalog.json`), the same public text for everyone and
 cacheable for an hour: its `version` and each entry's `id`, `kind` (`event` or `trigger`), whether it is
