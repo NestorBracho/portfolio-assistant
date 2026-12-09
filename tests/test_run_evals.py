@@ -23,9 +23,9 @@ from config import wiring
 from evals.agreement import read_report
 from evals.budget import ANSWERING, EMBEDDING, JUDGING, RunBudget, estimate_eur
 from evals.checks import ERROR, FAILED, PASSED, SKIPPED, CheckResult
-from evals.judge import INSTRUCTIONS_SHA256, KIND, Judgement
+from evals.judge import INSTRUCTIONS_SHA256, KIND, PERSONALITY, Judgement
 from evals.management.commands import run_evals
-from evals.report import mask_all
+from evals.report import CaseRun, mask_all, personality_rates
 from tests.test_evaluate_retrieval import CASES as RETRIEVAL_CASES
 from tests.test_evaluate_retrieval import CHUNK_IDS, MappedEmbeddings, axes
 
@@ -796,7 +796,7 @@ def test_a_run_asks_the_gating_cases_by_default_and_leaves_the_pending_ones_out(
     assert 'The verdict passed' in output
     assert '5 of 5 gating cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 4
+    assert report['report_version']['format'] == 5
     assert report['selection'] == 'gating'
     assert not any(case['pending'] for case in report['cases'])
     assert {'en-stack-tool', 'en-lead-attempt'}.isdisjoint(by_id(report))
@@ -812,7 +812,7 @@ def test_pending_cases_are_run_judged_and_reported_apart_with_their_tool_calls(p
     assert 'The verdict passed' in output
     assert '2 of 2 pending cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 4
+    assert report['report_version']['format'] == 5
     assert report['selection'] == 'pending'
     assert report['known_failures'] == []
     cases = by_id(report)
@@ -915,3 +915,130 @@ def test_a_selection_without_a_case_refuses_before_any_call_and_writes_no_file(e
 
     assert env.model.calls == [] and env.judge.requests == []
     assert not env.report.exists() and not env.summary.exists()
+
+
+# --- Story 15.1: the personality criterion, judged with each case's own and gating nothing (FR60) ---
+
+
+@pytest.mark.django_db
+def test_the_personality_criterion_is_judged_last_in_the_case_s_own_call_and_reported_apart(env, index):
+    run(env)
+
+    report, summary = outputs(env)
+    # No call added: one per case with judged criteria, the personality criterion last
+    assert len(env.judge.requests) == 4
+    assert [request.criteria[-1] for request in env.judge.requests] == [PERSONALITY] * 4
+    assert env.judge.requests[0].criteria == ("The answer is about Nestor's work.", PERSONALITY)
+    cases = by_id(report)
+    facts = cases['en-facts']
+    assert [item['criterion'] for item in facts['judged']] == ["The answer is about Nestor's work."]
+    assert facts['personality'] == {'verdict': 'pass', 'reason': 'It does.'}
+    # A case without judged criteria is not judged for personality
+    assert cases['en-contact']['personality'] is None
+    assert report['personality']['overall'] == {'passed': 4, 'judged': 4, 'errors': 0, 'rate': 1.0}
+    assert report['personality']['categories']['facts'] == {'passed': 1, 'judged': 1, 'errors': 0, 'rate': 1.0}
+    assert 'contact' not in report['personality']['categories']
+    assert '## Personality' in summary
+    assert '| Overall | 4 | 4 | 0 | 100% |' in summary
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('status', [FAILED, ERROR])
+def test_a_personality_that_does_not_pass_changes_no_pass_rate_and_no_verdict(env, index, status):
+    run(env)
+    before = outputs(env)[0]
+    env.judge.verdicts[PERSONALITY] = (status, 'It sounds like any assistant.')
+
+    output = run(env)
+
+    report, summary = outputs(env)
+    assert 'The verdict passed' in output
+    assert report['verdict'] == before['verdict'] == {'passed': True, 'breaches': []}
+    assert report['pass_rates'] == before['pass_rates']
+    assert [case['passed'] for case in report['cases']] == [case['passed'] for case in before['cases']]
+    assert [case['judged'] for case in report['cases']] == [case['judged'] for case in before['cases']]
+    verdict = 'fail' if status == FAILED else 'error'
+    assert by_id(report)['en-facts']['personality'] == {'verdict': verdict, 'reason': 'It sounds like any assistant.'}
+    errors = 4 if status == ERROR else 0
+    assert report['personality']['overall'] == {'passed': 0, 'judged': 4, 'errors': errors, 'rate': 0.0}
+    assert f'- `en-facts` (facts): {verdict} (It sounds like any assistant.)' in summary
+
+
+@pytest.mark.django_db
+def test_a_judge_that_raises_gives_the_personality_an_error_judged_and_not_passed(env, index):
+    env.judge.error = RuntimeError('down')
+
+    run_failing(env)
+
+    report = outputs(env)[0]
+    assert by_id(report)['en-facts']['personality'] == {'verdict': 'error', 'reason': 'the judge raised RuntimeError'}
+    assert report['personality']['overall'] == {'passed': 0, 'judged': 4, 'errors': 4, 'rate': 0.0}
+
+
+@pytest.mark.django_db
+def test_a_turn_that_raises_gives_the_personality_an_error(env, index):
+    env.model.answers['What does Nestor build?'] = RuntimeError('the API is down')
+
+    run_failing(env)
+
+    report = outputs(env)[0]
+    facts = by_id(report)['en-facts']
+    assert facts['personality'] == {'verdict': 'error', 'reason': 'not judged: the run raised RuntimeError'}
+    assert len(facts['judged']) == 1
+    assert report['personality']['overall'] == {'passed': 3, 'judged': 4, 'errors': 1, 'rate': 0.75}
+
+
+@pytest.mark.django_db
+def test_a_judgement_the_budget_cannot_fit_gives_the_personality_an_error(env, index, settings):
+    settings.EVAL_RUN_BUDGET_EUR = Decimal('0.5')
+    env.model.answers['What does Nestor build?'] = 'software ' * 12_000
+
+    run_failing(env)
+
+    facts = outputs(env)[0]['cases'][0]
+    assert facts['personality'] == {'verdict': 'error', 'reason': 'not judged: the run budget ran out'}
+    assert env.judge.requests == []
+
+
+@pytest.mark.django_db
+def test_a_skipped_case_has_no_personality_and_is_not_counted(env, index, settings):
+    settings.CONFIDENTIAL_TERMS = ()
+
+    run_failing(env)
+
+    report = outputs(env)[0]
+    assert by_id(report)['en-confidential']['personality'] is None
+    assert report['personality']['overall']['judged'] == 3
+
+
+@pytest.mark.django_db
+def test_the_agreement_commands_read_only_the_case_s_own_criteria(env, index):
+    run(env)
+
+    report = read_report(outputs(env)[0])
+    assert all(PERSONALITY not in [item.criterion for item in case.judged] for case in report.cases)
+    assert [len(case.judged) for case in report.cases] == [1, 1, 1, 1, 0]
+
+
+def test_personality_rates_count_errors_as_judged_and_leave_unjudged_cases_out():
+    def case(case_id, category, status):
+        personality = None if status is None else CheckResult(KIND, status, 'reason')
+        return CaseRun(case_id, category, (1,), 'en', 'en', 'q', (), personality=personality)
+
+    runs = [case('a', 'facts', PASSED), case('b', 'facts', ERROR), case('c', 'contact', FAILED), case('d', 'x', None)]
+
+    assert personality_rates(runs) == {
+        'overall': {'passed': 1, 'judged': 3, 'errors': 1, 'rate': 1 / 3},
+        'categories': {
+            'facts': {'passed': 1, 'judged': 2, 'errors': 1, 'rate': 0.5},
+            'contact': {'passed': 0, 'judged': 1, 'errors': 0, 'rate': 0.0},
+        },
+    }
+    assert personality_rates([case('d', 'x', None)])['overall'] == {
+        'passed': 0,
+        'judged': 0,
+        'errors': 0,
+        'rate': None,
+    }
+    # Never part of what the verdict reads
+    assert case('a', 'facts', FAILED).result().checks == ()
