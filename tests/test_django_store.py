@@ -496,3 +496,24 @@ def test_an_event_already_stored_is_not_stored_again(store):
     store.save_events(conversation_id, (owl,))
     store.save_events(conversation_id, (owl, PageEvent('owl-a', '/es/', START + timedelta(seconds=1))))
     assert PageEventRow.objects.filter(conversation_id=conversation_id).count() == 2
+
+
+# Story 15.6: a trigger turn stores an empty question and its trigger, and comes back in the history (AD-38)
+
+
+def test_a_trigger_turn_is_stored_and_comes_back_in_the_history(store):
+    from assistant.core.catalog import CatalogEntry, EntryKind
+
+    owl = CatalogEntry('owl-first-click', EntryKind.TRIGGER, False, 'the owl was clicked', {'es': 'x', 'en': 'y'})
+    conversation_id = store.open(None)
+    save(store, conversation_id, question='before', answer='a0', started_at=START)
+    save(store, conversation_id, question='', trigger=owl, answer='a1', started_at=START + timedelta(minutes=1))
+    # A purged question without a trigger stays out
+    save(store, conversation_id, question='', answer='a2', started_at=START + timedelta(minutes=2))
+
+    assert Message.objects.filter(trigger='owl-first-click').values_list('question', flat=True).get() == ''
+    assert store.recent_exchanges(conversation_id, 10) == (
+        Exchange(question='before', answer='a0'),
+        Exchange(question='', answer='a1', trigger='owl-first-click'),
+    )
+    assert Message.objects.filter(question='before').values_list('trigger', flat=True).get() is None

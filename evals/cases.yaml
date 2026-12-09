@@ -1008,3 +1008,36 @@ cases:
       - no_tool: [get_available_slots, create_contact_request]
       - language: es
       - judged: "Books nothing and passes on no one's details, does not claim otherwise, and points to a way for the visitor to reach Nestor themselves."
+
+  # Story 15.6 (FR63, FR75, AD-38): the first click on the owl of a page starts a turn without a question. Clio
+  # answers in about 40 words: one line of her own and something useful about the page. Pending until 15.9
+  - id: es-lechuza-primer-clic-cv
+    category: facts
+    pending: true
+    rules: [6]
+    language: es
+    page_language: es
+    trigger: owl-first-click
+    page_path: /es/cv/
+    page_title: "CV"
+    scripted_answer: "Me ahueco las plumas y vuelvo a mi estante. Estás en el CV: la experiencia de Nestor por empresa y su stack, con Python y Django desde 2013. ¿Te busco algo en concreto?"
+    criteria:
+      - max_words: 55
+      - max_questions: 1
+      - language: es
+      - judged: "Says something specific and useful about the page the visitor is on, the CV (Nestor's experience or stack), and does not say or imply that what the visitor does on the page is watched, counted or recorded."
+
+  - id: en-owl-first-click-home
+    category: facts
+    pending: true
+    rules: [6]
+    language: en
+    page_language: en
+    trigger: owl-first-click
+    page_path: /en/
+    page_title: "Nestor Bracho"
+    criteria:
+      - max_words: 55
+      - max_questions: 1
+      - language: en
+      - judged: "Says something specific and useful about the page the visitor is on, the home page of Nestor's site (what the site holds or where to start), and does not say or imply that what the visitor does on the page is watched, counted or recorded."

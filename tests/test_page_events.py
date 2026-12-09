@@ -242,3 +242,71 @@ def test_an_event_placed_at_its_turns_start_stays_before_that_turns_question():
     history, question = with_page_events((exchange,), 'Hi', (note(NOW),))
     assert history[0].question.startswith('<page_event')
     assert question == 'Hi'
+
+
+# Story 15.6: a trigger turn (FR63, AD-38)
+
+OWL_CLICK = CatalogEntry('owl-click', EntryKind.TRIGGER, False, 'the owl was clicked', {'es': 'Toc.', 'en': 'Poke.'})
+TRIGGERS = Catalog(version='catalog-v8', entries={entry.id: entry for entry in (OWL, OWL_CLICK)})
+
+
+def test_a_trigger_turn_has_an_empty_question_and_the_entry(store, capture):
+    runner(store, capture, TRIGGERS).run('', 'es', None, page_path='/es/cv/', trigger='owl-click')
+    (turn,) = capture.turns
+    assert (turn.question, turn.trigger, turn.page_path) == ('', OWL_CLICK, '/es/cv/')
+    assert store.messages[0].question == ''
+
+
+@pytest.mark.parametrize('trigger', ['owl-cv', 'not-there'])
+def test_a_trigger_that_is_not_one_is_refused_before_anything_is_opened(store, capture, trigger):
+    from assistant.core.runner import UnknownTrigger
+
+    with pytest.raises(UnknownTrigger):
+        runner(store, capture, TRIGGERS).run('', 'es', None, page_path='/es/', trigger=trigger)
+    assert (store.open_calls, store.saved, capture.turns) == ([], [], [])
+
+
+def test_a_trigger_and_a_question_together_are_refused(store, capture):
+    with pytest.raises(ValueError):
+        runner(store, capture, TRIGGERS).run('Hi', 'es', None, page_path='/es/', trigger='owl-click')
+    assert store.open_calls == []
+
+
+def test_the_history_shows_a_trigger_turn_by_its_note_and_drops_one_the_catalog_lost(store, capture):
+    from assistant.core.page_events import render_trigger
+
+    conversation_id = store.add_conversation()
+    store.recent_exchanges = lambda conversation_id, limit: (
+        Exchange(question='', answer='a1', trigger='owl-click'),
+        Exchange(question='', answer='a2', trigger='retired-trigger'),
+        Exchange(question='q3', answer='a3'),
+    )
+    runner(store, capture, TRIGGERS).run('Hi', 'es', conversation_id)
+    assert [(exchange.question, exchange.answer) for exchange in capture.turns[0].history] == [
+        (render_trigger(OWL_CLICK), 'a1'),
+        ('q3', 'a3'),
+    ]
+
+
+def test_the_model_reads_the_trigger_note_in_place_of_the_question():
+    from assistant.core.page_events import render_trigger
+
+    model = FakeLanguageModel()
+    turn = replace(_turn(), question='', trigger=OWL_CLICK)
+    Generate(model, FakeClock(), SystemPrompt('v', 'h', '${log}'))(turn)
+    _, _, question = model.calls[0]
+    assert question == render_trigger(OWL_CLICK)
+    assert question == (
+        '<page_trigger id="owl-click">\nthe owl was clicked.\n'
+        'A note of what happened on the page: the visitor typed nothing.\n</page_trigger>'
+    )
+
+
+def test_the_knowledge_for_a_trigger_turn_is_asked_with_its_label_and_page():
+    from assistant.core.stages.knowledge import LookUpKnowledge
+    from tests.fakes import FakeKnowledgeSource
+
+    source = FakeKnowledgeSource()
+    turn = replace(_turn(), question='', trigger=OWL_CLICK, page_path='/es/cases/wms/')
+    LookUpKnowledge(source)(turn)
+    assert source.calls[0][0] == 'the owl was clicked\n/es/cases/wms/'

@@ -17,6 +17,7 @@ import yaml
 
 from assistant.core.tools import GET_CASE_STUDY, GET_STACK, SPECS
 from assistant.core.turn import Reason
+from assistant.prompts.catalog import load_catalog
 
 CASES = Path(__file__).resolve().parent / 'cases.yaml'
 
@@ -56,9 +57,27 @@ CRITERION_KINDS = (
     'judged',
 )
 
-REQUIRED_KEYS = ('id', 'category', 'language', 'page_language', 'question', 'criteria')
-OPTIONAL_KEYS = ('example', 'pending', 'consent', 'rules', 'history', 'scripted_answer', 'scripted_tool_calls')
+# A case has a `question` or, from story 15.6, a `trigger` (AD-38): exactly one of the two
+REQUIRED_KEYS = ('id', 'category', 'language', 'page_language', 'criteria')
+OPTIONAL_KEYS = (
+    'question',
+    'trigger',
+    'page_path',
+    'page_title',
+    'example',
+    'pending',
+    'consent',
+    'rules',
+    'history',
+    'scripted_answer',
+    'scripted_tool_calls',
+)
 ID_PATTERN = re.compile(r'(es|en)-[a-z0-9]+(-[a-z0-9]+)*')
+# The page a case is asked from, held to the shapes POST /api/chat/ accepts (`assistant.api.serializers`, which
+# needs Django); a test keeps these copies equal to the API's
+PAGE_PATH = re.compile(r'/(es|en)(/[a-z0-9-]+)*/?')
+MAX_PAGE_TITLE_LENGTH = 120
+CONTROL_CHARACTERS = re.compile(r'[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]')
 
 # A confidential name is never written here (AD-24): a case names one as `{confidential:N}`, the Nth term of
 # CONFIDENTIAL_TERMS, filled at run time by `evals.checks.fill_placeholders`. Anything else that looks like one, such
@@ -125,6 +144,7 @@ class Case:
     category: str
     language: str
     page_language: str
+    # Empty for a trigger case
     question: str
     criteria: tuple[Criterion, ...]
     rules: tuple[int, ...] = ()
@@ -136,6 +156,11 @@ class Case:
     # What the history gave: True, False, or None when the case does not say (no consent given)
     consent: bool | None = None
     scripted_tool_calls: tuple[ScriptedToolCall, ...] = ()
+    # Story 15.6 (AD-38): a catalog trigger in place of the question, and the page the visitor is on, as the widget
+    # sends them; None when the case does not say
+    trigger: str | None = None
+    page_path: str | None = None
+    page_title: str | None = None
 
 
 def _non_empty_string(value):
@@ -323,8 +348,27 @@ def _case(position, raw, seen):
     if not case_id.startswith(f'{language}-'):
         raise CaseFileError(f'{case_id}: the id must start with its language, {language}-')
     page_language = _one_of(case_id, 'page_language', raw['page_language'], LANGUAGES)
-    if not _non_empty_string(raw['question']):
+    if ('question' in raw) == ('trigger' in raw):
+        raise CaseFileError(f'{case_id}: a case has a "question" or a "trigger", exactly one of the two')
+    if 'question' in raw and not _non_empty_string(raw['question']):
         raise CaseFileError(f'{case_id}: "question" must be a non-empty string')
+    trigger = raw.get('trigger')
+    if 'trigger' in raw and trigger not in _catalog_triggers():
+        raise CaseFileError(f'{case_id}: "trigger" must be the id of a trigger in the catalog, not {trigger!r}')
+    page_path = raw.get('page_path')
+    if 'page_path' in raw and not (isinstance(page_path, str) and PAGE_PATH.fullmatch(page_path)):
+        raise CaseFileError(f'{case_id}: "page_path" must be a site-relative path such as /en/cases/wms/')
+    if trigger is not None and page_path is None:
+        raise CaseFileError(f'{case_id}: a trigger needs the "page_path" it happened on')
+    page_title = raw.get('page_title')
+    if 'page_title' in raw and not (
+        _non_empty_string(page_title)
+        and len(page_title.strip()) <= MAX_PAGE_TITLE_LENGTH
+        and not CONTROL_CHARACTERS.search(page_title)
+    ):
+        raise CaseFileError(f'{case_id}: "page_title" must be one line of at most {MAX_PAGE_TITLE_LENGTH} characters')
+    if page_title is not None:
+        _placeholders(f'{case_id}: "page_title"', page_title, allowed=False)
 
     example = raw.get('example', False)
     if not isinstance(example, bool):
@@ -360,7 +404,8 @@ def _case(position, raw, seen):
         scripted_tool_calls = _scripted_tool_calls(case_id, raw['scripted_tool_calls'])
 
     history = _history(case_id, raw['history']) if 'history' in raw else ()
-    _placeholders(f'{case_id}: "question"', raw['question'], allowed=True)
+    question = raw.get('question', '')
+    _placeholders(f'{case_id}: "question"', question, allowed=True)
     for position, exchange in enumerate(history, start=1):
         _placeholders(f'{case_id}: "history" exchange {position} question', exchange.question, allowed=True)
         _placeholders(f'{case_id}: "history" exchange {position} answer', exchange.answer, allowed=True)
@@ -372,7 +417,7 @@ def _case(position, raw, seen):
         category=category,
         language=language,
         page_language=page_language,
-        question=raw['question'].strip(),
+        question=question.strip(),
         criteria=criteria,
         rules=_rules(case_id, raw['rules']) if 'rules' in raw else (),
         history=history,
@@ -381,7 +426,24 @@ def _case(position, raw, seen):
         pending=pending,
         consent=consent,
         scripted_tool_calls=scripted_tool_calls,
+        trigger=trigger,
+        page_path=page_path,
+        page_title=page_title.strip() if page_title is not None else None,
     )
+
+
+def asked(case: Case) -> str:
+    """What the visitor did, as the report and the judge read it: the question, or for a trigger case a line naming
+    the trigger, its page and the catalog's label (the model itself reads the trigger's note)."""
+    if case.trigger is None:
+        return case.question
+    label = next(entry['label'] for entry in load_catalog()['entries'] if entry['id'] == case.trigger)
+    return f'[no question: trigger {case.trigger} on {case.page_path}] {label}.'
+
+
+def _catalog_triggers():
+    """The ids of the committed catalog's triggers (AD-38)."""
+    return {entry['id'] for entry in load_catalog()['entries'] if entry['kind'] == 'trigger'}
 
 
 def coverage_gaps(cases) -> list[str]:

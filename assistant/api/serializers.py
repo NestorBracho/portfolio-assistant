@@ -21,7 +21,7 @@ EVENT_ID = ID_PATTERN
 PAGE_PATH = re.compile(r'/(es|en)(/[a-z0-9-]+)*/?')
 # C0 and C1 controls, DEL, the Unicode line and paragraph separators, and the invisible format characters (zero
 # widths, directional marks, embeddings, overrides and isolates, the BOM): a title stays one visible line
-_CONTROL = re.compile(r'[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]')
+CONTROL_CHARACTERS = re.compile(r'[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]')
 
 
 class StringUUIDField(serializers.UUIDField):
@@ -49,7 +49,7 @@ class SingleLineField(StrictCharField):
     default_error_messages = {'control': 'Enter a single line without control characters.'}
 
     def run_validation(self, data=serializers.empty):
-        if isinstance(data, str) and _CONTROL.search(data):
+        if isinstance(data, str) and CONTROL_CHARACTERS.search(data):
             self.fail('control')
         return super().run_validation(data)
 
@@ -91,8 +91,14 @@ class PageEventSerializer(serializers.Serializer):
 
 
 class ChatRequestSerializer(serializers.Serializer):
-    # Trimmed, then 1 to 1,000 characters. DRF's CharField also refuses NUL, which PostgreSQL cannot store
-    message = serializers.CharField(max_length=MAX_MESSAGE_LENGTH)
+    """A chat request carries a `message` or, from Epic 15, a `trigger`: never both, never neither (AD-38). Whether the
+    trigger is one the catalog knows as a trigger is the runner's to say, before it opens anything."""
+
+    # Trimmed, then 1 to 1,000 characters. DRF's CharField also refuses NUL, which PostgreSQL cannot store. Absent on a
+    # trigger turn
+    message = serializers.CharField(max_length=MAX_MESSAGE_LENGTH, required=False)
+    # Epic 15 (AD-38): a catalog id of kind `trigger` in place of the message, such as the first owl click on a page
+    trigger = StrictCharField(required=False, trim_whitespace=False, validators=[_event_id])
     # Rendered verbatim into the system prompt, so only the two languages the site has
     page_language = serializers.ChoiceField(choices=PAGE_LANGUAGES)
     # Absent or null on a conversation's first message
@@ -115,6 +121,19 @@ class ChatRequestSerializer(serializers.Serializer):
 
     # Epic 15 (AD-37): the page events since the last request, as catalog ids; absent means none
     events = serializers.ListField(child=PageEventSerializer(), required=False, default=list, max_length=MAX_EVENTS)
+
+    def validate(self, attrs):
+        has_message, has_trigger = 'message' in attrs, 'trigger' in attrs
+        if has_message == has_trigger:
+            raise serializers.ValidationError(
+                'Send a message or a trigger, not both.' if has_message else 'Send a message or a trigger.'
+            )
+        # A trigger turn is about the page the visitor is on, so it needs the page
+        if has_trigger and not attrs['page_path']:
+            raise serializers.ValidationError({'page_path': 'A trigger needs the page it happened on.'})
+        attrs.setdefault('message', '')
+        attrs.setdefault('trigger', None)
+        return attrs
 
     def validate_page_path(self, value):
         return value or None

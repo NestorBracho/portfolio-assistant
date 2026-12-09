@@ -87,6 +87,9 @@ class Message(models.Model):
     # The version of the page-event catalog the turn ran with (Epic 15, AD-8, AD-37). Null when the message predates
     # it. Nullable (AD-14)
     catalog_version = models.CharField(max_length=32, null=True, blank=True)
+    # The catalog id of the trigger that started a turn without a question (Epic 15, AD-38); the question is then
+    # empty. Null for a typed question or a message that predates it. Nullable (AD-14)
+    trigger = models.CharField(max_length=64, null=True, blank=True)
     # A bad or invented answer, flagged by Nestor in the admin with a short note (story 4.2). Kept when the purge
     # empties the texts (AD-9). Database defaults too, so an image that predates the columns keeps inserting (AD-14)
     bad_answer = models.BooleanField(default=False, db_default=False)

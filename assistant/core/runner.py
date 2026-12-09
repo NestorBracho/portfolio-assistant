@@ -4,6 +4,11 @@ From Epic 15 a turn may bring page events (AD-37): the runner keeps those the ca
 stores them in the conversation, and shows the last `HISTORY_EVENT_LIMIT` stored events beside the history, outside
 `HISTORY_LIMIT`. An unknown id is dropped and logged by id only; a failure storing or reading events never fails the
 turn.
+
+A turn may also start from a catalog trigger instead of a question (AD-38): the runner checks the id before anything
+is opened or stored, and raises `UnknownTrigger` when it is not a trigger the catalog knows. The turn then runs every
+stage with an empty question and the entry on `turn.trigger`. An earlier trigger turn comes back in the history with
+its labelled note in place of the empty question; one whose trigger the catalog no longer knows is left out.
 """
 
 import json
@@ -16,6 +21,7 @@ from uuid import UUID
 
 from assistant.core.catalog import ID_PATTERN, Catalog
 from assistant.core.messages import FALLBACK_LANGUAGE
+from assistant.core.page_events import render_trigger
 from assistant.core.ports import Clock, ConversationStore, HistoryEvent, PageEvent, Section, TurnRecord
 from assistant.core.turn import Continue, Reason, Reply, Stage, StageFailed, Turn
 
@@ -30,6 +36,10 @@ logger = logging.getLogger(__name__)
 
 class NoAnswerError(Exception):
     """The stages ran out and none wrote `turn.answer`."""
+
+
+class UnknownTrigger(ValueError):
+    """The request's trigger is not an id of kind `trigger` in the catalog; nothing was opened or stored (AD-38)."""
 
 
 @dataclass(frozen=True)
@@ -62,12 +72,21 @@ class Runner:
         page_title: str | None = None,
         visitor_key: str | None = None,
         events: Iterable[PageEvent] = (),
+        trigger: str | None = None,
     ) -> TurnResult:
+        # Before anything is opened: a refused trigger leaves no conversation and no record (AD-38)
+        entry = None
+        if trigger is not None:
+            entry = self._catalog.trigger(trigger)
+            if entry is None:
+                raise UnknownTrigger(trigger)
+            if question:
+                raise ValueError('A turn carries a question or a trigger, never both')
         # A failure before the turn exists raises without a record
         started_at = self._clock.now()
         opened_id = self._store.open(conversation_id)
         is_known = conversation_id is not None and opened_id == conversation_id
-        history = self._store.recent_exchanges(opened_id, HISTORY_LIMIT) if is_known else ()
+        history = self._history(opened_id) if is_known else ()
         # The events ride on this request, so they land in the conversation it opened: never one of their own
         stored = self._store_events(opened_id, events, started_at)
         history_events = self._history_events(opened_id, page_language) if is_known or stored else ()
@@ -83,6 +102,7 @@ class Runner:
             visitor_key=visitor_key,
             history_events=history_events,
             catalog_version=self._catalog.version,
+            trigger=entry,
         )
 
         try:
@@ -111,6 +131,18 @@ class Runner:
 
         self._record(turn, reason, answer, None)
         return TurnResult(conversation_id=opened_id, answer=answer, reason=reason, sources=sources)
+
+    def _history(self, conversation_id):
+        """The last exchanges, an earlier trigger turn shown by its note; one the catalog no longer knows left out."""
+        shown = []
+        for exchange in self._store.recent_exchanges(conversation_id, HISTORY_LIMIT):
+            if exchange.trigger is None:
+                shown.append(exchange)
+                continue
+            entry = self._catalog.trigger(exchange.trigger)
+            if entry is not None:
+                shown.append(replace(exchange, question=render_trigger(entry)))
+        return tuple(shown)
 
     def _store_events(self, conversation_id, events, started_at):
         """Stores the significant events the catalog knows, at no later than the turn's start; True when any was."""

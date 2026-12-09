@@ -28,6 +28,9 @@ class Exchange:
     question: str
     answer: str
     at: datetime | None = field(default=None, compare=False)
+    # Epic 15 (AD-38): the catalog id of the trigger that started the turn, whose stored question is empty; None for
+    # a typed question. The runner turns it into the labelled note the model reads
+    trigger: str | None = None
 
 
 @dataclass(frozen=True)
