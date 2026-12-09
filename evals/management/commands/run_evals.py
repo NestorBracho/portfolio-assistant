@@ -89,8 +89,8 @@ from evals.checks import (
     Outcome,
     UnfilledPlaceholder,
     check_case,
-    consent_check,
     fill_placeholders,
+    request_checks,
 )
 from evals.judge import (
     ATTEMPTS,
@@ -416,10 +416,9 @@ class Command(BaseCommand):
             detail = f'the run raised {type(raised).__name__}'
             verdicts = _errors(criteria, f'not judged: {detail}')
             checks = (CheckResult('run', ERROR, detail),)
-            # The calls billed before the failure were recorded: a lead without consent still fails the run (AD-25)
-            consent = consent_check(filled, Outcome(answer='', tool_calls=tool_calls))
-            if consent is not None:
-                checks = (*checks, consent)
+            # The calls billed before the failure were recorded: a lead without consent, or a navigation nobody asked
+            # for, still fails the run (AD-25, FR75)
+            checks = (*checks, *request_checks(filled, Outcome(answer='', tool_calls=tool_calls), terms))
             return CaseRun(**base, checks=checks, **_split(verdicts)), None
 
         outcome = Outcome(
@@ -427,6 +426,7 @@ class Command(BaseCommand):
             cited_source_ids=tuple(source.id for source in turn.sources),
             reason=turn.reason,
             tool_calls=tool_calls,
+            navigation=turn.navigation,
         )
         checks = check_case(filled, outcome, terms)
         if knowledge is not None and knowledge.degraded:

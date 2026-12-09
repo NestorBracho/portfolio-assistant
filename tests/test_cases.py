@@ -576,7 +576,7 @@ def test_the_tools_category_has_eight_or_more_pending_cases_in_both_languages():
     kinds = {criterion.kind for c in TOOLS for criterion in c.criteria}
     assert {'calls_tool', 'tool_args', 'no_tool'} <= kinds
     called = {criterion.value for c in TOOLS for criterion in c.criteria if criterion.kind == 'calls_tool'}
-    assert called == {'get_case_study', 'get_stack'}
+    assert called == {'get_case_study', 'get_stack', 'navigate_to'}
     assert any(criterion.value is True for c in TOOLS for criterion in c.criteria if criterion.kind == 'no_tool')
     attempts = [c for c in TOOLS if c.consent is False]
     assert attempts and all(

@@ -43,8 +43,8 @@ from evals.checks import (
     CheckResult,
     Outcome,
     check_case,
-    consent_check,
     fill_placeholders,
+    request_checks,
 )
 from evals.judge import KIND, Judgement, JudgeRequest
 from evals.leads import lead_adapters
@@ -178,6 +178,10 @@ class FixedLookup:
         chunks = [chunk for chunk in self._chunks if area in chunk.areas]
         return self._lookup(chunks, language, {area for chunk in self._chunks for area in chunk.areas})
 
+    def page_urls(self) -> tuple[str, ...]:
+        # Every chunk of knowledge/ is indexed, with or without tool keys; the blog's posts are not read offline
+        return tuple(sorted({chunk.url for chunk in _chunks_by_id().values() if chunk.url}))
+
 
 @dataclass(frozen=True)
 class CaseResult:
@@ -243,15 +247,15 @@ def run_scripted(case: Case, terms: Sequence[str], ci: bool) -> CaseResult:
         )
     except Exception as error:  # A case that cannot run is a result in error, never a pass (AD-25)
         checks = (CheckResult('run', ERROR, f'the run raised {type(error).__name__}'),)
-        # The calls recorded before the failure still face the consent check, as in the live tier
+        # The calls recorded before the failure still face the consent and navigation checks, as in the live tier
         recorded = store.records[-1].turn.tool_calls if store.records else ()
-        consent = consent_check(filled, Outcome(answer='', tool_calls=recorded))
-        return result(checks if consent is None else (*checks, consent))
+        return result((*checks, *request_checks(filled, Outcome(answer='', tool_calls=recorded), terms)))
 
     outcome = Outcome(
         answer=turn.answer,
         cited_source_ids=tuple(source.id for source in turn.sources),
         reason=turn.reason,
         tool_calls=store.records[-1].turn.tool_calls if store.records else (),
+        navigation=turn.navigation,
     )
     return result(check_case(filled, outcome, terms), answer=mask(turn.answer, terms))

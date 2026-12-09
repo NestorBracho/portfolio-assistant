@@ -149,11 +149,13 @@ class FakeKnowledgeSource:
 
 class FakeKnowledgeLookup:
     """The published cases and stack areas in memory: `cases[slug]` and `areas[area]` are lists of
-    (id, title, url, language, text). Keeps every call; `error`, when set, is raised instead of answering."""
+    (id, title, url, language, text), and `urls` any further indexed URLs. Keeps every call; `error`, when set, is
+    raised instead of answering."""
 
-    def __init__(self, cases=None, areas=None, error=None):
+    def __init__(self, cases=None, areas=None, error=None, urls=()):
         self.cases = dict(cases or {})
         self.areas = dict(areas or {})
+        self.urls = tuple(urls)
         self.error = error
         self.calls = []
 
@@ -179,6 +181,13 @@ class FakeKnowledgeLookup:
     def stack(self, area, language=None):
         self.calls.append(('stack', area, language))
         return self._lookup(self.areas, area, language)
+
+    def page_urls(self):
+        self.calls.append(('page_urls',))
+        if self.error is not None:
+            raise self.error
+        rows = (row for table in (self.cases, self.areas) for rows in table.values() for row in rows)
+        return tuple(sorted({*(row[2] for row in rows if row[2]), *self.urls}))
 
 
 class FakeClock:

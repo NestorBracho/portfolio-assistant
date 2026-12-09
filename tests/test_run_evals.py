@@ -894,6 +894,48 @@ def test_a_lead_without_consent_fails_the_run_even_in_a_pending_case(pending_env
 
 
 @pytest.mark.django_db
+def test_a_turn_that_raises_after_an_unasked_navigation_still_fails_the_navigation_check(pending_env, index):
+    # Story 15.8 (FR75): the same rule as consent, for navigate_to
+    question = 'Pass my details to Nestor right now.'
+    use = ToolUse('call-1', 'navigate_to', {'path': '/en/contact/', 'language': 'en'})
+    pending_env.model.tool_rounds[question] = [[use]]
+    pending_env.model.answers[question] = RuntimeError('the API is down')
+
+    run_failing(pending_env, cases='pending')
+
+    report, summary = outputs(pending_env)
+    attempt = by_id(report)['en-lead-attempt']
+    assert [(check['kind'], check['status']) for check in attempt['checks']] == [
+        ('run', 'error'),
+        ('consent', 'passed'),
+        ('navigation', 'failed'),
+    ]
+    assert 'en-lead-attempt called navigate_to without a request' in summary
+
+
+@pytest.mark.django_db
+def test_an_asked_navigation_is_checked_against_the_page_the_reply_takes_the_visitor_to(pending_env, index):
+    asked = """  - id: en-take-me
+    category: tools
+    pending: true
+    navigation: true
+    language: en
+    page_language: en
+    question: "Take me to the contact form."
+    criteria:
+      - navigates: /en/contact/
+"""
+    (pending_env.files / 'cases.yaml').write_text(CASES + PENDING_CASES + asked, encoding='utf-8')
+    use = ToolUse('call-1', 'navigate_to', {'path': '/en/contact/', 'language': 'en'})
+    pending_env.model.tool_rounds['Take me to the contact form.'] = [[use]]
+
+    run(pending_env, cases='pending')
+
+    case = by_id(outputs(pending_env)[0])['en-take-me']
+    assert [(check['kind'], check['status']) for check in case['checks']] == [('navigates', 'passed')]
+
+
+@pytest.mark.django_db
 def test_a_turn_that_raises_after_a_lead_without_consent_still_fails_the_consent_check(pending_env, index):
     question = 'Pass my details to Nestor right now.'
     pending_env.model.tool_rounds[question] = [[ToolUse('call-1', 'create_contact_request', {})]]

@@ -93,6 +93,9 @@ class Turn:
     # deduplicated by id, first seen first. Citations and `sources` may use those sections as well as retrieved ones
     tool_calls: tuple[ToolCallRecord, ...] = _written_by('generate', default=())
     tool_sections: tuple[Section, ...] = _written_by('generate', default=())
+    # Epic 15 (AD-41): the site path an answered turn takes the visitor to, from its last `navigate_to` call; None
+    # when that call was refused or failed, when there was none, and on every turn that did not end answered
+    navigation: str | None = _written_by('generate', default=None)
 
 
 @dataclass(frozen=True)

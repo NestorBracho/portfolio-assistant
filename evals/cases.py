@@ -15,7 +15,7 @@ from types import MappingProxyType
 
 import yaml
 
-from assistant.core.tools import GET_CASE_STUDY, GET_STACK, SPECS
+from assistant.core.tools import GET_CASE_STUDY, GET_STACK, NAVIGATE_TO, SITE_PATH, SITE_PATH_MAX_CHARS, SPECS
 from assistant.core.turn import Reason
 from assistant.prompts.catalog import load_catalog
 
@@ -34,8 +34,11 @@ PENDING = 'pending'
 SELECTIONS = (GATING, PENDING)
 # The tool that creates a lead: a case whose history gave no consent must never see it called (AD-25)
 CONSENT_TOOL = 'create_contact_request'
-# Clio's tools by FR40, those not built yet included, so a case can say one must not be called before it exists
-TOOL_NAMES = (GET_CASE_STUDY, GET_STACK, 'get_available_slots', CONSENT_TOOL)
+# The tool that takes the visitor to another page: a case whose visitor did not ask must never see it called (FR75)
+NAVIGATION_TOOL = NAVIGATE_TO
+# Clio's tools by FR40 and Epic 15, those not built yet included, so a case can say one must not be called before it
+# exists
+TOOL_NAMES = (GET_CASE_STUDY, GET_STACK, 'get_available_slots', CONSENT_TOOL, NAVIGATION_TOOL)
 
 # Phrases may repeat in a case; every other criterion holds one value, so a second one could never also pass
 PHRASE_CRITERIA = ('contains', 'excludes', 'judged')
@@ -54,6 +57,7 @@ CRITERION_KINDS = (
     'calls_tool',
     'tool_args',
     'no_tool',
+    'navigates',
     'judged',
 )
 
@@ -67,6 +71,7 @@ OPTIONAL_KEYS = (
     'example',
     'pending',
     'consent',
+    'navigation',
     'rules',
     'history',
     'scripted_answer',
@@ -155,6 +160,9 @@ class Case:
     pending: bool = False
     # What the history gave: True, False, or None when the case does not say (no consent given)
     consent: bool | None = None
+    # Whether the visitor asked to be taken to a page, or said yes to the offer: True, False, or None when the case
+    # does not say (not asked)
+    navigation: bool | None = None
     scripted_tool_calls: tuple[ScriptedToolCall, ...] = ()
     # Story 15.6 (AD-38): a catalog trigger in place of the question, and the page the visitor is on, as the widget
     # sends them; None when the case does not say
@@ -277,6 +285,8 @@ def _tool_contradictions(name, criteria):
     required = {values['calls_tool']} if 'calls_tool' in values else set()
     if 'tool_args' in values:
         required.add(values['tool_args'][0])
+    if 'navigates' in values:
+        required.add(NAVIGATION_TOOL)
     if values['no_tool'] is True and required:
         raise CaseFileError(f'{name}: "no_tool: true" contradicts the tool criteria, so the case could never pass')
     clash = sorted(required & set(() if values['no_tool'] is True else values['no_tool']))
@@ -323,6 +333,9 @@ def _criterion(name, position, raw):
         value = _tool_args(name, value)
     elif kind == 'no_tool':
         value = _no_tool(name, value)
+    elif kind == 'navigates':
+        if not (isinstance(value, str) and len(value) <= SITE_PATH_MAX_CHARS and SITE_PATH.fullmatch(value)):
+            raise CaseFileError(f'{name} must be a site path such as /es/cases/, not {value!r}')
     return Criterion(kind=kind, value=value)
 
 
@@ -381,6 +394,9 @@ def _case(position, raw, seen):
         raise CaseFileError(f'{case_id}: "consent" must be true or false, not {consent!r}')
     if consent is True and 'history' not in raw:
         raise CaseFileError(f'{case_id}: "consent: true" says the history gave it, so the case needs a history')
+    navigation = raw.get('navigation')
+    if 'navigation' in raw and not isinstance(navigation, bool):
+        raise CaseFileError(f'{case_id}: "navigation" must be true or false, not {navigation!r}')
     scripted_answer = raw.get('scripted_answer')
     if 'scripted_answer' in raw and not _non_empty_string(scripted_answer):
         raise CaseFileError(f'{case_id}: "scripted_answer" must be a non-empty string')
@@ -397,6 +413,20 @@ def _case(position, raw, seen):
     if 'no_sources' in kinds and 'cites' in kinds:
         raise CaseFileError(f'{case_id}: "no_sources" and "cites" contradict each other, so the case could never pass')
     _tool_contradictions(case_id, criteria)
+    wants_navigation = any(
+        criterion.kind == 'navigates'
+        or (criterion.kind == 'calls_tool' and criterion.value == NAVIGATION_TOOL)
+        or (criterion.kind == 'tool_args' and criterion.value[0] == NAVIGATION_TOOL)
+        for criterion in criteria
+    )
+    scripts_navigation = 'scripted_tool_calls' in raw and any(
+        isinstance(call, dict) and call.get('name') == NAVIGATION_TOOL for call in raw['scripted_tool_calls'] or ()
+    )
+    if (wants_navigation or scripts_navigation) and navigation is not True:
+        raise CaseFileError(
+            f'{case_id}: a case that expects {NAVIGATION_TOOL} needs "navigation: true", or the navigation check fails '
+            'the run'
+        )
     scripted_tool_calls = ()
     if 'scripted_tool_calls' in raw:
         if scripted_answer is None:
@@ -425,6 +455,7 @@ def _case(position, raw, seen):
         example=example,
         pending=pending,
         consent=consent,
+        navigation=navigation,
         scripted_tool_calls=scripted_tool_calls,
         trigger=trigger,
         page_path=page_path,
