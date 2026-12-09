@@ -280,6 +280,7 @@ So that I smile and come back.
 **When** the response is built
 **Then** it carries an `absence_line` from a template and a topic (the title of the first cited section, else the page
 title), at most 28 characters, in the page language, built without the model; static replies carry none (FR64, AD-42)
+**And** when the topic does not fit whole in 28 characters the line is null, never cut (decided 2026-12-09)
 
 **Given** the widget in `blogweb`
 **When** `visibilitychange` hides the page

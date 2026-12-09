@@ -568,6 +568,14 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   follows a second later is never stored, and the history would have kept the page dark for good. The review caught
   it; the label now says "that click left the theme dark (a second click switches it)". Source: story 15.4's backend
   PR.
+- **28 characters decide the design, not the template.** The voice guide's mold for the tab, `About {topic}, I was
+  saying…`, leaves seven characters for the topic in English and eleven in Spanish, and a section's title is a heading
+  path like "EN › Professional experience". Cutting the topic gives stubs ("About Profes…"); Nestor chose no line at all
+  when the topic does not fit whole, so the widget falls back to a generic phrase from the catalog. The topic is the
+  last heading of the path, the most specific one. Source: story 15.3's backend PR.
+- **A phrase the server fills still has to be the catalog's.** When the absence line is the last title the visitor saw,
+  the widget sends the event `tab-absence-line`, and the history shows the template with its `{topic}` slot and a label
+  saying what the slot stands for: the browser never sends the filled line back (NFR25). Source: story 15.3.
 
 ## Open questions for the post
 

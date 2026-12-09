@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from uuid import UUID
 
+from assistant.core.absence import absence_line_for
 from assistant.core.catalog import ID_PATTERN, Catalog
 from assistant.core.messages import FALLBACK_LANGUAGE
 from assistant.core.ports import Clock, ConversationStore, HistoryEvent, PageEvent, Section, TurnRecord
@@ -40,6 +41,9 @@ class TurnResult:
     # The sections the answer cites, retrieved or returned by a tool, in cited order; empty for a static reply
     # (story 6.5, AD-20)
     sources: tuple[Section, ...] = ()
+    # The tab title's continuation of the answer, from the catalog's template, without the model; None for a static
+    # reply, or when the topic does not fit (FR64, AD-42)
+    absence_line: str | None = None
 
 
 class Runner:
@@ -92,13 +96,16 @@ class Runner:
                     raise TypeError(f'A stage must return Continue or Reply, not {type(outcome).__name__}')
                 turn = outcome.turn
                 if isinstance(outcome, Reply):
-                    answer, reason, sources = outcome.answer, outcome.reason, ()
+                    answer, reason, sources, absence = outcome.answer, outcome.reason, (), None
                     break
             else:
                 if turn.answer is None or not turn.answer.strip():
                     raise NoAnswerError('The stages ran out without an answer')
                 answer, reason = turn.answer, Reason.ANSWERED
                 sources = _sources(turn)
+                absence = absence_line_for(
+                    self._catalog, turn.page_language, FALLBACK_LANGUAGE, sources, turn.page_title
+                )
         except StageFailed as failed:
             # The stage's own turn holds calls it billed before failing; callers see the original exception
             cause = failed.__cause__ if failed.__cause__ is not None else failed
@@ -110,7 +117,9 @@ class Runner:
             raise
 
         self._record(turn, reason, answer, None)
-        return TurnResult(conversation_id=opened_id, answer=answer, reason=reason, sources=sources)
+        return TurnResult(
+            conversation_id=opened_id, answer=answer, reason=reason, sources=sources, absence_line=absence
+        )
 
     def _store_events(self, conversation_id, events, started_at):
         """Stores the significant events the catalog knows, at no later than the turn's start; True when any was."""

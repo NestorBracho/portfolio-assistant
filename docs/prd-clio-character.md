@@ -114,7 +114,7 @@ Requirements continue the numbering of phases 1 to 4. Each says which repository
 
 - **FR64** Each answered response carries an `absence_line`, built by the server without the model from a template and
   a topic (the title of the first cited section, else the page title), at most 28 characters, in the page language;
-  static replies carry none. In `blogweb`, `visibilitychange` changes `document.title` through a three-step arc by time
+  null when the topic does not fit whole (decided 2026-12-09); static replies carry none. In `blogweb`, `visibilitychange` changes `document.title` through a three-step arc by time
   away (she keeps talking, she notices, she accepts it with dignity), one phrase at random per step from the catalog,
   and restores the title on return. Clio always receives the original title. The visitor is never blamed.
 
