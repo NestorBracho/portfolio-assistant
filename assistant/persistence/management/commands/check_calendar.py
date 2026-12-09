@@ -36,15 +36,18 @@ TIMEOUT_SECONDS = 10
 REFUSED_STATUSES = (401, 403)
 
 
-def _refused_status(error: BaseException) -> int | None:
-    """The status of an HTTP refusal in `error`, which the MCP client may have wrapped in exception groups."""
+def _refusal(error: BaseException) -> str | None:
+    """What the server said in refusing, when `error` is a refusal: an MCP error or an HTTP 401 or 403, which the MCP
+    client may have wrapped in exception groups (Google's 403 arrives as an MCP error inside two of them)."""
+    if isinstance(error, MCPError):
+        return f'MCP error {error.code}: {error.message[:200]}'
     if isinstance(error, httpx2.HTTPStatusError) and error.response.status_code in REFUSED_STATUSES:
-        return error.response.status_code
+        return f'HTTP {error.response.status_code}'
     if isinstance(error, BaseExceptionGroup):
         for inner in error.exceptions:
-            status = _refused_status(inner)
-            if status is not None:
-                return status
+            refusal = _refusal(inner)
+            if refusal is not None:
+                return refusal
     return None
 
 
@@ -119,13 +122,10 @@ class Command(BaseCommand):
         }
         try:
             result = anyio.run(_call, settings.GOOGLE_CALENDAR_MCP_URL, token, CREATE_EVENT, arguments)
-        except MCPError as error:
-            self.stdout.write(f'Write refused, as it should be (MCP error {error.code}: {error.message[:200]})')
-            return
         except Exception as error:
-            status = _refused_status(error)
-            if status is not None:
-                self.stdout.write(f'Write refused, as it should be (HTTP {status})')
+            refusal = _refusal(error)
+            if refusal is not None:
+                self.stdout.write(f'Write refused, as it should be ({refusal})')
                 return
             # A network failure or a timeout proves nothing about the grant
             raise CommandError(
