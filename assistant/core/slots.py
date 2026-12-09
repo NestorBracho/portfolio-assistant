@@ -15,7 +15,8 @@ from zoneinfo import ZoneInfo
 
 from assistant.core.ports import FreePeriod, FreeTimeQuery
 
-# The weekdays slots are offered on: Monday to Friday
+# The weekdays slots are offered on by default: Monday to Friday (0 is Monday). A policy may keep fewer of them, never
+# a weekend day, since the calendar is asked to leave weekends out
 WORKING_WEEKDAYS = frozenset(range(5))
 # How many free periods the calendar is asked for, at most: enough for a few slots on each day of a short horizon
 PERIODS_LIMIT = 50
@@ -26,7 +27,7 @@ QUARTER = 15
 @dataclass(frozen=True)
 class SlotPolicy:
     """The settings slots are cut by (AD-32): the IANA zone, the daily working hours in it, the slot length, how many
-    days ahead to look and how many slots to offer."""
+    days ahead to look, how many slots to offer, and the weekdays they are offered on (0 is Monday)."""
 
     zone: str
     day_start: time
@@ -34,6 +35,7 @@ class SlotPolicy:
     slot_minutes: int
     horizon_days: int
     count: int
+    weekdays: frozenset[int] = WORKING_WEEKDAYS
 
     def __post_init__(self):
         ZoneInfo(self.zone)  # An unknown zone raises here, at wiring time, not on a visitor's turn
@@ -46,6 +48,8 @@ class SlotPolicy:
         day = datetime.combine(date.min, self.day_end) - datetime.combine(date.min, self.day_start)
         if timedelta(minutes=self.slot_minutes) > day:
             raise ValueError('a slot must fit in the working day')
+        if not self.weekdays or not self.weekdays <= WORKING_WEEKDAYS:
+            raise ValueError('the weekdays must be one or more of Monday to Friday')
 
     @property
     def hours(self) -> tuple[time, time]:
@@ -130,7 +134,7 @@ def compute_slots(periods: Iterable[FreePeriod], policy: SlotPolicy, now: dateti
     per_day = [
         slots
         for day in _days(start, end, zone)
-        if day.weekday() in WORKING_WEEKDAYS
+        if day.weekday() in policy.weekdays
         for slots in [[slot for slot in _day_slots(day, usable, policy, zone) if start <= slot.start < end]]
         if slots
     ]

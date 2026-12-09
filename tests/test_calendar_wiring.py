@@ -153,8 +153,11 @@ def test_the_policy_is_read_from_the_environment(monkeypatch):
         CALENDAR_SLOT_MINUTES='45',
         CALENDAR_HORIZON_DAYS='5',
         CALENDAR_SLOT_COUNT='4',
+        CALENDAR_WEEKDAYS='Mon, tue,wed,thu',
     )
-    assert module.CALENDAR_SLOT_POLICY == SlotPolicy('America/Caracas', time(10, 30), time(14), 45, 5, 4)
+    assert module.CALENDAR_SLOT_POLICY == SlotPolicy(
+        'America/Caracas', time(10, 30), time(14), 45, 5, 4, frozenset({0, 1, 2, 3})
+    )
 
 
 @pytest.mark.parametrize(
@@ -165,6 +168,9 @@ def test_the_policy_is_read_from_the_environment(monkeypatch):
         {'CALENDAR_DAY_START': 'nine'},
         {'CALENDAR_DAY_START': '18:00', 'CALENDAR_DAY_END': '09:00'},
         {'CALENDAR_SLOT_MINUTES': '0'},
+        {'CALENDAR_WEEKDAYS': ''},
+        {'CALENDAR_WEEKDAYS': 'mon,sat'},
+        {'CALENDAR_WEEKDAYS': 'monday'},
     ],
 )
 def test_a_policy_that_cannot_work_stops_startup(monkeypatch, variables):
