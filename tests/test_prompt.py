@@ -9,6 +9,7 @@ from string import Template
 
 import pytest
 
+from assistant.prompts.catalog import load_catalog
 from assistant.prompts.versions import (
     LOG_PATH,
     RECORD_PATH,
@@ -100,7 +101,7 @@ def _sent_tools():
 def test_the_hash_of_the_template_log_and_tools_is_recorded_for_the_version():
     template_text = read_text(TEMPLATE_PATH)
     version, _ = read_template(template_text)
-    actual = prompt_hash(template_text, read_log(LOG_PATH), _sent_tools())
+    actual = prompt_hash(template_text, read_log(LOG_PATH), _sent_tools(), load_catalog())
     record = _record()
 
     assert version in record, (
@@ -251,7 +252,7 @@ def test_a_definition_edited_without_a_version_bump_fails_naming_the_hash_to_rec
     sent = _sent_tools()
     sent[0] = {**sent[0], 'description': sent[0]['description'] + ' Edited.'}
     monkeypatch.setattr(f'{__name__}._sent_tools', lambda: sent)
-    expected = prompt_hash(read_text(TEMPLATE_PATH), read_log(LOG_PATH), sent)
+    expected = prompt_hash(read_text(TEMPLATE_PATH), read_log(LOG_PATH), sent, load_catalog())
 
     with pytest.raises(AssertionError) as raised:
         test_the_hash_of_the_template_log_and_tools_is_recorded_for_the_version()
@@ -278,3 +279,16 @@ def test_the_prompt_lets_tool_sections_be_cited_and_only_those():
     assert 'get_case_study' in tools and 'get_stack' in tools
     assert 'never cite a section that neither the log nor a tool gave you' in tools
     assert 'think' not in tools.lower()
+
+
+def test_a_catalog_edited_without_a_version_bump_fails_naming_the_hash_to_record(monkeypatch):
+    # Story 15.2 (AD-8, AD-37): the catalog's labels and phrases reach the model, so the hash covers them
+    catalog = load_catalog()
+    edited = {**catalog, 'entries': [{**catalog['entries'][0], 'label': 'an edited label'}, *catalog['entries'][1:]]}
+    monkeypatch.setattr(f'{__name__}.load_catalog', lambda: edited)
+    expected = prompt_hash(read_text(TEMPLATE_PATH), read_log(LOG_PATH), _sent_tools(), edited)
+
+    with pytest.raises(AssertionError) as raised:
+        test_the_hash_of_the_template_log_and_tools_is_recorded_for_the_version()
+
+    assert expected in str(raised.value)

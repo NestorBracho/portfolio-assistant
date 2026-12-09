@@ -4,6 +4,7 @@ The runner is built once per process: `config/wsgi.py` builds it at startup, so 
 gunicorn from booting. Anything else (tests, management commands) builds it on first use, if at all.
 """
 
+import functools
 import threading
 
 from django.conf import settings
@@ -18,6 +19,7 @@ from assistant.adapters.pgvector_lookup import PgvectorLookup
 from assistant.adapters.system_clock import SystemClock
 from assistant.api import mcp
 from assistant.core import tools
+from assistant.core.catalog import Catalog, CatalogEntry, EntryKind
 from assistant.core.ports import (
     Calendar,
     Clock,
@@ -34,6 +36,7 @@ from assistant.core.stages.generate import Generate, SystemPrompt
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
 from assistant.persistence.voyage_embeddings import VoyageEmbeddings
+from assistant.prompts.catalog import load_catalog, public_catalog
 from assistant.prompts.versions import CurrentPrompt, load_current, read_tool_descriptions
 
 # Clio's tools, fixed here (AD-29): the order they are sent in, and in which the prompt hash covers them
@@ -49,10 +52,38 @@ def tool_definitions() -> tuple[ToolDefinition, ...]:
     return tools.definitions((tools.SPECS[name] for name in CLIO_TOOLS), read_tool_descriptions(CLIO_TOOLS))
 
 
+@functools.cache
+def catalog_data() -> dict:
+    """The committed page-event catalog, read and checked once per process (AD-37)."""
+    return load_catalog()
+
+
+def build_catalog(data: dict | None = None) -> Catalog:
+    """The catalog as the core reads it."""
+    data = catalog_data() if data is None else data
+    entries = {
+        entry['id']: CatalogEntry(
+            id=entry['id'],
+            kind=EntryKind(entry['kind']),
+            significant=entry['significant'],
+            label=entry['label'],
+            phrases=dict(entry['phrases']),
+        )
+        for entry in data['entries']
+    }
+    return Catalog(version=data['version'], entries=entries)
+
+
+def get_catalog() -> dict:
+    """What GET /api/catalog/ serves: the catalog without the labels the model reads (FR61)."""
+    return public_catalog(catalog_data())
+
+
 def current_prompt(definitions: tuple[ToolDefinition, ...] | None = None) -> CurrentPrompt:
-    """The committed prompt, its hash covering the tools exactly as the model receives them (AD-8)."""
+    """The committed prompt, its hash covering the tools exactly as the model receives them and the page-event
+    catalog, whose labels and phrases reach it through the history (AD-8, AD-37)."""
     definitions = tool_definitions() if definitions is None else definitions
-    return load_current(tools=[definition.as_sent() for definition in definitions])
+    return load_current(tools=[definition.as_sent() for definition in definitions], catalog=catalog_data())
 
 
 def build_knowledge() -> PgvectorKnowledge:
@@ -144,7 +175,7 @@ def compose(
             cap_eur=settings.ANTHROPIC_MONTHLY_BUDGET_EUR,
         ),
     )
-    return Runner(store, clock, stages)
+    return Runner(store, clock, stages, build_catalog())
 
 
 def build_runner() -> Runner:

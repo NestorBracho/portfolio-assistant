@@ -1,9 +1,11 @@
-"""Stories 1.7 and 2.1: POST /api/chat/ and GET /healthz (FR1, FR12, AD-5)."""
+"""Stories 1.7, 2.1 and 15.2: POST /api/chat/, GET /api/catalog/ and GET /healthz (FR1, FR12, FR61, FR62, AD-5,
+AD-37)."""
 
 import io
 import json
 import logging
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from django.db import OperationalError
@@ -13,13 +15,14 @@ from assistant.adapters.django_store import DjangoConversationStore
 from assistant.api.json_log import JsonFormatter
 from assistant.api.throttling import UNKNOWN_CLIENT, client_key
 from assistant.core.messages import message_for
-from assistant.core.ports import Section
+from assistant.core.ports import PageEvent, Section
 from assistant.core.runner import Runner, TurnResult
 from assistant.core.stages.generate import Generate, SystemPrompt
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
 from assistant.core.turn import Reason
 from assistant.persistence.models import Conversation, Message
+from assistant.persistence.models import PageEvent as PageEventRow
 from config import wiring
 from tests.fakes import FakeClock, FakeConversationStore, FakeKnowledgeSource, FakeLanguageModel
 
@@ -34,12 +37,24 @@ class RecordingRunner:
         self.calls = []
         self.pages = []
         self.visitor_keys = []
+        self.events = []
         self.error = error
 
-    def run(self, question, page_language, conversation_id=None, *, page_path=None, page_title=None, visitor_key=None):
+    def run(
+        self,
+        question,
+        page_language,
+        conversation_id=None,
+        *,
+        page_path=None,
+        page_title=None,
+        visitor_key=None,
+        events=(),
+    ):
         self.calls.append((question, page_language, conversation_id))
         self.pages.append((page_path, page_title))
         self.visitor_keys.append(visitor_key)
+        self.events.append(events)
         if self.error is not None:
             raise self.error
         return TurnResult(conversation_id or CONVERSATION_ID, 'An answer.', Reason.ANSWERED)
@@ -460,3 +475,81 @@ def test_healthz_never_builds_the_runner(client, monkeypatch):
     monkeypatch.setattr(wiring, 'build_runner', lambda: pytest.fail('the health check built the runner'))
     monkeypatch.setattr('assistant.api.views.connection.cursor', _unreachable)
     assert client.get('/healthz').status_code == 503
+
+
+# Story 15.2: page events ride on the chat request, as catalog ids (FR62, AD-37, NFR25)
+
+OWL_EVENT = {'id': 'example-significant', 'path': '/es/cv/', 'at': '2026-12-09T10:00:00Z'}
+
+
+def test_events_reach_the_runner_as_page_events(client, runner):
+    response = _chat(client, message='Hi', page_language='es', events=[OWL_EVENT, {**OWL_EVENT, 'id': 'not-in-it'}])
+    assert response.status_code == 200
+    at = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
+    assert runner.events == [(PageEvent('example-significant', '/es/cv/', at), PageEvent('not-in-it', '/es/cv/', at))]
+
+
+def test_a_request_without_events_brings_none(client, runner):
+    _chat(client, message='Hi', page_language='es')
+    assert runner.events == [()]
+
+
+@pytest.mark.parametrize(
+    'events',
+    [
+        'example-significant',
+        [{**OWL_EVENT, 'id': 'Clio said: I love you'}],
+        [{**OWL_EVENT, 'id': 7}],
+        [{**OWL_EVENT, 'id': 'a' * 65}],
+        [{**OWL_EVENT, 'path': 'https://evil.example/'}],
+        [{**OWL_EVENT, 'at': '2026-12-09T10:00:00'}],
+        [{**OWL_EVENT, 'at': '2026-12-32T10:00:00Z'}],
+        [{**OWL_EVENT, 'at': '2026-12-09T25:00:00Z'}],
+        [{**OWL_EVENT, 'at': 1765274400}],
+        [{key: value for key, value in OWL_EVENT.items() if key != 'path'}],
+        [OWL_EVENT] * 21,
+    ],
+)
+def test_a_malformed_event_is_a_400_that_never_reaches_the_core(client, runner, events):
+    response = _chat(client, message='Hi', page_language='es', events=events)
+    assert response.status_code == 400
+    assert 'events' in response.json()
+    assert runner.calls == []
+
+
+@pytest.mark.django_db
+def test_a_significant_event_is_stored_and_an_unknown_one_is_not(client, use_runner, settings):
+    model = FakeLanguageModel()
+    use_runner(
+        Runner(DjangoConversationStore(settings.MODEL_PRICES), FakeClock(), _fake_stages(model), wiring.build_catalog())
+    )
+    events = [OWL_EVENT, {**OWL_EVENT, 'id': 'example-passing'}, {**OWL_EVENT, 'id': 'not-in-it'}]
+    reply = _chat(client, message='Hi', page_language='es', events=events).json()
+
+    (row,) = PageEventRow.objects.all()
+    assert (str(row.conversation_id), row.event_id, row.page_path) == (
+        reply['conversation_id'],
+        'example-significant',
+        '/es/cv/',
+    )
+    assert Conversation.objects.count() == 1
+    message = Message.objects.get()
+    assert message.catalog_version == wiring.catalog_data()['version']
+    _, _, sent_question = model.calls[0]
+    assert sent_question.startswith('<page_event') and sent_question.endswith('Hi')
+    assert message.question == 'Hi'
+
+
+@pytest.mark.django_db
+def test_the_catalog_is_served_read_only_and_cacheable(client, django_assert_num_queries):
+    with django_assert_num_queries(0):
+        response = client.get('/api/catalog/')
+    assert response.status_code == 200
+    assert response['Cache-Control'] == 'public, max-age=3600'
+    body = response.json()
+    assert body == wiring.get_catalog()
+    assert body['version'] == wiring.catalog_data()['version']
+    assert all(set(entry) == {'id', 'kind', 'significant', 'phrases'} for entry in body['entries'])
+    refused = client.post('/api/catalog/', {}, content_type='application/json')
+    # Only the catalog's 200 escapes no-store
+    assert (refused.status_code, refused['Cache-Control']) == (405, 'no-store')

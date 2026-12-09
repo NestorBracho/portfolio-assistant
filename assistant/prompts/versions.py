@@ -4,7 +4,8 @@ The template's front matter holds its manual version; the hash covers the templa
 each tool's full definition as the model receives it (name, description and input schema), so a change to any of them
 without a version bump is caught by CI against the committed record in versions.json. The log's own front matter only
 says it is not indexed (story 5.1); it never reaches the model and is not hashed. The tool descriptions live in
-`tools/`, one Markdown file per tool, under the prompt's version (AD-29).
+`tools/`, one Markdown file per tool, under the prompt's version (AD-29). From Epic 15 the hash also covers the
+page-event catalog, `catalog.json`, whose labels and phrases reach the model through the history (AD-37).
 """
 
 import hashlib
@@ -50,18 +51,27 @@ def canonical_tools(tools):
     return json.dumps(list(tools), sort_keys=True, ensure_ascii=False)
 
 
-def prompt_hash(template_text, log_text, tools=None):
-    """SHA-256 hex of the template, the log when there is one, and the tools when given, the texts with LF line
-    endings.
+def canonical_catalog(catalog):
+    """The page-event catalog as canonical JSON (AD-37): keys sorted, no ASCII escaping, entries in file order."""
+    return json.dumps(catalog, sort_keys=True, ensure_ascii=False)
+
+
+def prompt_hash(template_text, log_text, tools=None, catalog=None):
+    """SHA-256 hex of the template, the log when there is one, the tools and the catalog when given, the texts with
+    LF line endings.
 
     Each part is labelled, so a missing log (None) and an empty log hash differently. `tools` are the definitions as
     sent to the model, each a mapping of `name`, `description` and `input_schema`; None hashes as before phase 4.
+    `catalog` is the page-event catalog as `catalog.load_catalog` reads it, whose labels and phrases reach the model
+    through the history (AD-37); None hashes as before Epic 15.
     """
     data = b'template\0' + _to_lf(template_text).encode('utf-8')
     if log_text is not None:
         data += b'\0log\0' + _to_lf(log_text).encode('utf-8')
     if tools is not None:
         data += b'\0tools\0' + canonical_tools(tools).encode('utf-8')
+    if catalog is not None:
+        data += b'\0catalog\0' + canonical_catalog(catalog).encode('utf-8')
     return hashlib.sha256(data).hexdigest()
 
 
@@ -109,11 +119,13 @@ class CurrentPrompt(NamedTuple):
     template: str
 
 
-def load_current(template_path=TEMPLATE_PATH, log_path=LOG_PATH, tools=None):
+def load_current(template_path=TEMPLATE_PATH, log_path=LOG_PATH, tools=None, catalog=None):
     """Read the committed template and the log's body once, at wiring time, for the `generate` stage. `tools` are the
-    definitions the model will receive, as sent; the hash covers them."""
+    definitions the model will receive, as sent, and `catalog` the page-event catalog; the hash covers both."""
     template_text = read_text(template_path)
     if template_text is None:
         raise FileNotFoundError(f'the prompt template {template_path} does not exist')
     version, body = read_template(template_text)
-    return CurrentPrompt(version=version, hash=prompt_hash(template_text, read_log(log_path), tools), template=body)
+    return CurrentPrompt(
+        version=version, hash=prompt_hash(template_text, read_log(log_path), tools, catalog), template=body
+    )

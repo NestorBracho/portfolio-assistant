@@ -242,10 +242,18 @@ def test_nginx_listens_only_on_443_and_rejects_unknown_hostnames():
     assert [directive for _, directive in _named('server_name')] == ['server_name clio.nestorbracho.com']
 
 
-def test_nginx_sends_exactly_one_no_store_on_every_response():
+def test_nginx_sends_exactly_one_no_store_on_every_response_but_the_catalogs_200():
     assert _named('proxy_hide_header') == [(1, 'proxy_hide_header Cache-Control')]
     # Only at server level: an add_header inside a location would drop the server's
-    assert _named('add_header') == [(1, 'add_header Cache-Control "no-store" always')]
+    assert _named('add_header') == [(1, 'add_header Cache-Control $api_cache_control always')]
+    # no-store by default; only the page-event catalog's 200 is cacheable (story 15.2), never its errors
+    directives = _nginx_directives()
+    start = directives.index((0, 'map "$uri $status" $api_cache_control'))
+    assert directives[start + 1 : start + 3] == [
+        (1, 'default "no-store"'),
+        (1, '"/api/catalog/ 200" "public, max-age=3600"'),
+    ]
+    assert len([directive for directive in directives if directive[1].startswith('map ')]) == 1
 
 
 def test_nginx_refuses_bodies_over_64_kb():

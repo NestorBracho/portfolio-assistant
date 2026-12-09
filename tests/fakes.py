@@ -55,6 +55,7 @@ class StoredMessage:
     question: str
     answer: str | None
     reason: Reason
+    at: datetime | None = None
 
 
 class SaveFailedError(Exception):
@@ -73,6 +74,9 @@ class FakeConversationStore:
         self.recent_exchanges_calls = []
         self.spends = []
         self.spend_eur_calls = []
+        # (conversation id, PageEvent) in the order saved
+        self.events = []
+        self.fail_on_events = False
 
     def add_conversation(self):
         conversation_id = uuid.uuid4()
@@ -83,8 +87,8 @@ class FakeConversationStore:
         """A message's cost in euros, already priced, created at `created_at`."""
         self.spends.append((created_at, Decimal(cost_eur)))
 
-    def add_message(self, conversation_id, question, answer, reason=Reason.ANSWERED):
-        self.messages.append(StoredMessage(conversation_id, question, answer, reason))
+    def add_message(self, conversation_id, question, answer, reason=Reason.ANSWERED, at=None):
+        self.messages.append(StoredMessage(conversation_id, question, answer, reason, at))
 
     def open(self, conversation_id):
         self.open_calls.append(conversation_id)
@@ -95,7 +99,7 @@ class FakeConversationStore:
     def recent_exchanges(self, conversation_id, limit):
         self.recent_exchanges_calls.append((conversation_id, limit))
         exchanges = [
-            Exchange(question=message.question, answer=message.answer)
+            Exchange(question=message.question, answer=message.answer, at=message.at)
             for message in self.messages
             if message.conversation_id == conversation_id
             and message.reason is Reason.ANSWERED
@@ -108,7 +112,23 @@ class FakeConversationStore:
         if self.fail_on_save:
             raise SaveFailedError('the database is down')
         self.saved.append(record)
-        self.add_message(record.turn.conversation_id, record.turn.question, record.answer, record.reason)
+        turn = record.turn
+        self.add_message(turn.conversation_id, turn.question, record.answer, record.reason, turn.started_at)
+
+    def save_events(self, conversation_id, events):
+        if self.fail_on_events:
+            raise SaveFailedError('the database is down')
+        for event in events:
+            if (conversation_id, event) not in self.events:
+                self.events.append((conversation_id, event))
+
+    def recent_events(self, conversation_id, limit):
+        if self.fail_on_events:
+            raise SaveFailedError('the database is down')
+        kept = sorted(
+            (event for owner, event in self.events if owner == conversation_id and event.path), key=lambda e: e.at
+        )
+        return tuple(kept[-limit:]) if limit > 0 else ()
 
     def spend_eur(self, start, end):
         self.spend_eur_calls.append((start, end))

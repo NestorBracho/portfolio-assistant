@@ -2,12 +2,20 @@
 
 import re
 
+from django.utils.dateparse import parse_datetime
 from rest_framework import serializers
+
+from assistant.core.catalog import ID_PATTERN
 
 MAX_MESSAGE_LENGTH = 1000
 PAGE_LANGUAGES = ('es', 'en')
 MAX_PAGE_PATH_LENGTH = 200
 MAX_PAGE_TITLE_LENGTH = 120
+# Page events per request (AD-37): the widget buffers them between messages; more is a malformed request
+MAX_EVENTS = 20
+# A catalog id's shape: a lowercase slug of at most 64 characters. A well-formed id the catalog does not know reaches
+# the runner, which drops it; anything else is refused here
+EVENT_ID = ID_PATTERN
 # A site-relative path under one of the site's languages: lowercase slug segments only, so no host, query, fragment,
 # dot segment or encoded character
 PAGE_PATH = re.compile(r'/(es|en)(/[a-z0-9-]+)*/?')
@@ -51,6 +59,37 @@ def _page_path(value):
         raise serializers.ValidationError('Enter a site-relative path such as /en/cases/wms/.')
 
 
+def _event_id(value):
+    if EVENT_ID.fullmatch(value) is None:
+        raise serializers.ValidationError('Enter a catalog id: a lowercase slug of at most 64 characters.')
+
+
+class StrictDateTimeField(serializers.DateTimeField):
+    """A time sent as ISO 8601 text, with its offset. DRF's own field also takes a number or a naive time."""
+
+    default_error_messages = {'offset': 'Enter a time with its offset, such as 2026-12-09T10:00:00Z.'}
+
+    def to_internal_value(self, value):
+        if not isinstance(value, str):
+            self.fail('invalid', format='ISO 8601')
+        try:
+            parsed = parse_datetime(value)
+        except ValueError:
+            # Well formed but impossible, such as the 32nd of a month
+            self.fail('invalid', format='ISO 8601')
+        if parsed is not None and (parsed.tzinfo is None or parsed.utcoffset() is None):
+            self.fail('offset')
+        return super().to_internal_value(value)
+
+
+class PageEventSerializer(serializers.Serializer):
+    """One page event (FR62, AD-37): a catalog id, the page it happened on and when. Never text."""
+
+    id = StrictCharField(trim_whitespace=False, validators=[_event_id])
+    path = StrictCharField(trim_whitespace=False, max_length=MAX_PAGE_PATH_LENGTH, validators=[_page_path])
+    at = StrictDateTimeField()
+
+
 class ChatRequestSerializer(serializers.Serializer):
     # Trimmed, then 1 to 1,000 characters. DRF's CharField also refuses NUL, which PostgreSQL cannot store
     message = serializers.CharField(max_length=MAX_MESSAGE_LENGTH)
@@ -73,6 +112,9 @@ class ChatRequestSerializer(serializers.Serializer):
     page_title = SingleLineField(
         required=False, allow_null=True, allow_blank=True, default=None, max_length=MAX_PAGE_TITLE_LENGTH
     )
+
+    # Epic 15 (AD-37): the page events since the last request, as catalog ids; absent means none
+    events = serializers.ListField(child=PageEventSerializer(), required=False, default=list, max_length=MAX_EVENTS)
 
     def validate_page_path(self, value):
         return value or None

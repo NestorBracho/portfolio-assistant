@@ -1,4 +1,4 @@
-"""The HTTP adapter: POST /api/chat/ and GET /healthz (FR1, FR9, AD-4, AD-5, AD-6)."""
+"""The HTTP adapter: POST /api/chat/, GET /api/catalog/ and GET /healthz (FR1, FR9, FR61, AD-4, AD-5, AD-6, AD-37)."""
 
 import logging
 
@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 from assistant.api.serializers import PAGE_LANGUAGES, ChatRequestSerializer, StringUUIDField
 from assistant.api.throttling import ChatRateThrottle, client_key
 from assistant.core.messages import FALLBACK_LANGUAGE, message_for
+from assistant.core.ports import PageEvent
 from assistant.core.turn import Reason
 
 logger = logging.getLogger(__name__)
@@ -91,6 +92,8 @@ class ChatView(_PublicView):
                 # The throttle's keyed hash of the IP, for the lead limits; the turn holds it, no record stores it
                 # (AD-33)
                 visitor_key=client_key(request),
+                # Catalog ids the serializer shaped, never text: the runner drops those the catalog does not know
+                events=tuple(PageEvent(id=event['id'], path=event['path'], at=event['at']) for event in data['events']),
             )
         except Exception as error:
             # The runner records the turn with reason `error` if it got as far as building one (AD-5).
@@ -137,6 +140,26 @@ def _valid_conversation_id(value):
         return _id_or_none(StringUUIDField().run_validation(value))
     except ValidationError:
         return None
+
+
+# The widget may keep the catalog an hour; a new catalog version reaches it within that
+CATALOG_MAX_AGE_SECONDS = 3600
+
+
+class CatalogView(_PublicView):
+    """The page-event catalog, read-only and cacheable (FR61, AD-37): its version and each entry's id, kind,
+    significance and phrases. `get_catalog` returns it as wired in `config`. No visitor data, no model, no database,
+    and no throttle: it is the same public text for everyone."""
+
+    get_catalog = None
+    throttle_classes = ()
+
+    def get(self, request):
+        response = Response(self.get_catalog())
+        # The one response NoStoreMiddleware lets through cacheable; nginx does the same for this path's 200s
+        response['Cache-Control'] = f'public, max-age={CATALOG_MAX_AGE_SECONDS}'
+        response.public_cache = True
+        return response
 
 
 class HealthView(_PublicView):

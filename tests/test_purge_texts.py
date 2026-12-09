@@ -21,7 +21,7 @@ from assistant.api.json_log import JsonFormatter
 from assistant.core.runner import Runner
 from assistant.core.turn import Continue
 from assistant.persistence.management.commands.purge_texts import RETENTION_DAYS
-from assistant.persistence.models import Conversation, Lead, Message
+from assistant.persistence.models import Conversation, Lead, Message, PageEvent
 from tests.fakes import FakeClock
 
 pytestmark = pytest.mark.django_db
@@ -198,6 +198,7 @@ def test_it_logs_one_json_line_with_the_count_and_cutoff_and_no_text_or_id(froze
         'event': 'texts_purged',
         'emptied': 2,
         'leads_emptied': 0,
+        'events_emptied': 0,
         'cutoff': '2026-09-01T02:45:00Z',
     }
     for secret in (QUESTION, ANSWER, 'visitor@example.com', '203.0.113.7', str(conversation.id), str(old.id)):
@@ -281,8 +282,8 @@ def test_it_makes_one_update_per_table_in_one_transaction(frozen, django_assert_
     message(conversation, NOW - timedelta(days=1))
     lead(conversation, NOW - timedelta(days=91))
 
-    # The savepoint, the two updates and its release: the test's own transaction wraps the command's
-    with django_assert_num_queries(4):
+    # The savepoint, the three updates and its release: the test's own transaction wraps the command's
+    with django_assert_num_queries(5):
         purge()
 
 
@@ -349,3 +350,37 @@ def test_a_second_run_empties_no_lead_again(frozen, caplog):
         purge()
     (record,) = _purge_records(caplog)
     assert record.leads_emptied == 0
+
+
+def test_an_old_page_event_loses_its_page_and_keeps_its_row(frozen, caplog):
+    # AD-9 amended (story 15.2): the purge empties stored page events with the texts it already empties
+    conversation = Conversation.objects.create()
+    old = PageEvent.objects.create(
+        conversation=conversation, event_id='owl-cv', page_path='/es/cv/', occurred_at=NOW - timedelta(days=91)
+    )
+    recent = PageEvent.objects.create(
+        conversation=conversation, event_id='owl-cv', page_path='/es/cv/', occurred_at=NOW - timedelta(days=89)
+    )
+
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        purge()
+
+    old.refresh_from_db()
+    recent.refresh_from_db()
+    assert (old.event_id, old.page_path, old.occurred_at) == ('owl-cv', '', NOW - timedelta(days=91))
+    assert recent.page_path == '/es/cv/'
+    (record,) = _purge_records(caplog)
+    assert record.events_emptied == 1
+
+
+def test_a_second_run_empties_no_page_event_again(frozen, caplog):
+    conversation = Conversation.objects.create()
+    PageEvent.objects.create(
+        conversation=conversation, event_id='owl-cv', page_path='/es/cv/', occurred_at=NOW - timedelta(days=91)
+    )
+    purge()
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        purge()
+    (record,) = _purge_records(caplog)
+    assert record.events_emptied == 0

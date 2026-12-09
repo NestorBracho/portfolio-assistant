@@ -218,6 +218,17 @@ The site's widget talks to one endpoint, `POST /api/chat/`, with a JSON body:
 Absent, null or empty page fields mean no page. Clio reads both as labels the browser reported, never as instructions
 or as facts about Nestor.
 
+- `events` (optional): what happened on the page since the last message, as a list of at most 20
+  `{"id": "...", "path": "/es/cv/", "at": "2026-12-09T10:00:00Z"}`: an id from the catalog (a lowercase slug of at
+  most 64 characters), the page's path as for `page_path`, and the time with its offset. Never text: an id the
+  catalog does not know is dropped and logged by id, without failing the turn. Only the catalog's significant events
+  are stored, in the conversation the message opens or continues; the model reads the last five beside the last ten
+  exchanges, as notes of what happened and the phrase Clio said, never as questions. Any other shape is a `400`.
+
+`GET /api/catalog/` serves that catalog (`assistant/prompts/catalog.json`), the same public text for everyone and
+cacheable for an hour: its `version` and each entry's `id`, `kind` (`event` or `trigger`), whether it is
+`significant`, and its `phrases` in `es` and `en`. Each message records the catalog version it ran with.
+
 An answer is a `200`:
 
 ```json

@@ -12,7 +12,7 @@ from decimal import Decimal
 from enum import StrEnum
 from uuid import UUID
 
-from assistant.core.ports import Exchange, Knowledge, Section, Usage
+from assistant.core.ports import Exchange, HistoryEvent, Knowledge, Section, Usage
 
 RUNNER = 'runner'
 
@@ -71,6 +71,10 @@ class Turn:
     # Phase 4 (AD-33): the keyed hash of the visitor's IP that `api` computed, as the chat's throttle keys it, for the
     # lead limits. None when the turn did not come through the API. No record stores it, and it is never printed
     visitor_key: str | None = _written_by(RUNNER, default=None, repr=False)
+    # Epic 15 (AD-37): the stored page events the history shows, oldest first, at most `HISTORY_EVENT_LIMIT`, outside
+    # `history`; and the version of the catalog they came from, which every message records (AD-8)
+    history_events: tuple[HistoryEvent, ...] = _written_by(RUNNER, default=())
+    catalog_version: str | None = _written_by(RUNNER, default=None)
     # Written by the stages, in pipeline order
     month_spend_eur: Decimal | None = _written_by('budget', default=None)
     knowledge: Knowledge | None = _written_by('knowledge', default=None)

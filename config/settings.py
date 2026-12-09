@@ -412,9 +412,9 @@ STATIC_ROOT = BASE_DIR / 'staticfiles'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # Origins whose pages may call the API (ADR 5). Empty by default: no other origin is allowed. Only what the
-# widget needs, without credentials
+# widget needs, without credentials: POST for the chat, GET for the page-event catalog (story 15.2)
 CORS_ALLOWED_ORIGINS = [origin.strip() for origin in env.list('CORS_ALLOWED_ORIGINS', default=[]) if origin.strip()]
-CORS_ALLOW_METHODS = ('OPTIONS', 'POST')
+CORS_ALLOW_METHODS = ('GET', 'OPTIONS', 'POST')
 CORS_ALLOW_HEADERS = ('accept', 'content-type')
 # So the widget can read how long a rate-limited visitor has to wait (FR9)
 CORS_EXPOSE_HEADERS = ('retry-after',)

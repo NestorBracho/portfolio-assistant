@@ -4,7 +4,8 @@ One store per case: it knows one conversation, already holding the case's histor
 loads that history the way it loads a visitor's (AD-16). It reports a month's spend of zero, so the budget stage lets
 a case through as long as `ANTHROPIC_MONTHLY_BUDGET_EUR` is above zero; the kill switch, too, must be on
 (`ASSISTANT_ENABLED`). The offline tier needs both, and production's defaults have both. It keeps every `TurnRecord`
-in memory: nothing reaches a database. Pure Python: no Django.
+in memory: nothing reaches a database. A case brings no page events, so the store keeps none (AD-37). Pure Python: no
+Django.
 """
 
 import uuid
@@ -13,7 +14,7 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from assistant.core.ports import Exchange, TurnRecord
+from assistant.core.ports import Exchange, PageEvent, TurnRecord
 
 
 class CaseStore:
@@ -37,6 +38,12 @@ class CaseStore:
         if conversation_id != self.conversation_id or limit < 1:
             return ()
         return self._history[-limit:]
+
+    def save_events(self, conversation_id: UUID, events: tuple[PageEvent, ...]) -> None:
+        pass
+
+    def recent_events(self, conversation_id: UUID, limit: int) -> tuple[PageEvent, ...]:
+        return ()
 
     def save(self, record: TurnRecord) -> None:
         self.records.append(record)

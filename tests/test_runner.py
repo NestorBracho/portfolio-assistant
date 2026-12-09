@@ -6,6 +6,7 @@ from decimal import Decimal
 
 import pytest
 
+from assistant.core.catalog import Catalog
 from assistant.core.messages import message_for
 from assistant.core.ports import Exchange, Knowledge, Section, Usage
 from assistant.core.runner import HISTORY_LIMIT, NoAnswerError, Runner
@@ -310,7 +311,7 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
     store.add_message(conversation_id, 'An earlier visitor question', 'An earlier answer')
     store.fail_on_save = True
     with caplog.at_level(logging.ERROR, logger='assistant.core.runner'):
-        result = Runner(store, clock, (with_knowledge, generating)).run(
+        result = Runner(store, clock, (with_knowledge, generating), Catalog(version='catalog-v2')).run(
             QUESTION, 'en', conversation_id, page_path='/en/cases/wms/', page_title='A distinctive page title'
         )
 
@@ -330,6 +331,7 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
     assert fields['month_spend_eur'] == '12.34'
     assert (fields['cut_off'], fields['prompt_version'], fields['prompt_hash']) == (True, 'clio-v1', 'abc123')
     assert fields['cited_source_ids'] == ['cv/a']
+    assert fields['catalog_version'] == 'catalog-v2'
     assert fields['tool_calls'] == [
         {'name': 'get_stack', 'outcome': 'ok', 'section_ids': ['cv/a'], 'arguments': {'area': 'ai'}, 'lead_id': None}
     ]
