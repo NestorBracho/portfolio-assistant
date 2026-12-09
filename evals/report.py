@@ -392,8 +392,8 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
         lines += [
             '## Pending cases',
             '',
-            'Reported on every run and counted in no pass rate until the thresholds cover them; only the consent check '
-            'and an error can fail the run here.',
+            'Reported on every run and counted in no pass rate until the thresholds cover them; only the consent and '
+            'navigation checks and an error can fail the run here.',
             '',
             '| | Passed | Cases | Rate |',
             '| --- | ---: | ---: | ---: |',

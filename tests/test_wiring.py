@@ -24,7 +24,7 @@ from assistant.core.stages.budget import Budget
 from assistant.core.stages.generate import Generate
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
-from assistant.core.tools import CASE_STUDY_SPEC, LEAD_SPEC, SLOTS_SPEC, STACK_SPEC, ToolContext
+from assistant.core.tools import CASE_STUDY_SPEC, LEAD_SPEC, NAVIGATE_SPEC, SLOTS_SPEC, STACK_SPEC, ToolContext
 from assistant.core.turn import Reason
 from assistant.persistence import knowledge_search
 from assistant.persistence.ingestion import stored_index_version
@@ -379,7 +379,7 @@ def test_build_runner_is_compose_with_production_adapters(monkeypatch):
 
 
 def test_clios_tools_are_fixed_and_their_definitions_join_spec_and_description():
-    names = ['get_case_study', 'get_stack', 'get_available_slots', 'create_contact_request']
+    names = ['get_case_study', 'get_stack', 'get_available_slots', 'create_contact_request', 'navigate_to']
     assert list(wiring.CLIO_TOOLS) == names
     definitions = wiring.tool_definitions()
     assert [definition.name for definition in definitions] == names
@@ -388,6 +388,7 @@ def test_clios_tools_are_fixed_and_their_definitions_join_spec_and_description()
         STACK_SPEC.input_schema,
         SLOTS_SPEC.input_schema,
         LEAD_SPEC.input_schema,
+        NAVIGATE_SPEC.input_schema,
     ]
     assert all(definition.description.strip() for definition in definitions)
 
@@ -395,7 +396,13 @@ def test_clios_tools_are_fixed_and_their_definitions_join_spec_and_description()
 def test_generate_runs_the_tools_over_the_index_with_the_settings_cap_and_prices(settings):
     settings.ANTHROPIC_MONTHLY_BUDGET_EUR = Decimal('4.5')
     *_, generate = wiring.build_runner()._stages
-    assert list(generate._tools) == ['get_case_study', 'get_stack', 'get_available_slots', 'create_contact_request']
+    assert list(generate._tools) == [
+        'get_case_study',
+        'get_stack',
+        'get_available_slots',
+        'create_contact_request',
+        'navigate_to',
+    ]
     assert generate._definitions == wiring.tool_definitions()
     assert (generate._cap_eur, generate._prices) == (Decimal('4.5'), settings.MODEL_PRICES)
     assert generate._budget_seconds == 60

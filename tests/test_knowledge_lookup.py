@@ -104,6 +104,12 @@ def test_the_adapter_implements_the_port_and_builds_without_the_database(django_
     assert isinstance(lookup, KnowledgeLookup)
 
 
+def test_the_pages_are_every_distinct_indexed_url_sorted():
+    sync([*CHUNKS, make_chunk('a/portal/es-2', 'es', case='portal', url='/es/cases/portal/')], FakeEmbeddings(), MODEL)
+
+    assert PgvectorLookup().page_urls() == ('/en/cases/portal/', '/es/cases/portal/')
+
+
 def test_a_case_in_one_language_returns_that_languages_sections():
     sync(CHUNKS, FakeEmbeddings(), MODEL)
 

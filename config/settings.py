@@ -258,6 +258,17 @@ BLOG_FEED_URL_ES = env.str('BLOG_FEED_URL_ES', default='https://nestorbracho.com
 BLOG_FEED_URL_EN = env.str('BLOG_FEED_URL_EN', default='https://nestorbracho.com/en/feed.xml').strip()
 BLOG_FEED_TIMEOUT_SECONDS = _positive_int('BLOG_FEED_TIMEOUT_SECONDS', '5')
 
+# The site's sections `navigate_to` may take a visitor to beside the indexed sections' pages (FR74, AD-41): site
+# paths separated by commas, `{lang}` standing for each language. A path of the wrong shape stops startup
+NAVIGATION_FIXED_PATHS = tuple(
+    path.strip()
+    for path in env.str(
+        'NAVIGATION_FIXED_PATHS',
+        default='/{lang}/,/{lang}/cases/,/{lang}/how-i-work/,/{lang}/about/,/{lang}/cv/,/{lang}/blog/,/{lang}/contact/',
+    ).split(',')
+    if path.strip()
+)
+
 # The booking calendar (FR43, AD-32), read through Google's Calendar MCP server with a free/busy-only grant. The
 # endpoints, the OAuth client, its refresh token and the calendar's id live only in the instance's .env, never in CI:
 # with any of them empty, `get_available_slots` returns the booking page alone. docs/runbook-calendar.md says how

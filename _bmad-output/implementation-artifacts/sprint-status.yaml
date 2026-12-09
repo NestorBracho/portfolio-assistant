@@ -308,6 +308,6 @@ development_status:
   15-5-clio-s-image-and-the-error-pages: review # built in blogweb, branch claude/clio-sprite-error-pages-590013, no PR yet
   15-6-the-owls-on-the-site: review # backend PR here (trigger turns, owl phrases, clio-v16); the owls in blogweb follow
   15-7-clio-remembers-with-consent: backlog
-  15-8-clio-takes-the-visitor-to-other-pages: backlog
+  15-8-clio-takes-the-visitor-to-other-pages: in-progress # backend PR here (navigate_to, clio-v18); blogweb half waits for 15.6's owls
   15-9-epic-15-closes-measured: backlog
   epic-15-retrospective: optional

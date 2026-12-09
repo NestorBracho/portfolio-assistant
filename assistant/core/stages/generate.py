@@ -12,8 +12,11 @@ plus the turn's own cost so far is checked against the cap (AD-7). A call that a
 call that asks for tools has each one validated and run through the core's tools (AD-29), and the next call sees the
 calls and their results. The turn ends with `tool_limit` when the last allowed call still asks for a tool, when a
 call stopped at `max_tokens` asked for tools (they never run), and when the final text is blank after tool steps.
-Each call's `Usage` joins `turn.usages`, and only the last call's text can become the answer. A later call that
-raises is re-raised as `StageFailed` carrying the turn with the calls already billed, so the runner records them.
+Each call's `Usage` joins `turn.usages`, and only the last call's text can become the answer. The page the last
+`navigate_to` call takes the visitor to (none when that call was refused or failed) is written to the turn only when
+it ends answered (AD-41).
+A later call that raises is re-raised as `StageFailed` carrying the turn with the calls already billed, so the runner
+records them.
 """
 
 import time
@@ -29,7 +32,7 @@ from assistant.core.messages import message_for
 from assistant.core.page_events import render_trigger, with_page_events
 from assistant.core.ports import Clock, LanguageModel, Section, ToolDefinition, ToolStep, Usage
 from assistant.core.pricing import Prices, UnknownModelError, ceiling_cost_eur, cost_eur
-from assistant.core.tools import Tool, ToolContext, execute
+from assistant.core.tools import NAVIGATE_TO, Tool, ToolContext, execute
 from assistant.core.turn import Continue, Reason, Reply, StageFailed, Turn
 
 CUT_OFF_STOP_REASON = 'max_tokens'
@@ -133,6 +136,7 @@ class Generate:
         steps: tuple[ToolStep, ...] = ()
         records = []
         returned: list[Section] = []
+        navigation = None
         cut_off = False
 
         def written() -> Turn:
@@ -181,7 +185,7 @@ class Generate:
                 if steps and not completion.text.strip():
                     # The tools ran but no answer came back
                     return reply(Reason.TOOL_LIMIT)
-                return Continue(self._answered(written, turn, completion.text))
+                return Continue(self._answered(written, turn, completion.text, navigation))
             if number == MAX_MODEL_CALLS:
                 return reply(Reason.TOOL_LIMIT)
             outputs = []
@@ -191,11 +195,21 @@ class Generate:
                 outputs.append(executed.output)
                 records.append(executed.record)
                 returned.extend(executed.sections)
+                if use.name == NAVIGATE_TO:
+                    # The last call decides: a refused one after an accepted one leaves the visitor where they are,
+                    # as its error tells the model
+                    navigation = executed.navigation
             steps = (*steps, ToolStep(text=completion.text, uses=completion.tool_uses, outputs=tuple(outputs)))
         raise AssertionError('the tool loop ends within its calls')  # pragma: no cover
 
-    def _answered(self, written: Callable[..., Turn], turn: Turn, text: str) -> Turn:
+    def _answered(self, written: Callable[..., Turn], turn: Turn, text: str, navigation: str | None) -> Turn:
         answer, cited = citations.split(text)
         draft = written()
         retrieved = () if turn.knowledge is None else turn.knowledge.sections
-        return replace(draft, answer=answer, cited_source_ids=citations.cite(cited, (*retrieved, *draft.tool_sections)))
+        return replace(
+            draft,
+            answer=answer,
+            cited_source_ids=citations.cite(cited, (*retrieved, *draft.tool_sections)),
+            # Only an answer takes the visitor anywhere: a static reply after a navigation leaves them where they are
+            navigation=navigation,
+        )

@@ -50,6 +50,8 @@ class TurnResult:
     # The sections the answer cites, retrieved or returned by a tool, in cited order; empty for a static reply
     # (story 6.5, AD-20)
     sources: tuple[Section, ...] = ()
+    # Epic 15 (AD-41): the site path the answer takes the visitor to; None for a static reply or when none
+    navigation: str | None = None
 
 
 class Runner:
@@ -112,13 +114,14 @@ class Runner:
                     raise TypeError(f'A stage must return Continue or Reply, not {type(outcome).__name__}')
                 turn = outcome.turn
                 if isinstance(outcome, Reply):
-                    answer, reason, sources = outcome.answer, outcome.reason, ()
+                    answer, reason, sources, navigation = outcome.answer, outcome.reason, (), None
                     break
             else:
                 if turn.answer is None or not turn.answer.strip():
                     raise NoAnswerError('The stages ran out without an answer')
                 answer, reason = turn.answer, Reason.ANSWERED
                 sources = _sources(turn)
+                navigation = turn.navigation
         except StageFailed as failed:
             # The stage's own turn holds calls it billed before failing; callers see the original exception
             cause = failed.__cause__ if failed.__cause__ is not None else failed
@@ -130,7 +133,9 @@ class Runner:
             raise
 
         self._record(turn, reason, answer, None)
-        return TurnResult(conversation_id=opened_id, answer=answer, reason=reason, sources=sources)
+        return TurnResult(
+            conversation_id=opened_id, answer=answer, reason=reason, sources=sources, navigation=navigation
+        )
 
     def _history(self, conversation_id):
         """The last exchanges, an earlier trigger turn shown by its note; one the catalog no longer knows left out."""

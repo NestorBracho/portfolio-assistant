@@ -133,6 +133,7 @@ def test_a_first_message_gets_an_answer_and_a_conversation_id(client, runner):
         'answer': 'An answer.',
         'reason': 'answered',
         'sources': [],
+        'navigation': None,
     }
     assert runner.calls == [('Who is Nestor?', 'es', None)]
 
@@ -444,7 +445,8 @@ def test_switched_off_the_api_answers_the_static_text_and_records_it_without_cos
     response = _chat(client, message='Who is Nestor?', page_language=language)
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {'conversation_id', 'answer', 'reason', 'sources'}
+    assert set(body) == {'conversation_id', 'answer', 'reason', 'sources', 'navigation'}
+    assert body['navigation'] is None
     assert body['reason'] == 'disabled'
     assert body['sources'] == []
     assert body['answer'] == message_for(Reason.DISABLED, language)

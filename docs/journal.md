@@ -582,6 +582,23 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 - **"¿Sí?" is a question.** The first scripted answer for the owl case opened with the owl's own "¿Sí?" and failed
   `max_questions: 1` offline, before any live run. The line of her own and the closing invitation both want a
   question mark, so the live run will tell whether the trigger cases can keep that check. Source: story 15.6.
+- **The server cannot know the answer's language when the tool runs.** AD-41 asks that a navigation path be valid
+  "in the language of the answer", but `navigate_to` runs before the answer exists, and nothing detects a language
+  in the core. The tool takes `language` beside `path`, as the read-only tools already do, and the server checks the
+  path against that language's pages; whether the declared language is the question's is the evaluations' to check
+  (an English question on a Spanish page must go to `/en/...`). Source: story 15.8's backend PR.
+- **The set of real pages is two sources, and one of them is absolute.** Sections of `knowledge/` carry site paths
+  (`/es/cv/`), but blog posts carry their full link. Only an `https` link on the site's own host (the blog feeds'
+  host) counts, as its path; a knowledge file that linked somewhere else could otherwise have made `/es/...` on
+  another site look like a page here. The index is read on every call, so a post published after startup is a valid
+  destination at once. Source: story 15.8.
+- **A navigation nobody asked for is the consent check again.** The rule that an unasked navigation fails a run from
+  the first one mirrors the lead's consent check: a case says `navigation: true` when its visitor asked or said yes,
+  and any other case whose turn calls `navigate_to`, whatever the call's outcome, fails the run, pending or not. The
+  two checks now share one code path and one kind of breach. Source: story 15.8, FR75.
+- **Only an answer moves the visitor.** A turn that calls `navigate_to` and then ends in a fixed text (`tool_limit`,
+  the budget) leaves `navigation` null: moving someone to a page under a "something went wrong" line would be worse
+  than staying. Source: story 15.8.
 
 ## Open questions for the post
 
