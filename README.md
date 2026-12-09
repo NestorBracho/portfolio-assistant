@@ -26,8 +26,8 @@ before and after.
 | What is being built and why      | [`docs/brief.md`](docs/brief.md): goals, constraints, phases (in Spanish)       |
 | How it is built                  | [`docs/architecture.md`](docs/architecture.md): the architecture explained, and the [spine](docs/architecture-spine.md) with its binding rules |
 | Why it is built this way         | [`docs/adr/`](docs/adr): architecture decision records                          |
-| What each phase delivers         | The PRDs for [phase 1](docs/prd-phase-1.md), [phase 2](docs/prd-phase-2.md), [phase 3](docs/prd-phase-3.md) and [phase 4](docs/prd-phase-4.md) |
-| How each phase is broken down    | The epics and stories for [phase 1](docs/epics-phase-1.md), [phase 2](docs/epics-phase-2.md), [phase 3](docs/epics-phase-3.md) and [phase 4](docs/epics-phase-4.md) |
+| What each phase delivers         | The PRDs for [phase 1](docs/prd-phase-1.md), [phase 2](docs/prd-phase-2.md), [phase 3](docs/prd-phase-3.md), [phase 4](docs/prd-phase-4.md) and [Clio's character](docs/prd-clio-character.md), an epic between phases 4 and 5 |
+| How each phase is broken down    | The epics and stories for [phase 1](docs/epics-phase-1.md), [phase 2](docs/epics-phase-2.md), [phase 3](docs/epics-phase-3.md), [phase 4](docs/epics-phase-4.md) and [Clio's character](docs/epics-clio-character.md) |
 | How phase 1 is measured          | [`docs/baseline-phase-1.md`](docs/baseline-phase-1.md): an offline run of phase 1 and phase 2 on one question set, since phase 1 was never deployed |
 | How the evaluations are doing    | [`docs/results-phase-3.md`](docs/results-phase-3.md): the judge's agreement with me, the baseline and its thresholds, and a regression the gate blocked |
 | What phase 2 changed             | [`docs/results-phase-2.md`](docs/results-phase-2.md): the offline before and after, the bad answers judged again, and a template for phase 2's first production range, not recorded yet |
@@ -126,6 +126,7 @@ Each phase is done only when it meets its definition of done and its metrics are
 | 2 | RAG                          | Knowledge base ingestion into pgvector, retrieval and cited sources          | done: in production since 2026-12-03, [measured offline](docs/results-phase-2.md); its first production range is not recorded yet |
 | 3 | Evaluations                  | A suite of evaluation cases in CI that blocks regressions                    | done: a required check on `main`, [measured](docs/results-phase-3.md); see [Evaluations](#evaluations) |
 | 4 | Tools and access control     | `get_case_study`, `get_stack`, free slots from the calendar, `create_contact_request`, a public MCP server, an admin for leads | in progress: in production since 2026-12-09 with the tools, their evaluation cases, the [MCP server](#mcp-server), the calendar slots, contact requests and the leads admin; the tools' baseline and the production proofs (story 14.1) are next |
+| – | Clio's character (Epic 15)   | A new voice, a presence on the site (tab, theme, owls, error pages), memory between visits with consent, navigation on request | planned: after story 14.1, before phase 5 |
 | 5 | Guardrails                   | Prompt injection and off-topic detection, checks on confidential data        | planned     |
 | 6 | Cache and router             | Redis cache and a cheap/strong model router                                  | planned     |
 | 7 | Observability                | Langfuse traces, evaluation scores over time, user feedback and alerts       | planned     |
