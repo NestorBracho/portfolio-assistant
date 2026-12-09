@@ -22,6 +22,7 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 | 2 Dec          | The blog's posts indexed from its RSS feeds; the citation marker stops leaking         |
 | 2 Dec          | Both phases run offline on 31 questions and the phase 2 results recorded; phase 3 starts (story 8.1) |
 | 3 Dec          | The judge decides the criteria no rule can check (story 9.1)                           |
+| 9 Dec          | Phase 4 in production: tools, the public MCP server, calendar slots and leads           |
 
 ## Before the code: the decisions first
 
@@ -470,6 +471,49 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   it for the question and answer. Tool use is read from `tool_calls`, which already keeps no lead's details (AD-34),
   and the report prints only names and outcomes, not the slugs, areas or section ids the read-only tools recorded.
   Source: story 13.2, NFR16.
+- **The runbook met a free Google account, and the account won twice.** The runbook asked for a calendar dedicated to
+  bookings, but a personal account can put an appointment schedule on its primary calendar only; secondary calendars
+  need a paid plan. The primary one turned out better: the free/busy grant still returns no titles or guests, and Clio
+  and the booking page now read the same calendar, so the gap the runbook warned about (a time Clio offers that the
+  page hides) is gone. Then the consent screen answered 403 `access_denied` while the app was in Testing with no test
+  user; publishing it needed the Branding page filled (home page, privacy notice, authorised domain), and spared the
+  seven-day expiry of a Testing refresh token as well. Source: the production setup of story 12.2,
+  [runbook-calendar.md](runbook-calendar.md).
+- **Phase 4 shipped behind the privacy notice, not beside it.** On 9 December production was still on phase 3's
+  image, so the first calendar check failed on a command the image did not have. Deploying only up to 12.2 would have
+  left the leads out; the cheaper fix was the one NFR16 asked for anyway: the site's privacy policy now says what Clio
+  can pass on, on what basis, for how long, and names the services the page had left out (AWS, Voyage AI, Google).
+  Once it was live, the whole of `main` went out in one manual deploy, migrations included. Source: blogweb#98, deploy
+  runs 48296079501 and 48318481397.
+- **Two keys expired on the same day, and both looked like something else.** Clio answered "can't answer right now"
+  and CI's live check failed all 49 cases with 113 breaches. The log said only `AuthenticationError`, which is all it
+  should say, and that was enough: production and CI had been sharing one Anthropic key from the default workspace,
+  with a one-week expiry. The evaluation workspace the runbook asked for existed but held no key and no spend limit.
+  Now CI's key lives there under its 10 USD limit, production has its own, and a key's expiry date goes in the
+  calendar like any other outage. Source: the live-evals run of PR 80, the Console's keys page.
+- **A refusal has more than one shape, and the first fix guessed it.** `check_calendar --try-write` passes only when
+  Google refuses the write, and Google did refuse it with a 403, yet the command called the run inconclusive. The
+  first fix looked for an HTTP error inside the exception group; the deployed command still failed, because the 403
+  arrives as an MCP error inside two nested groups. A two-line diagnostic on the instance showed the real shape, and
+  the second fix looks for both. The lesson is old and still cost one deploy: print the exception before writing the
+  handler. Source: PRs 81 and 82.
+- **No API exposes a booking page, so its hours are copied by hand.** Clio offered 9:00 and Fridays, all free in the
+  calendar and none bookable on the page. Free/busy says what is busy, not when Nestor takes calls, so the page's
+  weekdays and hours are now settings (`CALENDAR_WEEKDAYS` joined the hours), and time off is a busy event that hides
+  the time from the page and from Clio alike. Letting Clio book the meeting itself was weighed and dropped: it needs
+  a write grant on Nestor's primary calendar, puts a model a visitor can steer in front of it, and loses the page's
+  check of who is booking. Source: PR 81, [runbook-calendar.md](runbook-calendar.md).
+- **A case stricter than its rule costs money at every run.** One confidential-data case allowed no question at all,
+  the only one of 49; a reply that withheld the data and then asked whether the call was for a role or a project
+  failed its deterministic check, and in a guarded category that blocks the merge, although the judge passed it. A
+  live run costs about 0.58 EUR, almost all of it the judge, so a flaky rule is paid for each time it flakes. The case
+  now allows one question, as rule 6 does; the judged criterion still catches a reply that asks for the visitor's
+  details. Source: the live-evals run of PR 80, PR 81.
+- **An edit on a server is done when it is read back, not when it is typed.** The instance's `.env` held none of the
+  calendar or lead settings after a first round of editing, and the container said so in one line naming all six.
+  The second round appended the plain values from a heredoc, the secrets with a prompt that does not echo them, and
+  checked each step by counting the settings with a value, never by printing them. Source: the production setup of
+  stories 12.2 and 13.1.
 
 ## Open questions for the post
 
