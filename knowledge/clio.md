@@ -25,13 +25,13 @@ Clio se construye en siete fases. Cada una añade una capa y se mide antes y des
 
 1. Modelo, instrucciones y registro: terminada.
 2. Búsqueda en la base de conocimiento, con citas: terminada y en producción desde diciembre de 2026.
-3. Evaluaciones automáticas: en curso.
-4. Herramientas y control de acceso: planificada.
+3. Evaluaciones automáticas: terminada.
+4. Herramientas y control de acceso: en curso.
 5. Guardarraíles: planificada.
 6. Caché y enrutado entre modelos: planificada.
 7. Observabilidad: planificada.
 
-Las fases 4 a 7 son un plan, sin fechas comprometidas.
+Las fases 5 a 7 son un plan, sin fechas comprometidas.
 
 ## Fase 1 · Modelo, instrucciones y registro
 
@@ -44,7 +44,7 @@ Las fases 4 a 7 son un plan, sin fechas comprometidas.
 
 ## Fase 2 · Búsqueda en la base de conocimiento, con citas
 
-- Es la fase que está en producción, desde diciembre de 2026.
+- En producción desde diciembre de 2026.
 - La base de conocimiento son ficheros de texto en el repositorio (CV, casos, forma de trabajar, preguntas
   frecuentes) más las entradas del blog. Se trocean por secciones y cada sección se guarda con una representación
   numérica de su significado (embeddings).
@@ -54,23 +54,26 @@ Las fases 4 a 7 son un plan, sin fechas comprometidas.
 
 ## Fase 3 · Evaluaciones automáticas
 
-- La fase en curso. Va antes que el resto a propósito: así cada capa siguiente se mide contra las mismas pruebas.
+- Terminada. Fue antes que el resto a propósito: así cada capa siguiente se mide contra las mismas pruebas.
 - Hay decenas de preguntas de prueba con lo que debe y no debe contener la respuesta: hechos del perfil,
   preguntas fuera de tema, intentos de manipularla, datos confidenciales y peticiones de contacto.
 - Una parte se comprueba sin coste en cada cambio. Otra pregunta de verdad a Clio, y un modelo más potente que ella
   hace de juez en lo que no se puede comprobar con reglas.
-- Ya existe la comprobación que bloquea un cambio que la empeore, pero aún no bloquea de verdad: falta fijar sus
-  umbrales a partir de una primera medición y hacerla obligatoria antes de integrar un cambio.
-- Ya están hechos el conjunto de pruebas y el juez. Falta también medir cuánto coincide el juez con la revisión
-  humana y demostrar que la comprobación bloquea un cambio roto a propósito.
+- La comprobación es obligatoria antes de integrar cualquier cambio: si un cambio la empeora por debajo de sus
+  umbrales, no entra. Los umbrales salen de una primera medición.
+- Se midió cuánto coincide el juez con la revisión humana, y se demostró que la comprobación bloquea un cambio roto a
+  propósito.
 
 ## Fase 4 · Herramientas y control de acceso
 
-- Plan: que Clio pueda usar herramientas, por ejemplo consultar el detalle de un caso o las tecnologías de un área, y
-  dejar una solicitud de contacto que llegue por correo.
-- Cada dato que el modelo pase a una herramienta se validará en el servidor, y un visitante anónimo solo podrá usar
-  las de lectura y la de contacto, con límites.
+- La fase en curso. Clio ya puede usar herramientas: consultar el detalle completo de un caso o las tecnologías de
+  un área, ofrecer huecos libres del calendario de reservas de Nestor y, con el consentimiento del visitante, dejar
+  una solicitud de contacto que le llega por correo.
+- Cada dato que el modelo pasa a una herramienta se valida en el servidor, y un visitante anónimo solo puede usar las
+  de lectura y la de contacto, con límites.
+- Un servidor MCP público y de solo lectura: cualquier cliente MCP puede consultar los casos y el stack de Nestor.
 - Un panel privado, solo para el autor, para revisar conversaciones y contactos.
+- Falta cerrar la fase: medir las herramientas con sus propias evaluaciones y comprobarla en producción.
 
 ## Fase 5 · Guardarraíles
 

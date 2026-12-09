@@ -212,10 +212,10 @@ def test_the_core_holds_who_nestor_is_his_availability_offer_the_site_and_clio()
     assert headings == CORE_SECTIONS
 
 
-CURRENT_PHASE = 3
+CURRENT_PHASE = 4
 
 
-def test_the_core_says_clio_is_in_phase_3():
+def test_the_core_says_clio_is_in_the_current_phase():
     core = ' '.join(_core().split())
     assert [int(n) for n in re.findall(r'fase (\d+) de siete', core)] == [CURRENT_PHASE]
 
