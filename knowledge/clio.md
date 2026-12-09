@@ -66,14 +66,18 @@ Las fases 5 a 7 son un plan, sin fechas comprometidas.
 
 ## Fase 4 · Herramientas y control de acceso
 
-- La fase en curso. Clio ya puede usar herramientas: consultar el detalle completo de un caso o las tecnologías de
-  un área, ofrecer huecos libres del calendario de reservas de Nestor y, con el consentimiento del visitante, dejar
-  una solicitud de contacto que le llega por correo.
+- La fase en curso, en producción desde diciembre de 2026. Clio ya usa herramientas: consultar el detalle completo
+  de un caso o las tecnologías de un área, ofrecer huecos libres del calendario de Nestor y, con el consentimiento del
+  visitante, dejar una solicitud de contacto que le llega por correo.
+- Los huecos salen de Google Calendar a través de su servidor MCP, con un permiso que solo deja ver si una hora está
+  libre u ocupada: Clio no ve el contenido de ningún evento ni puede crear reuniones. La reserva la confirma el
+  visitante en la página de citas de Nestor.
 - Cada dato que el modelo pasa a una herramienta se valida en el servidor, y un visitante anónimo solo puede usar las
   de lectura y la de contacto, con límites.
 - Un servidor MCP público y de solo lectura: cualquier cliente MCP puede consultar los casos y el stack de Nestor.
 - Un panel privado, solo para el autor, para revisar conversaciones y contactos.
-- Falta cerrar la fase: medir las herramientas con sus propias evaluaciones y comprobarla en producción.
+- Falta cerrar la fase: medir las herramientas con sus propias evaluaciones y dejar registradas las pruebas en
+  producción.
 
 ## Fase 5 · Guardarraíles
 

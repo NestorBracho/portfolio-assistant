@@ -407,6 +407,15 @@ def test_an_http_403_on_the_write_is_a_refusal_even_inside_an_exception_group(co
         call_command('check_calendar', try_write=True)
 
 
+def test_an_mcp_error_inside_nested_exception_groups_is_a_refusal(configured, monkeypatch, capsys):
+    # How Google's 403 reached check_calendar in production: an MCP error inside two exception groups
+    nested = ExceptionGroup('outer', [ExceptionGroup('inner', [MCPError(403, 'Forbidden')])])
+    _token_endpoint(monkeypatch, {'access_token': 'a', 'scope': FREEBUSY})
+    _fake_server(monkeypatch, {'suggest_time': _Result({'timeSlots': []}), 'create_event': nested})
+    call_command('check_calendar', try_write=True)
+    assert 'Write refused, as it should be (MCP error 403: Forbidden)' in capsys.readouterr().out
+
+
 def test_the_check_command_says_when_the_calendar_was_omitted(configured, monkeypatch):
     _token_endpoint(monkeypatch, {'access_token': 'a', 'scope': FREEBUSY})
     _fake_server(monkeypatch, {'suggest_time': _Result({'timeSlots': [], 'omittedAttendees': ['x']})})
