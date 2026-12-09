@@ -514,6 +514,12 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   The second round appended the plain values from a heredoc, the secrets with a prompt that does not echo them, and
   checked each step by counting the settings with a value, never by printing them. Source: the production setup of
   stories 12.2 and 13.1.
+- **Two servers on one port, and the wrong one answered.** The runbook's tunnel landed on the laptop's port 8000,
+  where the local stack's `api` was also listening. A labelling session went through it, and the check that "proved"
+  production's admin was on (a redirect to its login) may have come from the local container: Windows let both bind,
+  and `localhost` can resolve to either. Only the local admin log, with no change that day, showed the labels had
+  reached production. The tunnel now lands on 8001. A check proves something only if nothing else could have
+  answered it. Source: this PR, [runbook.md](runbook.md#opening-the-tunnel).
 
 ## Open questions for the post
 

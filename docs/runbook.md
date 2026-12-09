@@ -130,13 +130,17 @@ and credentials whose IAM policy allows `ssm:StartSession` on both the instance
 ```sh
 aws ssm start-session --target <instance-id> \
   --document-name AWS-StartPortForwardingSession \
-  --parameters '{"portNumber":["8000"],"localPortNumber":["8000"]}'
+  --parameters 'portNumber=8000,localPortNumber=8001'
 ```
 
-While it runs, open `http://localhost:8000/admin/` in Chrome or Firefox and log in. Use those: production marks the
+The tunnel lands on port **8001** of the laptop, not 8000: the local stack publishes its own `api` on 8000, and with
+both listening `localhost:8000` can reach the local admin instead of production's without any sign of it. The
+`key=value` form of `--parameters` reads the same in bash and in PowerShell, where the JSON form's quotes are mangled.
+
+While it runs, open `http://localhost:8001/admin/` in Chrome or Firefox and log in. Use those: production marks the
 session and CSRF cookies `Secure`, which Chrome and Firefox accept on `http://localhost` and Safari does not (Safari
-logs in and then loses the session). If port 8000 is taken on the laptop, pick another `localPortNumber` and use it
-in the address. `Ctrl-C` closes the tunnel; the admin stays on, reachable again only through a new tunnel.
+logs in and then loses the session). If port 8001 is taken on the laptop too, pick another `localPortNumber` and use
+it in the address. `Ctrl-C` closes the tunnel; the admin stays on, reachable again only through a new tunnel.
 
 ### Labelling
 
