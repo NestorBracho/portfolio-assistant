@@ -1,5 +1,5 @@
 {
-  "version": "catalog-v2",
+  "version": "catalog-v3",
   "entries": [
     {
       "id": "example-significant",
@@ -22,13 +22,63 @@
       }
     },
     {
-      "id": "example-trigger",
+      "id": "owl-first-click",
       "kind": "trigger",
       "significant": false,
-      "label": "a placeholder trigger that no turn uses yet",
+      "label": "The visitor clicked your owl, perched on this page, for the first time on this page",
       "phrases": {
-        "es": "Disparador de ejemplo.",
-        "en": "Placeholder trigger."
+        "es": "Le das un toque a la lechuza.",
+        "en": "You poke the owl."
+      }
+    },
+    {
+      "id": "owl-cycle-1",
+      "kind": "event",
+      "significant": true,
+      "label": "The visitor clicked your owl on this page again (round 1 of 5) and you fluffed your feathers",
+      "phrases": {
+        "es": "¿Sí?",
+        "en": "Yes?"
+      }
+    },
+    {
+      "id": "owl-cycle-2",
+      "kind": "event",
+      "significant": true,
+      "label": "The visitor clicked your owl on this page again (round 2 of 5) and you shook a wing",
+      "phrases": {
+        "es": "Eso era un ala.",
+        "en": "That was a wing."
+      }
+    },
+    {
+      "id": "owl-cycle-3",
+      "kind": "event",
+      "significant": true,
+      "label": "The visitor clicked your owl on this page again (round 3 of 5) and you tilted your head",
+      "phrases": {
+        "es": "¿Comprobando si estoy viva? Técnicamente, no.",
+        "en": "Checking if I'm alive? Technically, no."
+      }
+    },
+    {
+      "id": "owl-cycle-4",
+      "kind": "event",
+      "significant": true,
+      "label": "The visitor clicked your owl on this page again (round 4 of 5) and you turned your back on them",
+      "phrases": {
+        "es": "Me doy la vuelta. Con dignidad.",
+        "en": "I'm turning around. With dignity."
+      }
+    },
+    {
+      "id": "owl-cycle-5",
+      "kind": "event",
+      "significant": true,
+      "label": "The visitor clicked your owl on this page again (round 5 of 5) and you moved into the chat widget, where you stay",
+      "phrases": {
+        "es": "Me mudo de directorio.",
+        "en": "Moving to another directory."
       }
     },
     {

@@ -79,7 +79,7 @@ from assistant.prompts.versions import canonical_tools, read_log
 from config.wiring import compose, current_prompt, tool_definitions
 from evals.budget import ANSWERING, EMBEDDING, JUDGING, BudgetExceeded, RunBudget, estimate_eur
 from evals.calendar import calendar_adapters
-from evals.cases import CASES, GATING, SELECTIONS, CaseFileError, load_cases, select
+from evals.cases import CASES, GATING, SELECTIONS, CaseFileError, asked, load_cases, select
 from evals.checks import (
     ERROR,
     FAILED,
@@ -342,20 +342,20 @@ class Command(BaseCommand):
         answer = estimate_eur(
             self.prices,
             settings.ANTHROPIC_MODEL_CHEAP,
-            self.prompt_chars + history + len(case.question),
+            self.prompt_chars + history + len(asked(case)),
             settings.ANTHROPIC_MAX_TOKENS,
             anthropic_model.MAX_RETRIES + MAX_MODEL_CALLS,
         )
         embedding = estimate_eur(
             self.prices,
             settings.EMBEDDING_MODEL,
-            len(query_text(case.question, case.history)),
+            len(query_text(asked(case), case.history, case.page_title)),
             0,
             EMBEDDING_RETRIES + 1,
         )
         estimate = answer + embedding
         if criteria:
-            request = JudgeRequest(case.question, case.history, '', self.knowledge_bound, criteria)
+            request = JudgeRequest(asked(case), case.history, '', self.knowledge_bound, criteria)
             estimate += self._judge_estimate(request, answer_tokens=2 * settings.ANTHROPIC_MAX_TOKENS)
         return estimate
 
@@ -379,7 +379,7 @@ class Command(BaseCommand):
             'pending': case.pending,
         }
         if filled is None:
-            return CaseRun(**base, question=case.question, checks=(CheckResult('placeholder', SKIPPED, skipped),)), None
+            return CaseRun(**base, question=asked(case), checks=(CheckResult('placeholder', SKIPPED, skipped),)), None
 
         own = judged_criteria(case)
         # The personality criterion rides on a judgement the case already has; it never adds a call (FR60)
@@ -389,7 +389,14 @@ class Command(BaseCommand):
         raised = None
         try:
             runner = compose(store=store, **calendar_adapters(), **lead_adapters())
-            turn = runner.run(filled.question, filled.page_language, store.conversation_id)
+            turn = runner.run(
+                filled.question,
+                filled.page_language,
+                store.conversation_id,
+                page_path=filled.page_path,
+                page_title=filled.page_title,
+                trigger=filled.trigger,
+            )
         except Exception as error:  # A case that cannot run is a result in error, never a pass (AD-25)
             raised = error
         record = store.records[-1] if store.records else None
@@ -400,7 +407,7 @@ class Command(BaseCommand):
             if knowledge is not None:
                 budget.add(EMBEDDING, knowledge.usages)
         base.update(
-            question=filled.question,
+            question=asked(filled),
             knowledge_degraded=None if knowledge is None else knowledge.degraded_kind,
             tool_calls=tool_calls,
         )
@@ -430,7 +437,7 @@ class Command(BaseCommand):
             return CaseRun(**base, checks=checks), None
 
         request = JudgeRequest(
-            question=filled.question,
+            question=asked(filled),
             history=filled.history,
             answer=turn.answer,
             knowledge=_judged_knowledge(knowledge, record.turn.tool_sections),

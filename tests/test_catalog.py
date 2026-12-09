@@ -143,3 +143,28 @@ def test_a_phrase_falls_back_to_the_other_language():
     entry = CatalogEntry('x', EntryKind.EVENT, True, 'label', {'en': 'Hello.'})
     assert entry.phrase('es', 'en') == 'Hello.'
     assert entry.phrase('en', 'es') == 'Hello.'
+
+
+# Story 15.6: the owl's trigger and its five phrases (FR63, FR67)
+
+
+def test_the_committed_catalog_has_the_owl_trigger_and_its_five_phrases():
+    entries = {entry['id']: entry for entry in load_catalog()['entries']}
+    assert entries['owl-first-click']['kind'] == 'trigger'
+    cycles = [entries[f'owl-cycle-{number}'] for number in range(1, 6)]
+    assert all(entry['kind'] == 'event' and entry['significant'] for entry in cycles)
+    assert [entry['phrases']['es'] for entry in cycles] == [
+        '¿Sí?',
+        'Eso era un ala.',
+        '¿Comprobando si estoy viva? Técnicamente, no.',
+        'Me doy la vuelta. Con dignidad.',
+        'Me mudo de directorio.',
+    ]
+
+
+def test_no_owl_phrase_says_clicks_are_recorded():
+    owl = [entry for entry in load_catalog()['entries'] if entry['id'].startswith('owl-')]
+    words = ('click', 'clic', 'record', 'registr', 'count', 'cuent', 'track')
+    for entry in owl:
+        for phrase in entry['phrases'].values():
+            assert not any(word in phrase.lower() for word in words), (entry['id'], phrase)

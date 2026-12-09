@@ -12,6 +12,7 @@ from decimal import Decimal
 from enum import StrEnum
 from uuid import UUID
 
+from assistant.core.catalog import CatalogEntry
 from assistant.core.ports import Exchange, HistoryEvent, Knowledge, Section, Usage
 
 RUNNER = 'runner'
@@ -75,6 +76,9 @@ class Turn:
     # `history`; and the version of the catalog they came from, which every message records (AD-8)
     history_events: tuple[HistoryEvent, ...] = _written_by(RUNNER, default=())
     catalog_version: str | None = _written_by(RUNNER, default=None)
+    # Epic 15 (AD-38): the catalog trigger that started a turn without a question (then `question` is empty); None for
+    # a typed question
+    trigger: CatalogEntry | None = _written_by(RUNNER, default=None)
     # Written by the stages, in pipeline order
     month_spend_eur: Decimal | None = _written_by('budget', default=None)
     knowledge: Knowledge | None = _written_by('knowledge', default=None)
