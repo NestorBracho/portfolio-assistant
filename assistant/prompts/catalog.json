@@ -1,5 +1,5 @@
 {
-  "version": "catalog-v1",
+  "version": "catalog-v2",
   "entries": [
     {
       "id": "example-significant",
@@ -29,6 +29,56 @@
       "phrases": {
         "es": "Disparador de ejemplo.",
         "en": "Placeholder trigger."
+      }
+    },
+    {
+      "id": "theme-protest",
+      "kind": "event",
+      "significant": true,
+      "label": "the visitor clicked the theme button to switch from dark to light for the first time; Clio protested in a balloon and that click left the theme dark (a second click switches it)",
+      "phrases": {
+        "es": "¿Luz? La penumbra cuida los documentos. Y me favorece. Insiste si de verdad la quieres.",
+        "en": "Light? The dark protects the documents. And it flatters me. Insist if you really want it."
+      }
+    },
+    {
+      "id": "theme-give-in",
+      "kind": "event",
+      "significant": false,
+      "label": "the visitor clicked the theme button again after Clio's protest; Clio gave in and the theme is now light",
+      "phrases": {
+        "es": "Luz encendida. Los documentos sobrevivirán. Yo, ya veremos.",
+        "en": "Lights on. The documents will survive. Me, we'll see."
+      }
+    },
+    {
+      "id": "theme-back-to-dark",
+      "kind": "event",
+      "significant": false,
+      "label": "the visitor switched the theme back from light to dark; the theme is now dark",
+      "phrases": {
+        "es": "De vuelta a la penumbra. Sabía que entrarías en razón.",
+        "en": "Back to the dark. I knew you'd come round."
+      }
+    },
+    {
+      "id": "theme-keeps-changing",
+      "kind": "event",
+      "significant": false,
+      "label": "the visitor changed the theme for the third time or more in one visit; the theme is whichever they just chose",
+      "phrases": {
+        "es": "Esto es un archivo, no una discoteca.",
+        "en": "This is an archive, not a disco."
+      }
+    },
+    {
+      "id": "theme-system-light",
+      "kind": "event",
+      "significant": false,
+      "label": "the visitor arrived with a system set to the light theme, so the site opened in light without a protest",
+      "phrases": {
+        "es": "Tu sistema pidió luz. La respeto, aunque no la comparta.",
+        "en": "Your system asked for light. I respect that. I don't share it."
       }
     }
   ]
