@@ -41,7 +41,7 @@ RULES = {
     7: 'Language.',
     8: 'Stay in your role.',
     9: 'The visit line.',
-    10: 'No memory of past visits.',
+    10: 'Memory only from this conversation.',
     11: 'Stay on topic.',
 }
 

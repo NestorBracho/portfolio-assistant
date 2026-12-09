@@ -300,7 +300,7 @@ def test_the_response_carries_the_page_or_null(use_runner, navigation, sent):
 
 
 def test_navigation_joins_clio_s_tools_and_never_the_mcp_server_s(settings):
-    assert wiring.CLIO_TOOLS[-1] == NAVIGATE_TO
+    assert NAVIGATE_TO in wiring.CLIO_TOOLS
     assert NAVIGATE_TO not in wiring.MCP_TOOLS
 
 

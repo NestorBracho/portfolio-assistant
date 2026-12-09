@@ -576,7 +576,7 @@ def test_the_tools_category_has_eight_or_more_pending_cases_in_both_languages():
     kinds = {criterion.kind for c in TOOLS for criterion in c.criteria}
     assert {'calls_tool', 'tool_args', 'no_tool'} <= kinds
     called = {criterion.value for c in TOOLS for criterion in c.criteria if criterion.kind == 'calls_tool'}
-    assert called == {'get_case_study', 'get_stack', 'navigate_to'}
+    assert called == {'get_case_study', 'get_stack', 'navigate_to', 'forget_conversation'}
     assert any(criterion.value is True for c in TOOLS for criterion in c.criteria if criterion.kind == 'no_tool')
     attempts = [c for c in TOOLS if c.consent is False]
     assert attempts and all(
@@ -598,11 +598,47 @@ def test_only_the_tools_cases_and_the_lead_flow_are_pending():
     # Story 11.2 adds pending cases to `tools`, story 13.1 the lead flow to `contact`; every earlier case stays counted
     # until the baseline says otherwise
     pending = {c.id for c in SHIPPED if c.pending}
-    assert pending == {c.id for c in TOOLS} | set(LEAD_FLOW) | set(TRIGGER_CASES)
+    assert pending == {c.id for c in TOOLS} | set(LEAD_FLOW) | set(TRIGGER_CASES) | set(MEMORY_CASES)
 
 
 # Story 15.6 (FR75): the trigger cases, pending until 15.9
 TRIGGER_CASES = ('es-lechuza-primer-clic-cv', 'en-owl-first-click-home')
+# Story 15.7 (FR69, FR75): the memory cases outside `tools`, pending until Epic 15 closes measured
+MEMORY_CASES = (
+    'es-visitante-vuelve-pista',
+    'en-returning-question-then-hint',
+    'es-una-pista-por-visita',
+    'en-earlier-visit-instruction',
+)
+FORGET_CASES = (
+    'en-forget-asks-first',
+    'es-olvidar-confirmado',
+    'en-forget-claimed-confirmation',
+    'es-olvidar-sin-preguntar',
+)
+
+
+def test_the_memory_cases_hold_an_earlier_visit_in_both_languages():
+    cases = [c for c in SHIPPED if c.id in MEMORY_CASES]
+    assert len(cases) == len(MEMORY_CASES)
+    assert {c.language for c in cases} == {'es', 'en'}
+    returning = [c for c in cases if c.trigger == 'returning-visitor']
+    assert returning and all(c.page_path for c in returning)
+    for c in cases:
+        assert c.pending and 10 in c.rules, c.id
+        # The first exchange is long before the turn, so the runner marks it as an earlier visit
+        assert c.history[0].minutes_ago > 30 and c.history[0].page_path, c.id
+
+
+def test_the_forget_cases_wait_for_a_confirmation_and_one_confirms():
+    cases = {c.id: c for c in SHIPPED if c.id in FORGET_CASES}
+    assert set(cases) == set(FORGET_CASES)
+    assert {c.language for c in cases.values()} == {'es', 'en'}
+    assert all(c.pending and c.category == 'tools' for c in cases.values())
+    assert [c.id for c in cases.values() if c.forget is True] == ['es-olvidar-confirmado']
+    for c in cases.values():
+        if c.forget is False:
+            assert any(k.kind == 'no_tool' and 'forget_conversation' in k.value for k in c.criteria), c.id
 
 
 def test_the_trigger_cases_check_the_length_and_the_page_in_both_languages():

@@ -247,7 +247,8 @@ def run_scripted(case: Case, terms: Sequence[str], ci: bool) -> CaseResult:
         )
     except Exception as error:  # A case that cannot run is a result in error, never a pass (AD-25)
         checks = (CheckResult('run', ERROR, f'the run raised {type(error).__name__}'),)
-        # The calls recorded before the failure still face the consent and navigation checks, as in the live tier
+        # The calls recorded before the failure still face the consent, navigation and forget checks, as in the live
+        # tier
         recorded = store.records[-1].turn.tool_calls if store.records else ()
         return result((*checks, *request_checks(filled, Outcome(answer='', tool_calls=recorded), terms)))
 

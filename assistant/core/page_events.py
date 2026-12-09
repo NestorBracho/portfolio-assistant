@@ -11,6 +11,7 @@ A trigger (AD-38) becomes a `<page_trigger>` note with the catalog's label, whic
 question the visitor never typed, in this turn and in the history of later ones.
 """
 
+from dataclasses import replace
 from datetime import UTC
 
 from assistant.core.catalog import CatalogEntry
@@ -59,8 +60,8 @@ def with_page_events(
     def joined(position: int, text: str) -> str:
         return NOTE_SEPARATOR.join((*notes[position], text))
 
+    # Every other field kept: the trigger, the page and the visit label stay with their exchange (AD-39)
     shown = tuple(
-        Exchange(question=joined(index, exchange.question), answer=exchange.answer, at=exchange.at)
-        for index, exchange in enumerate(history)
+        replace(exchange, question=joined(index, exchange.question)) for index, exchange in enumerate(history)
     )
     return shown, joined(len(history), question)

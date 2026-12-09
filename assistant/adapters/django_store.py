@@ -9,7 +9,8 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from django.db.models import Q, Sum
+from django.db import transaction
+from django.db.models import Case, Q, Sum, TextField, Value, When
 
 from assistant.core.ports import Exchange, PageEvent, TurnRecord
 from assistant.core.pricing import UnknownModelError, ceiling_cost_eur, cost_eur
@@ -38,12 +39,23 @@ class DjangoConversationStore:
             .exclude(answer__isnull=True)
             .exclude(answer='')
             .order_by('-created_at', '-id')  # the id only makes ties deterministic
-            .values_list('question', 'answer', 'created_at', 'trigger')[:limit]
+            .values_list('question', 'answer', 'created_at', 'trigger', 'page_path')[:limit]
         )
+        # `at` is the stored `created_at`, when the turn started (AD-39)
         return tuple(
-            Exchange(question=question, answer=answer, at=at, trigger=trigger or None)
-            for question, answer, at, trigger in reversed(rows)
+            Exchange(question=question, answer=answer, at=at, trigger=trigger or None, page_path=page_path or None)
+            for question, answer, at, trigger, page_path in reversed(rows)
         )
+
+    def forget(self, conversation_id: UUID) -> None:
+        # As `purge_texts` empties them, at the visitor's request and for this conversation only (FR72, AD-40): every
+        # row and every other field stays, and a lead is never touched
+        with transaction.atomic():
+            Message.objects.filter(conversation_id=conversation_id).update(
+                question='',
+                answer=Case(When(answer__isnull=True, then=Value(None)), default=Value(''), output_field=TextField()),
+            )
+            PageEventRow.objects.filter(conversation_id=conversation_id).exclude(page_path='').update(page_path='')
 
     def save_events(self, conversation_id: UUID, events: tuple[PageEvent, ...]) -> None:
         rows = [
@@ -69,12 +81,16 @@ class DjangoConversationStore:
         usages = turn.usages
         knowledge = turn.knowledge
         knowledge_usages = knowledge.usages if knowledge is not None else ()
+        # The turn that forgot the conversation is saved with its text emptied too (AD-40)
+        question, answer = turn.question, record.answer
+        if turn.forgotten:
+            question, answer = '', None if answer is None else ''
         Message.objects.create(
             id=turn.message_id,
             conversation_id=turn.conversation_id,
             created_at=turn.started_at,
-            question=turn.question,
-            answer=record.answer,
+            question=question,
+            answer=answer,
             page_language=turn.page_language,
             page_path=turn.page_path,
             reason=Reason(record.reason).value,

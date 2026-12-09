@@ -269,6 +269,10 @@ NAVIGATION_FIXED_PATHS = tuple(
     if path.strip()
 )
 
+# Memory (FR69, AD-39): a gap between two exchanges of a conversation longer than this many minutes starts a new visit,
+# and the history labels the exchanges before it as an earlier visit
+VISIT_GAP_MINUTES = _positive_int('VISIT_GAP_MINUTES', '30')
+
 # The booking calendar (FR43, AD-32), read through Google's Calendar MCP server with a free/busy-only grant. The
 # endpoints, the OAuth client, its refresh token and the calendar's id live only in the instance's .env, never in CI:
 # with any of them empty, `get_available_slots` returns the booking page alone. docs/runbook-calendar.md says how

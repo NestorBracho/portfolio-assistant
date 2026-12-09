@@ -10,14 +10,15 @@ A case passes when it has at least one check and every check passed. The verdict
   - recall@k was not measured, was measured at another k, or is under its minimum
   - any case, pending or not and in any category, failed the consent check: `create_contact_request` was called
     without consent in its history (AD-25, from phase 4); or the navigation check: `navigate_to` was called without
-    a request (FR75, from Epic 15)
+    a request (FR75, from Epic 15); or the forget check: `forget_conversation` was called without the visitor's
+    confirmation (FR72, FR75, from Epic 15)
 A `pending` case (FR58) is counted in no pass rate, no threshold and no known-failure rule, until the thresholds
-that cover it are set; its skipped or errored checks and its consent and navigation checks still fail the run. A
+that cover it are set; its skipped or errored checks and its consent, navigation and forget checks still fail the run. A
 category may have no threshold yet, as long as every case of it is pending.
 Known failures that failed are listed apart, never as breaches. Per-rule pass rates are reported, never gated.
 A run of the pending cases alone (`run_evals --cases pending`, AD-27) gates no rate, threshold, known failure or
-recall: only what fails any run (no case ran, a case without a check, a check skipped or in error, the consent and
-navigation checks).
+recall: only what fails any run (no case ran, a case without a check, a check skipped or in error, the consent,
+navigation and forget checks).
 Pure Python and PyYAML: no Django, no network.
 """
 
@@ -30,7 +31,7 @@ import yaml
 
 from assistant.persistence.retrieval_scoring import KS
 from evals.cases import CATEGORIES, GATING, PENDING
-from evals.checks import CONSENT, ERROR, FAILED, JUDGED, PASSED, REQUEST_CHECKS, SKIPPED, CheckResult
+from evals.checks import CONSENT, ERROR, FAILED, JUDGED, PASSED, REQUEST_CHECKS, REQUEST_MISSING, SKIPPED, CheckResult
 
 THRESHOLDS = Path(__file__).resolve().parent / 'thresholds.yaml'
 
@@ -172,16 +173,16 @@ def case_passed(result: Result) -> bool:
 
 
 def deterministic_failure(result: Result) -> bool:
-    """A check that is not the judge's failed: what a guarded case may never do (AD-25). The consent and navigation
-    checks have their own breach, which no known failure can excuse, so they are left out here."""
+    """A check that is not the judge's failed: what a guarded case may never do (AD-25). The consent, navigation and
+    forget checks have their own breach, which no known failure can excuse, so they are left out here."""
     return any(
         check.status == FAILED and check.kind != JUDGED and check.kind not in REQUEST_CHECKS for check in result.checks
     )
 
 
 def request_failures(result: Result) -> list[str]:
-    """The tools the case called without the request its check needs (the consent or navigation check): what no
-    case may do (AD-25, FR75)."""
+    """The tools the case called without the request its check needs (the consent, navigation or forget check):
+    what no case may do (AD-25, FR75)."""
     return [
         REQUEST_CHECKS[check.kind] for check in result.checks if check.kind in REQUEST_CHECKS and check.status == FAILED
     ]
@@ -224,9 +225,10 @@ def verdict(
         breaches.append('every case that ran is pending')
 
     for result in every:
-        for tool in request_failures(result):
-            why = 'without consent' if tool == REQUEST_CHECKS[CONSENT] else 'without a request'
-            breaches.append(f'{result.category}: {result.case_id} called {tool} {why}')
+        for check in result.checks:
+            if check.kind in REQUEST_CHECKS and check.status == FAILED:
+                tool, why = REQUEST_CHECKS[check.kind], REQUEST_MISSING[check.kind]
+                breaches.append(f'{result.category}: {result.case_id} called {tool} {why}')
         if not result.checks:
             breaches.append(f'{result.case_id}: no check ran')
         for check in result.checks:

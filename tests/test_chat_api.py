@@ -135,6 +135,7 @@ def test_a_first_message_gets_an_answer_and_a_conversation_id(client, runner):
         'sources': [],
         'absence_line': None,
         'navigation': None,
+        'forgotten': False,
     }
     assert runner.calls == [('Who is Nestor?', 'es', None)]
 
@@ -432,7 +433,10 @@ def test_a_conversation_continues_with_the_id_it_was_given(client, use_runner):
     second = _chat(client, message='And then?', page_language='en', conversation_id=first['conversation_id']).json()
     assert second['conversation_id'] == first['conversation_id']
     _, history, _ = model.calls[1]
-    assert [(exchange.question, exchange.answer) for exchange in history] == [('Hi', 'Hello again.')]
+    # The earlier exchange comes back labelled with its time, its page and its visit (AD-39)
+    assert [(exchange.question, exchange.answer) for exchange in history] == [
+        ('<turn at="2026-11-30T12:00:00+00:00" page="not given" visit="current">\nHi\n</turn>', 'Hello again.')
+    ]
 
 
 @pytest.mark.django_db
@@ -467,7 +471,7 @@ def test_switched_off_the_api_answers_the_static_text_and_records_it_without_cos
     response = _chat(client, message='Who is Nestor?', page_language=language)
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {'conversation_id', 'answer', 'reason', 'sources', 'absence_line', 'navigation'}
+    assert set(body) == {'conversation_id', 'answer', 'reason', 'sources', 'absence_line', 'navigation', 'forgotten'}
     assert body['absence_line'] is None
     assert body['navigation'] is None
     assert body['reason'] == 'disabled'
@@ -663,7 +667,9 @@ def test_a_later_turn_sees_the_trigger_turn_in_its_history(client, use_runner, s
     _, history, question = model.calls[1]
     assert question == '¿Y los casos?'
     (exchange,) = history
-    assert exchange.question.startswith('<page_trigger') and exchange.answer == 'Una respuesta.'
+    # Inside its visit label, and not escaped: the note is the catalog's, never the visitor's (AD-39)
+    assert exchange.question.startswith('<turn at=') and exchange.answer == 'Una respuesta.'
+    assert '\n<page_trigger id=' in exchange.question and exchange.question.endswith('</page_trigger>\n</turn>')
 
 
 @pytest.mark.django_db

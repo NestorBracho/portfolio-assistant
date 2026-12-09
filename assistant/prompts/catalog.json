@@ -1,5 +1,5 @@
 {
-  "version": "catalog-v4",
+  "version": "catalog-v5",
   "entries": [
     {
       "id": "example-significant",
@@ -29,6 +29,16 @@
       "phrases": {
         "es": "Le das un toque a la lechuza.",
         "en": "You poke the owl."
+      }
+    },
+    {
+      "id": "returning-visitor",
+      "kind": "trigger",
+      "significant": false,
+      "label": "The visitor came back to this conversation after a while away, on this page, and typed nothing yet",
+      "phrases": {
+        "es": "Vuelves al archivo.",
+        "en": "You're back in the archive."
       }
     },
     {

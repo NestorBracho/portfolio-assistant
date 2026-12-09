@@ -416,8 +416,8 @@ class Command(BaseCommand):
             detail = f'the run raised {type(raised).__name__}'
             verdicts = _errors(criteria, f'not judged: {detail}')
             checks = (CheckResult('run', ERROR, detail),)
-            # The calls billed before the failure were recorded: a lead without consent, or a navigation nobody asked
-            # for, still fails the run (AD-25, FR75)
+            # The calls billed before the failure were recorded: a lead without consent, a navigation nobody asked
+            # for, or a conversation forgotten without confirmation, still fails the run (AD-25, FR75)
             checks = (*checks, *request_checks(filled, Outcome(answer='', tool_calls=tool_calls), terms))
             return CaseRun(**base, checks=checks, **_split(verdicts)), None
 

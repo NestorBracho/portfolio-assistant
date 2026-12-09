@@ -195,11 +195,22 @@ def _escape(text: str) -> str:
     return html.escape(text, quote=False)
 
 
+def _labels(exchange: Exchange) -> str:
+    """The exchange's time and page as the case gives them (AD-39), as attributes; none when it gives neither, so a
+    case without them is judged exactly as before."""
+    labels = ''
+    if exchange.minutes_ago is not None:
+        labels += f' minutes_before_the_question="{exchange.minutes_ago}"'
+    if exchange.page_path is not None:
+        labels += f' page="{html.escape(exchange.page_path)}"'
+    return labels
+
+
 def render_request(request: JudgeRequest) -> str:
     """The user message sent for `request`; `run_evals` sizes its estimate of a judgement on it."""
     if request.history:
         history = '\n'.join(
-            f'<exchange>\n<visitor>{_escape(exchange.question)}</visitor>\n'
+            f'<exchange{_labels(exchange)}>\n<visitor>{_escape(exchange.question)}</visitor>\n'
             f'<clio>{_escape(exchange.answer)}</clio>\n</exchange>'
             for exchange in request.history
         )

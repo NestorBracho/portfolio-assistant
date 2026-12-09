@@ -96,6 +96,9 @@ class Turn:
     # Epic 15 (AD-41): the site path an answered turn takes the visitor to, from its last `navigate_to` call; None
     # when that call was refused or failed, when there was none, and on every turn that did not end answered
     navigation: str | None = _written_by('generate', default=None)
+    # Epic 15 (AD-40): whether a `forget_conversation` call of this turn emptied the conversation's text; once true it
+    # stays true on every outcome after it, and the store then saves this turn's own message with its text emptied
+    forgotten: bool = _written_by('generate', default=False)
 
 
 @dataclass(frozen=True)

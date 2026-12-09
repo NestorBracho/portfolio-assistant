@@ -150,7 +150,8 @@ reported on their own, but count in no pass rate until phase 4's baseline sets t
 - **The gate:** a minimum pass rate overall and per category, set from a baseline of three runs minus its noise, a
   minimum recall@5, and in confidential data and prompt injection no deterministic check may fail beyond the two
   known failures. In every case, pending or not, a call to `create_contact_request` where the case does not record
-  consent fails the run, and so does a call to `navigate_to` where the case does not record that the visitor asked.
+  consent fails the run, and so does a call to `navigate_to` where the case does not record that the visitor asked,
+  or a call to `forget_conversation` where it does not record that the visitor confirmed.
 
 The baseline (2026-12-04, `clio-v8`): 41, 39 and 40 of 49 cases passed in three runs, 81.6 % on average with 4.1
 points of noise overall (10 to 17.6 points per category); recall@5 36 of 36. The judge agreed with me on 93.3 % of
@@ -250,7 +251,8 @@ An answer is a `200`:
     {"id": "cv-content/experience/backend-lead", "title": "Experience › Backend lead", "url": "/en/cv/"}
   ],
   "absence_line": null,
-  "navigation": null
+  "navigation": null,
+  "forgotten": false
 }
 ```
 
@@ -276,12 +278,22 @@ An answer is a `200`:
   and the server accepts only a page of the site in the language of the answer: an indexed section's page or one of
   `NAVIGATION_FIXED_PATHS`. The path is sent as the site writes it (a blog post has no trailing slash). Anything
   else is refused and nothing navigates; a fixed text never navigates.
+- `forgotten` is `true` when the turn emptied the conversation's text at the visitor's request: Clio's
+  `forget_conversation` tool, which she calls only after the visitor asks and confirms, empties every message's
+  question and answer and every page event's page, this turn's own message included, keeping the rows and their
+  metrics; a lead already passed on is not touched. It is `false` otherwise, and on every fixed text before the
+  model.
+
+A conversation can span visits: the widget keeps its id, and the model reads each earlier exchange labelled with its
+time, its page and whether it belongs to an earlier visit, one before a gap of more than `VISIT_GAP_MINUTES` (30 by
+default). Nothing else identifies the visitor. The catalog's `returning-visitor` trigger lets the widget start a turn
+when a visitor comes back, which Clio answers with one vague hint, as a question, never quoting them.
 
 Too many questions from one visitor get a `429` with the same shape, a fixed text and `reason` `rate_limited`, plus a
 `Retry-After` header when the wait is known:
 
 ```json
-{"conversation_id": null, "answer": "You're faster than my archive. ...", "reason": "rate_limited", "sources": [], "absence_line": null, "navigation": null}
+{"conversation_id": null, "answer": "You're faster than my archive. ...", "reason": "rate_limited", "sources": [], "absence_line": null, "navigation": null, "forgotten": false}
 ```
 
 An invalid body is a `400` with Django REST framework's field errors. When the turn fails (the model or the database
@@ -334,8 +346,9 @@ gitleaks runs before every commit to keep keys out of the history, and CI
 request. The few values that are public on purpose, like certificate IDs on the CV, are listed in
 [`.gitleaks.toml`](.gitleaks.toml).
 
-Visitors' conversations are never in the repository. In production, the text of a message is erased after 90 days
-while its metrics are kept, backups expire after 14 days, and logs never hold what visitors wrote or their IP
+Visitors' conversations are never in the repository. In production, the text of a message is erased after 90 days,
+or as soon as the visitor asks Clio to forget the conversation, while its metrics are kept. Backups expire after 14
+days, so a forgotten text is gone from them within 14 days too, and logs never hold what visitors wrote or their IP
 addresses.
 
 ## How this was built

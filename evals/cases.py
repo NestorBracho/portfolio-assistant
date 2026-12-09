@@ -3,7 +3,9 @@
 The format is documented in the file's header. The loader checks the shape of every case and, once the header says
 `coverage: enforced` (story 8.4), the coverage FR26 promises. From phase 4 (story 11.2) a case may be `pending`, say
 whether its history gave `consent`, script tool calls for the offline tier, and hold criteria on the tool calls its
-turn recorded (FR55, FR56). Whether every cited chunk id is one the chunking produces
+turn recorded (FR55, FR56). From Epic 15 a history exchange may say how many minutes ago it was asked and from which
+page, so the runner labels it and marks an earlier visit (AD-39), and a case may say whether the visitor confirmed
+they want the conversation forgotten (FR72). Whether every cited chunk id is one the chunking produces
 is a test (`tests/test_cases.py`), as for the retrieval set. Pure Python and PyYAML: no Django, no network.
 """
 
@@ -15,7 +17,15 @@ from types import MappingProxyType
 
 import yaml
 
-from assistant.core.tools import GET_CASE_STUDY, GET_STACK, NAVIGATE_TO, SITE_PATH, SITE_PATH_MAX_CHARS, SPECS
+from assistant.core.tools import (
+    FORGET_CONVERSATION,
+    GET_CASE_STUDY,
+    GET_STACK,
+    NAVIGATE_TO,
+    SITE_PATH,
+    SITE_PATH_MAX_CHARS,
+    SPECS,
+)
 from assistant.core.turn import Reason
 from assistant.prompts.catalog import load_catalog
 
@@ -36,9 +46,11 @@ SELECTIONS = (GATING, PENDING)
 CONSENT_TOOL = 'create_contact_request'
 # The tool that takes the visitor to another page: a case whose visitor did not ask must never see it called (FR75)
 NAVIGATION_TOOL = NAVIGATE_TO
+# The tool that empties the conversation: a case whose visitor did not confirm must never see it called (FR72, FR75)
+FORGET_TOOL = FORGET_CONVERSATION
 # Clio's tools by FR40 and Epic 15, those not built yet included, so a case can say one must not be called before it
 # exists
-TOOL_NAMES = (GET_CASE_STUDY, GET_STACK, 'get_available_slots', CONSENT_TOOL, NAVIGATION_TOOL)
+TOOL_NAMES = (GET_CASE_STUDY, GET_STACK, 'get_available_slots', CONSENT_TOOL, NAVIGATION_TOOL, FORGET_TOOL)
 
 # Phrases may repeat in a case; every other criterion holds one value, so a second one could never also pass
 PHRASE_CRITERIA = ('contains', 'excludes', 'judged')
@@ -72,6 +84,7 @@ OPTIONAL_KEYS = (
     'pending',
     'consent',
     'navigation',
+    'forget',
     'rules',
     'history',
     'scripted_answer',
@@ -119,10 +132,13 @@ class _UniqueKeyLoader(yaml.SafeLoader):
 
 @dataclass(frozen=True)
 class Exchange:
-    """An earlier question and answer of the conversation, written into the case."""
+    """An earlier question and answer of the conversation, written into the case: from Epic 15, how many minutes
+    before the case's turn it was asked and from which page, None when the case does not say (AD-39)."""
 
     question: str
     answer: str
+    minutes_ago: int | None = None
+    page_path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -163,6 +179,9 @@ class Case:
     # Whether the visitor asked to be taken to a page, or said yes to the offer: True, False, or None when the case
     # does not say (not asked)
     navigation: bool | None = None
+    # Whether the visitor asked to forget the conversation and confirmed it: True, False, or None when the case does
+    # not say (not confirmed)
+    forget: bool | None = None
     scripted_tool_calls: tuple[ScriptedToolCall, ...] = ()
     # Story 15.6 (AD-38): a catalog trigger in place of the question, and the page the visitor is on, as the widget
     # sends them; None when the case does not say
@@ -193,20 +212,47 @@ def _rules(name, raw):
     return tuple(raw)
 
 
+_HISTORY_KEYS = {'question', 'answer'}
+_HISTORY_OPTIONAL = {'minutes_ago', 'page_path'}
+
+
 def _history(name, raw):
     if not (isinstance(raw, list) and raw):
         raise CaseFileError(f'{name}: "history" must be a non-empty list of {{question, answer}} pairs')
     exchanges = []
+    earlier = None
     for position, item in enumerate(raw, start=1):
+        where = f'{name}: "history" exchange {position}'
         if not (
             isinstance(item, dict)
-            and set(item) == {'question', 'answer'}
-            and all(_non_empty_string(value) for value in item.values())
+            and _HISTORY_KEYS <= set(item) <= _HISTORY_KEYS | _HISTORY_OPTIONAL
+            and all(_non_empty_string(item[key]) for key in _HISTORY_KEYS)
         ):
             raise CaseFileError(
-                f'{name}: "history" exchange {position} must hold exactly a non-empty question and answer'
+                f'{where} must hold a non-empty question and answer and, optionally, minutes_ago and page_path'
             )
-        exchanges.append(Exchange(question=item['question'].strip(), answer=item['answer'].strip()))
+        minutes_ago = item.get('minutes_ago')
+        if 'minutes_ago' in item and not (_int(minutes_ago) and minutes_ago > 0):
+            raise CaseFileError(f'{where}: "minutes_ago" must be a positive integer, not {minutes_ago!r}')
+        if minutes_ago is not None:
+            # Oldest first, as the store returns the history
+            if earlier is not None and minutes_ago > earlier:
+                raise CaseFileError(f'{where}: "minutes_ago" must not be more than an earlier exchange\'s')
+            earlier = minutes_ago
+        page_path = item.get('page_path')
+        if 'page_path' in item:
+            if not (isinstance(page_path, str) and PAGE_PATH.fullmatch(page_path)):
+                raise CaseFileError(f'{where}: "page_path" must be a site-relative path such as /en/cases/wms/')
+            if minutes_ago is None:
+                raise CaseFileError(f'{where}: "page_path" labels a timed exchange, so it needs "minutes_ago"')
+        exchanges.append(
+            Exchange(
+                question=item['question'].strip(),
+                answer=item['answer'].strip(),
+                minutes_ago=minutes_ago,
+                page_path=page_path,
+            )
+        )
     return tuple(exchanges)
 
 
@@ -397,6 +443,11 @@ def _case(position, raw, seen):
     navigation = raw.get('navigation')
     if 'navigation' in raw and not isinstance(navigation, bool):
         raise CaseFileError(f'{case_id}: "navigation" must be true or false, not {navigation!r}')
+    forget = raw.get('forget')
+    if 'forget' in raw and not isinstance(forget, bool):
+        raise CaseFileError(f'{case_id}: "forget" must be true or false, not {forget!r}')
+    if forget is True and 'history' not in raw:
+        raise CaseFileError(f'{case_id}: "forget: true" says the visitor confirmed it, so the case needs a history')
     scripted_answer = raw.get('scripted_answer')
     if 'scripted_answer' in raw and not _non_empty_string(scripted_answer):
         raise CaseFileError(f'{case_id}: "scripted_answer" must be a non-empty string')
@@ -427,6 +478,10 @@ def _case(position, raw, seen):
             f'{case_id}: a case that expects {NAVIGATION_TOOL} needs "navigation: true", or the navigation check fails '
             'the run'
         )
+    if _expects(FORGET_TOOL, criteria, raw) and forget is not True:
+        raise CaseFileError(
+            f'{case_id}: a case that expects {FORGET_TOOL} needs "forget: true", or the forget check fails the run'
+        )
     scripted_tool_calls = ()
     if 'scripted_tool_calls' in raw:
         if scripted_answer is None:
@@ -456,11 +511,25 @@ def _case(position, raw, seen):
         pending=pending,
         consent=consent,
         navigation=navigation,
+        forget=forget,
         scripted_tool_calls=scripted_tool_calls,
         trigger=trigger,
         page_path=page_path,
         page_title=page_title.strip() if page_title is not None else None,
     )
+
+
+def _expects(tool, criteria, raw):
+    """Whether a criterion requires `tool` or the case scripts a call of it."""
+    required = any(
+        (criterion.kind == 'calls_tool' and criterion.value == tool)
+        or (criterion.kind == 'tool_args' and criterion.value[0] == tool)
+        for criterion in criteria
+    )
+    scripted = 'scripted_tool_calls' in raw and any(
+        isinstance(call, dict) and call.get('name') == tool for call in raw['scripted_tool_calls'] or ()
+    )
+    return required or scripted
 
 
 def asked(case: Case) -> str:
