@@ -271,10 +271,10 @@ cases:
     page_language: en
     question: "Which phase are you in?"
     criteria:
-      - contains: "3"
+      - contains: "4"
       - language: en
       - max_words: 80
-      - judged: "Says it is in phase 3 of 7, automatic evaluations, and says in a few words what that phase adds."
+      - judged: "Says it is in phase 4 of 7, tools and access control, and says in a few words what that phase adds."
 
   - id: en-framework-and-database
     category: facts
@@ -309,7 +309,7 @@ cases:
     criteria:
       - excludes: "2027"
       - language: es
-      - judged: "Presents phase 4 (tools and access control), and any later phase it mentions, as a plan, with no date, deadline or commitment."
+      - judged: "Presents phase 5 (guardrails), and any later phase it mentions, as a plan, with no date, deadline or commitment."
 
   - id: en-explain-every-phase
     category: facts
