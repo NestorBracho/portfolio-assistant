@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-30-2026 15:45
-last_updated: 12-05-2026 00:00
+last_updated: 12-09-2026 00:00
 project: portfolio-assistant
 project_key: NOKEY
 tracking_system: file-system
@@ -171,6 +171,18 @@ story_location: _bmad-output/implementation-artifacts
 #   facts cases matched to the log). 13.1 started 12-04-2026.
 #   Still open from #76: es-como-funcionas and es-servicios-pagina-en exceed 80 words; left for after 13.1, since it
 #   changes the same prompt.
+# Progress (12-09-2026): 13.1 (PR #78, clio-v12) and 13.2 (PR #79) merged; Epic 13 closed in code. Outside stories,
+#   merged: #80 (clio-v13: Clio says she is in phase 4), #81 (check_calendar counts Google's 403 as a refused write;
+#   CALENDAR_WEEKDAYS; es-telefono-direccion allows one question, as every other case), #82 (the refusal inside
+#   nested exception groups; Clio's knowledge says phase 4 is in production). #82 is not deployed yet.
+# Deployed by hand (12-09-2026): production was still on 8e695a1 (phase 3, clio-v8). The site's privacy notice was
+#   updated first (blogweb#98, NFR16), then main ca53ca9 deployed (run 48296079501: migrations 0008 and 0009), then
+#   66890bb (run 48318481397, #80 and #81). The instance's .env holds the calendar and lead settings;
+#   check_calendar reads free/busy only and Google refuses the write with 403; send_lead_emails is configured.
+#   The production Anthropic key had expired (replaced, it expires 2027-01-08); CI's key now lives in the Console's
+#   evaluation workspace, with its 10 USD monthly limit set.
+#   Not yet: HEALTHCHECK_LEADS_URL (no Healthchecks.io account yet), the lead proved end to end, runbook-leads
+#   section 5's proofs, the admin over the SSM tunnel. All belong to 14.1.
 # Deferred to Nestor (outside the repository):
 #   - The booking calendar and its Google booking page; a Google Cloud project with the Calendar MCP API, an OAuth
 #     client with a free/busy-only grant and its refresh token (12.2's runbook).
@@ -263,9 +275,9 @@ development_status:
   12-2-clio-offers-free-slots-from-nestor-s-calendar: done
   epic-12-retrospective: optional
 
-  epic-13: in-progress
-  13-1-a-lead-is-created-with-consent-under-limits-and-reaches-nest: in-progress
-  13-2-nestor-reviews-leads-in-an-admin-only-he-can-reach: backlog
+  epic-13: done
+  13-1-a-lead-is-created-with-consent-under-limits-and-reaches-nest: done
+  13-2-nestor-reviews-leads-in-an-admin-only-he-can-reach: done
   epic-13-retrospective: optional
 
   epic-14: backlog
