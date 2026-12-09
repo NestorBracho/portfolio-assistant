@@ -303,11 +303,11 @@ development_status:
   epic-15: in-progress
   15-1-clio-s-new-voice: in-progress
   15-2-page-events-enter-the-conversation-without-a-model-call: review # backend PR here (clio-v15, on clio-v14); the widget half in blogweb follows
-  15-3-clio-comments-in-the-tab-title: review # absence_line and tab phrases here (clio-v18), the title arc in blogweb follows
+  15-3-clio-comments-in-the-tab-title: review # absence_line and tab phrases here (clio-v19), the title arc in blogweb follows
   15-4-clio-prefers-the-dark-theme: review # catalog entries here (clio-v16); the behaviour in blogweb follows
   15-5-clio-s-image-and-the-error-pages: review # built in blogweb, branch claude/clio-sprite-error-pages-590013, no PR yet
   15-6-the-owls-on-the-site: review # backend PR here (trigger turns, owl phrases, clio-v16); the owls in blogweb follow
   15-7-clio-remembers-with-consent: backlog
-  15-8-clio-takes-the-visitor-to-other-pages: backlog
+  15-8-clio-takes-the-visitor-to-other-pages: in-progress # backend PR here (navigate_to, clio-v18); blogweb half waits for 15.6's owls
   15-9-epic-15-closes-measured: backlog
   epic-15-retrospective: optional

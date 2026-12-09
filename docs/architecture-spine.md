@@ -542,7 +542,8 @@ flowchart LR
 
 - **Binds:** FR74, NFR25
 - **Prevents:** the model sending the visitor to a made-up, external or wrong-language URL
-- **Rule:** `navigate_to(path)` is a client tool in `core/tools`. The set of valid paths is built from the URLs of
+- **Rule:** `navigate_to(path)` is a client tool in `core/tools`; it also takes `language`, the language of the answer,
+  since the server cannot know it when the tool runs (story 15.8). The set of valid paths is built from the URLs of
   indexed sections (through `KnowledgeLookup`) plus `NAVIGATION_FIXED_PATHS`, a setting, per language; a path outside
   the set for the answer's language returns `invalid` and nothing navigates. The response carries `navigation`
   (`{path}` or null). It is never served over MCP (AD-31).

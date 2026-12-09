@@ -129,6 +129,7 @@ def test_the_41st_message_in_20_minutes_is_a_static_429_reply_in_the_page_langua
         'reason': 'rate_limited',
         'sources': [],
         'absence_line': None,
+        'navigation': None,
     }
     assert response['Retry-After'] == str(1200 - 100)
     assert response['Cache-Control'] == 'no-store'
@@ -344,6 +345,7 @@ def test_without_a_valid_page_language_the_429_is_in_english(client, runner, lim
         'reason': 'rate_limited',
         'sources': [],
         'absence_line': None,
+        'navigation': None,
     }
 
 
@@ -375,6 +377,7 @@ def test_a_429_ignores_the_page_fields_valid_or_not(client, runner, limits):
             'reason': 'rate_limited',
             'sources': [],
             'absence_line': None,
+            'navigation': None,
         }
     assert runner.calls == []
 
@@ -458,6 +461,7 @@ def test_an_oversized_body_still_gets_the_429_reply(client, runner, limits, sett
         'reason': 'rate_limited',
         'sources': [],
         'absence_line': None,
+        'navigation': None,
     }
 
 

@@ -69,6 +69,7 @@ class ChatView(_PublicView):
             'reason': str(Reason.RATE_LIMITED),
             'sources': [],
             'absence_line': None,
+            'navigation': None,
         }
         raise RateLimited(reply, wait)
 
@@ -122,6 +123,8 @@ class ChatView(_PublicView):
                 'sources': [{'id': source.id, 'title': source.title, 'url': source.url} for source in result.sources],
                 # The tab title's line, built by the core without the model; null on static replies (FR64, AD-42)
                 'absence_line': result.absence_line,
+                # A page `navigate_to` validated against the site's real pages, never model text (AD-41, NFR25)
+                'navigation': None if result.navigation is None else {'path': result.navigation},
             }
         )
 

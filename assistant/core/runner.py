@@ -54,6 +54,8 @@ class TurnResult:
     # The tab title's continuation of the answer, from the catalog's template, without the model; None for a static
     # reply, or when the topic does not fit (FR64, AD-42)
     absence_line: str | None = None
+    # Epic 15 (AD-41): the site path the answer takes the visitor to; None for a static reply or when none
+    navigation: str | None = None
 
 
 class Runner:
@@ -116,7 +118,8 @@ class Runner:
                     raise TypeError(f'A stage must return Continue or Reply, not {type(outcome).__name__}')
                 turn = outcome.turn
                 if isinstance(outcome, Reply):
-                    answer, reason, sources, absence = outcome.answer, outcome.reason, (), None
+                    answer, reason, sources = outcome.answer, outcome.reason, ()
+                    absence, navigation = None, None
                     break
             else:
                 if turn.answer is None or not turn.answer.strip():
@@ -126,6 +129,7 @@ class Runner:
                 absence = absence_line_for(
                     self._catalog, turn.page_language, FALLBACK_LANGUAGE, sources, turn.page_title
                 )
+                navigation = turn.navigation
         except StageFailed as failed:
             # The stage's own turn holds calls it billed before failing; callers see the original exception
             cause = failed.__cause__ if failed.__cause__ is not None else failed
@@ -138,7 +142,12 @@ class Runner:
 
         self._record(turn, reason, answer, None)
         return TurnResult(
-            conversation_id=opened_id, answer=answer, reason=reason, sources=sources, absence_line=absence
+            conversation_id=opened_id,
+            answer=answer,
+            reason=reason,
+            sources=sources,
+            absence_line=absence,
+            navigation=navigation,
         )
 
     def _history(self, conversation_id):

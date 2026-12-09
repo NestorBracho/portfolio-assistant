@@ -321,6 +321,11 @@ class KnowledgeLookup(Protocol):
         both."""
         ...
 
+    def page_urls(self) -> tuple[str, ...]:
+        """Every distinct site URL an indexed chunk carries, sorted: the pages `navigate_to` may take a visitor to,
+        with the fixed ones (AD-41)."""
+        ...
+
 
 @runtime_checkable
 class Calendar(Protocol):

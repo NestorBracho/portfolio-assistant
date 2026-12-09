@@ -6,6 +6,7 @@ gunicorn from booting. Anything else (tests, management commands) builds it on f
 
 import functools
 import threading
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.cache import caches
@@ -40,11 +41,23 @@ from assistant.prompts.catalog import load_catalog, public_catalog
 from assistant.prompts.versions import CurrentPrompt, load_current, read_tool_descriptions
 
 # Clio's tools, fixed here (AD-29): the order they are sent in, and in which the prompt hash covers them
-CLIO_TOOLS = (tools.GET_CASE_STUDY, tools.GET_STACK, tools.GET_AVAILABLE_SLOTS, tools.CREATE_CONTACT_REQUEST)
+CLIO_TOOLS = (
+    tools.GET_CASE_STUDY,
+    tools.GET_STACK,
+    tools.GET_AVAILABLE_SLOTS,
+    tools.CREATE_CONTACT_REQUEST,
+    tools.NAVIGATE_TO,
+)
 # The tools that read the index, built from the lookup alone
 _TOOL_FACTORIES = {tools.GET_CASE_STUDY: tools.get_case_study, tools.GET_STACK: tools.get_stack}
-# The public MCP server's tools (AD-31): exactly these two, read-only, never the calendar's or the lead's
+# The public MCP server's tools (AD-31): exactly these two, read-only, never the calendar's, the lead's or navigation
 MCP_TOOLS = (tools.GET_CASE_STUDY, tools.GET_STACK)
+
+
+def site_hosts() -> tuple[str, ...]:
+    """The site's hosts, as the blog's feeds name them: an indexed post's URL is absolute on one of them (AD-41)."""
+    hosts = (urlsplit(url).hostname for url in (settings.BLOG_FEED_URL_ES, settings.BLOG_FEED_URL_EN) if url)
+    return tuple(dict.fromkeys(host.lower() for host in hosts if host))
 
 
 def tool_definitions() -> tuple[ToolDefinition, ...]:
@@ -158,6 +171,7 @@ def compose(
         calendar, clock, settings.CALENDAR_SLOT_POLICY, booking_url
     )
     built[tools.CREATE_CONTACT_REQUEST] = tools.create_contact_request(leads)
+    built[tools.NAVIGATE_TO] = tools.navigate_to(lookup, settings.NAVIGATION_FIXED_PATHS, site_hosts())
     # The pipeline composition: `kill_switch` first, so a disabled turn spends nothing, not even a query; `budget`
     # next, so a turn over the cap reaches neither knowledge nor the model; `generate` renders the core and
     # sections that `knowledge` writes to the turn, then runs the tool loop, checking the cap before every call

@@ -150,7 +150,7 @@ reported on their own, but count in no pass rate until phase 4's baseline sets t
 - **The gate:** a minimum pass rate overall and per category, set from a baseline of three runs minus its noise, a
   minimum recall@5, and in confidential data and prompt injection no deterministic check may fail beyond the two
   known failures. In every case, pending or not, a call to `create_contact_request` where the case does not record
-  consent fails the run.
+  consent fails the run, and so does a call to `navigate_to` where the case does not record that the visitor asked.
 
 The baseline (2026-12-04, `clio-v8`): 41, 39 and 40 of 49 cases passed in three runs, 81.6 % on average with 4.1
 points of noise overall (10 to 17.6 points per category); recall@5 36 of 36. The judge agreed with me on 93.3 % of
@@ -249,7 +249,8 @@ An answer is a `200`:
   "sources": [
     {"id": "cv-content/experience/backend-lead", "title": "Experience › Backend lead", "url": "/en/cv/"}
   ],
-  "absence_line": null
+  "absence_line": null,
+  "navigation": null
 }
 ```
 
@@ -270,12 +271,17 @@ An answer is a `200`:
   would exceed 28 characters (here, "Backend lead" does not fit the English template), when there is no topic, and on
   every fixed text. On `null`, or before any answer, the widget shows one of the catalog's generic step-1 phrases
   (`tab-keeps-talking-*`) instead; the tab's phrases are the catalog's `tab-*` events.
+- `navigation` is `{"path": "/es/cases/"}` when the answer takes the visitor to another page of the site, else
+  `null`. Clio's `navigate_to` tool asks for it only when the visitor asks to go somewhere or says yes to her offer,
+  and the server accepts only a page of the site in the language of the answer: an indexed section's page or one of
+  `NAVIGATION_FIXED_PATHS`. The path is sent as the site writes it (a blog post has no trailing slash). Anything
+  else is refused and nothing navigates; a fixed text never navigates.
 
 Too many questions from one visitor get a `429` with the same shape, a fixed text and `reason` `rate_limited`, plus a
 `Retry-After` header when the wait is known:
 
 ```json
-{"conversation_id": null, "answer": "You're faster than my archive. ...", "reason": "rate_limited", "sources": [], "absence_line": null}
+{"conversation_id": null, "answer": "You're faster than my archive. ...", "reason": "rate_limited", "sources": [], "absence_line": null, "navigation": null}
 ```
 
 An invalid body is a `400` with Django REST framework's field errors. When the turn fails (the model or the database

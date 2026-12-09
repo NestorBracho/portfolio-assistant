@@ -29,3 +29,6 @@ class PgvectorLookup:
 
     def stack(self, area: str, language: str | None = None) -> Lookup:
         return _lookup(knowledge_lookup.stack_chunks(area, language), knowledge_lookup.known_areas)
+
+    def page_urls(self) -> tuple[str, ...]:
+        return tuple(knowledge_lookup.page_urls())

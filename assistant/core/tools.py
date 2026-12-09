@@ -1,5 +1,5 @@
-"""The tools Clio may call: their specs, their pure validators and the functions that run them (FR40-FR44, FR46;
-AD-29, AD-30, AD-33).
+"""The tools Clio may call: their specs, their pure validators and the functions that run them (FR40-FR44, FR46, FR74;
+AD-29, AD-30, AD-33, AD-41).
 
 A `ToolSpec` is the part of a tool that needs no port: its name, its input schema (no field beyond those listed), a
 pure validator, and the names of the arguments a turn may keep (AD-34). A `Tool` pairs a spec with the function that
@@ -11,6 +11,9 @@ prompt's version, and `definitions` joins it to the spec at wiring time.
 readable error with outcome `invalid`, and the port is never called; a key the index does not know is `invalid` too,
 and its error lists the known ones; any other exception from the run is outcome `failed`, with a generic message, and
 is logged by its kind only. A tool's own failure never raises (AD-5). Standard library only (AD-1).
+
+`navigate_to` (Epic 15, AD-41) is a client tool: it writes nothing and returns the page the visitor is taken to, which
+`generate` puts on an answered turn. Its pages are built from the index's URLs and a fixed list, per language.
 
 `create_contact_request` is the one tool that writes (AD-29): it saves a lead through `LeadStore`. Its arguments are a
 visitor's personal data, so none of them is ever recorded, logged or quoted in an error; its record keeps the lead's
@@ -24,6 +27,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from assistant.core import slots
@@ -53,6 +57,7 @@ GET_CASE_STUDY = 'get_case_study'
 GET_STACK = 'get_stack'
 GET_AVAILABLE_SLOTS = 'get_available_slots'
 CREATE_CONTACT_REQUEST = 'create_contact_request'
+NAVIGATE_TO = 'navigate_to'
 # What a turn keeps of a recorded argument or an unknown tool's name: never more than this many characters (AD-34)
 RECORDED_CHARS = 64
 SLUG_MAX_CHARS = CASE_SLUG_MAX_CHARS
@@ -104,6 +109,8 @@ class Result:
     sections: tuple[Section, ...] = ()
     outcome: Outcome = Outcome.OK
     lead_id: str | None = None
+    # The site path the visitor is taken to, for `navigate_to` alone (AD-41)
+    navigation: str | None = None
 
 
 @dataclass(frozen=True)
@@ -144,6 +151,7 @@ class Executed:
     output: ToolOutput
     record: ToolCallRecord
     sections: tuple[Section, ...] = ()
+    navigation: str | None = None
 
 
 def _object_schema(properties: Mapping, required: tuple[str, ...]) -> Mapping:
@@ -313,8 +321,52 @@ LEAD_SPEC = ToolSpec(
     recorded=(),
 )
 
+# Navigation (FR74, AD-41). A site path is a language, then slug segments: letters of either case, digits, `_` and
+# `-`, as the blog's post slugs may be (`persistence/blog_feed`), so no host, query, fragment, dot segment or encoded
+# character can pass
+SITE_PATH = re.compile(r'/(es|en)(/[A-Za-z0-9_-]+)*/?')
+# An invalid call lists at most this many of the language's pages, the fixed ones first, so a refusal's cost does not
+# grow with the index
+LISTED_PAGES = 30
+SITE_PATH_MAX_CHARS = 200
+# A fixed path written with `{lang}` stands for the same page in each language
+LANGUAGE_SLOT = '{lang}'
+_NAVIGATION_FIELDS = ('path', 'language')
+
+
+def _validate_navigation(arguments: object) -> Mapping[str, str]:
+    """`{path, language}`, both required: the shape only. Whether the path is a page of the site is the run's."""
+    if not isinstance(arguments, Mapping):
+        raise InvalidArguments('The arguments must be an object with "path" and "language".')
+    extra = sorted(str(name) for name in arguments if name not in _NAVIGATION_FIELDS)
+    if extra:
+        raise InvalidArguments(f'Unexpected argument {", ".join(extra)}: this tool takes only "path" and "language".')
+    language = arguments.get('language')
+    if language not in LANGUAGES:
+        raise InvalidArguments(f'"language" is required: the language of your answer, one of {", ".join(LANGUAGES)}.')
+    path = arguments.get('path')
+    if not isinstance(path, str):
+        raise InvalidArguments('"path" is required and must be a string.')
+    if len(path) > SITE_PATH_MAX_CHARS or not SITE_PATH.fullmatch(path):
+        raise InvalidArguments('"path" must be a path of this site, such as /en/cases/: no host, query or fragment.')
+    return {'path': path, 'language': language}
+
+
+NAVIGATE_SPEC = ToolSpec(
+    name=NAVIGATE_TO,
+    input_schema=_object_schema(
+        {
+            'path': {'type': 'string', 'pattern': f'^{SITE_PATH.pattern}$', 'maxLength': SITE_PATH_MAX_CHARS},
+            'language': _LANGUAGE_SCHEMA,
+        },
+        _NAVIGATION_FIELDS,
+    ),
+    validate=_validate_navigation,
+    recorded=_NAVIGATION_FIELDS,
+)
+
 SPECS: Mapping[str, ToolSpec] = MappingProxyType(
-    {spec.name: spec for spec in (CASE_STUDY_SPEC, STACK_SPEC, SLOTS_SPEC, LEAD_SPEC)}
+    {spec.name: spec for spec in (CASE_STUDY_SPEC, STACK_SPEC, SLOTS_SPEC, LEAD_SPEC, NAVIGATE_SPEC)}
 )
 
 
@@ -465,8 +517,100 @@ def create_contact_request(leads: LeadStore) -> Tool:
     return Tool(LEAD_SPEC, run)
 
 
+NAVIGATED_MESSAGE = (
+    'The visitor will be taken to {path} once your answer shows, with the chat still open. Say in a few words where '
+    'you are taking them.'
+)
+
+
+def _path_key(path: str) -> str:
+    """The same page with or without its trailing slash: `/es/cases/` and `/es/cases` are one key, `/es/` is `/es`."""
+    return path.rstrip('/') or path
+
+
+def _path_language(path: str) -> str:
+    return path.split('/')[1]
+
+
+def expand_fixed_paths(paths: Iterable[str]) -> tuple[str, ...]:
+    """The fixed paths with each `{lang}` written once per language, in order and without repeats. A path that is not
+    a site path raises ValueError, naming it: the setting is wrong, and the wiring stops."""
+    expanded: dict[str, None] = {}
+    for path in paths:
+        for written in (
+            [path.replace(LANGUAGE_SLOT, language) for language in LANGUAGES] if LANGUAGE_SLOT in path else [path]
+        ):
+            if len(written) > SITE_PATH_MAX_CHARS or not SITE_PATH.fullmatch(written):
+                raise ValueError(f'NAVIGATION_FIXED_PATHS: {path!r} is not a site path such as /{{lang}}/cases/')
+            expanded.setdefault(written, None)
+    return tuple(expanded)
+
+
+def site_path(url: str, site_hosts: Iterable[str]) -> str | None:
+    """The site path an indexed URL points to, or None: a site-relative URL, or an https one on one of the site's
+    hosts, whose path is a site path. Its query and fragment are dropped: the page is what the visitor is taken to."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        # One malformed indexed URL is one page fewer, never a tool that always fails
+        return None
+    if parts.scheme or parts.netloc:
+        if parts.scheme != 'https' or (host or '').lower() not in {host.lower() for host in site_hosts}:
+            return None
+    elif not url.startswith('/'):
+        return None
+    path = parts.path
+    if len(path) > SITE_PATH_MAX_CHARS or not SITE_PATH.fullmatch(path):
+        return None
+    return path
+
+
+def navigable_paths(
+    urls: Iterable[str], fixed_paths: Iterable[str], site_hosts: Iterable[str] = ()
+) -> Mapping[str, Mapping[str, str]]:
+    """Per language, the pages a visitor may be taken to (AD-41): the fixed paths first, then the site paths of the
+    indexed URLs, each keyed by `_path_key` to the first spelling seen."""
+    pages: dict[str, dict[str, str]] = {language: {} for language in LANGUAGES}
+    found = (site_path(url, site_hosts) for url in urls)
+    for path in (*fixed_paths, *(path for path in found if path is not None)):
+        pages[_path_language(path)].setdefault(_path_key(path), path)
+    return MappingProxyType({language: MappingProxyType(paths) for language, paths in pages.items()})
+
+
+def navigate_to(lookup: KnowledgeLookup, fixed_paths: Iterable[str] = (), site_hosts: Iterable[str] = ()) -> Tool:
+    """`navigate_to(path, language)`: takes the visitor to a page of the site (FR74, AD-41). The page must be an
+    indexed section's or a fixed one, in `language`, the language of Clio's answer; anything else is `invalid` and
+    nothing navigates. The index is read on each call, so a page published since startup is valid at once. Writes
+    nothing; `fixed_paths` may hold `{lang}` and a wrong one raises ValueError here, at wiring time."""
+    fixed = expand_fixed_paths(fixed_paths)
+    hosts = tuple(site_hosts)
+
+    def run(arguments: Mapping[str, str], context: ToolContext | None = None) -> Result:
+        path, language = arguments['path'], arguments['language']
+        pages = navigable_paths(lookup.page_urls(), fixed, hosts)[language]
+        page = pages.get(_path_key(path))
+        if page is None:
+            shown = list(pages.values())[:LISTED_PAGES]
+            listed = ', '.join(shown) or 'none'
+            if len(pages) > LISTED_PAGES:
+                listed += ', and others'
+            raise InvalidArguments(
+                f'"{path}" is not a page of this site in "{language}", so nothing navigates. Pages in "{language}": '
+                f'{listed}.'
+            )
+        return Result(content=NAVIGATED_MESSAGE.format(path=page), navigation=page)
+
+    return Tool(NAVIGATE_SPEC, run)
+
+
 # What the model reads when a tool's port failed: the lookup's message unless the tool has its own
-FAILED_MESSAGES: Mapping[str, str] = MappingProxyType({CREATE_CONTACT_REQUEST: LEAD_FAILED_MESSAGE})
+NAVIGATION_FAILED_MESSAGE = (
+    "The site's pages could not be read, so nothing navigates. Tell the visitor which section to open instead."
+)
+FAILED_MESSAGES: Mapping[str, str] = MappingProxyType(
+    {CREATE_CONTACT_REQUEST: LEAD_FAILED_MESSAGE, NAVIGATE_TO: NAVIGATION_FAILED_MESSAGE}
+)
 
 
 def definitions(specs: Iterable[ToolSpec], descriptions: Mapping[str, str]) -> tuple[ToolDefinition, ...]:
@@ -534,4 +678,5 @@ def execute(tools: Mapping[str, Tool], use: ToolUse, context: ToolContext | None
             lead_id=result.lead_id,
         ),
         sections=result.sections,
+        navigation=result.navigation,
     )

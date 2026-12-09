@@ -48,6 +48,11 @@ def known_slugs() -> list[str]:
     return sorted(set(KnowledgeChunk.objects.exclude(case_slug='').values_list('case_slug', flat=True)))
 
 
+def page_urls() -> list[str]:
+    """Every distinct non-empty URL some chunk carries, sorted."""
+    return sorted(set(KnowledgeChunk.objects.exclude(url='').values_list('url', flat=True)))
+
+
 def known_areas() -> list[str]:
     """Every stack area some chunk carries, sorted."""
     return sorted({area for areas in KnowledgeChunk.objects.values_list('stack_areas', flat=True) for area in areas})
