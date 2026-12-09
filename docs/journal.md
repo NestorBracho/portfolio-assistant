@@ -541,6 +541,27 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   words because "how do you work?" got how she answers and then the phases. The sources line counts toward the 80
   too. `clio-v14` separates the two: how she works is how she answers; the phases are offered, not told. Source: the
   live run of story 14.1's baseline (48357909181), story 15.1.
+- **What Clio says without the model still has to reach her history, and only as she said it.** The site's owls,
+  tab and theme speak fixed phrases with no model call, so Clio could repeat or contradict them. Story 15.2 lets the
+  chat request carry what happened as ids from a catalog in the repository, never as text: an id the catalog does not
+  know is dropped and logged by id, and the phrase the history says she said comes from the catalog, so no browser can
+  write "Clio said X" into it. Source: story 15.2's backend PR, [architecture-spine.md](architecture-spine.md) AD-37.
+- **One phrase per id, so "you said" is never a guess.** A catalog entry could have held a list of phrases for the
+  owl's cycles; the event would then need to say which one, or the history would have to pick. One phrase per
+  language per id keeps the history exact, and a cycle of three phrases is three ids. Source: story 15.2.
+- **Events sit beside the history, not in it.** Stored events have their own cap (five) outside the ten exchanges, and
+  reach the model as `<page_event>` notes at the start of the first visitor message after them, each saying it is not
+  the visitor's words. The model's port did not change: the stage builds the notes, so the knowledge stage still
+  embeds the visitor's last real question. A test fills a conversation with thirty events and checks the ten
+  exchanges are all still there. Source: story 15.2.
+- **A cacheable answer needs every layer to agree.** The catalog is the API's first response meant to be cached, but
+  Django's middleware and nginx both stamped every response `no-store`, the second after hiding the first's. The
+  exception is now explicit at both: a view marks the one response, and nginx maps only that path's `200` to an hour's
+  cache, so a `502` there is never kept at the edge. Source: story 15.2.
+- **Two stories that each change the prompt's hash cannot both be the next version.** The catalog's phrases are in
+  the prompt hash, so story 15.2 needs a new prompt version while story 15.1 writes `clio-v14` in parallel. 15.2 took
+  `clio-v15`, changing only the version line of `clio.md`; whichever merges second rebases and records its hash
+  again. Source: story 15.2's backend PR.
 
 ## Open questions for the post
 

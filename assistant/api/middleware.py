@@ -19,14 +19,18 @@ logger = logging.getLogger('assistant.api.requests')
 
 
 class NoStoreMiddleware:
-    """Personal answers are never cached, by Cloudflare or a browser: `Cache-Control: no-store` on every response."""
+    """Personal answers are never cached, by Cloudflare or a browser: `Cache-Control: no-store` on every response.
+
+    The one exception is a 200 whose view marked it `public_cache`: the page-event catalog (story 15.2), the same
+    public text for everyone, keeps the Cache-Control its view set."""
 
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
         response = self.get_response(request)
-        response['Cache-Control'] = 'no-store'
+        if not (getattr(response, 'public_cache', False) and response.status_code == 200):
+            response['Cache-Control'] = 'no-store'
         return response
 
 

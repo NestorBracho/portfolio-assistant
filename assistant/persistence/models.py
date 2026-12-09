@@ -1,5 +1,6 @@
 """Conversations and their messages, one message per chat turn (FR6, AD-8, AD-10), the knowledge chunks the
-retrieval index holds (FR15, ADR 8), and the leads Clio passes on to Nestor (FR49, AD-33).
+retrieval index holds (FR15, ADR 8), the leads Clio passes on to Nestor (FR49, AD-33) and the page events the site
+reports (FR62, AD-37).
 
 Only the `django_store` adapter, the admin, migrations and management commands use these models; the core works with
 its own dataclasses.
@@ -83,6 +84,9 @@ class Message(models.Model):
     # read-only tools' arguments and a lead's id (AD-34). Null when the turn called none or the message predates
     # phase 4. Nullable (AD-14)
     tool_calls = models.JSONField(null=True, blank=True)
+    # The version of the page-event catalog the turn ran with (Epic 15, AD-8, AD-37). Null when the message predates
+    # it. Nullable (AD-14)
+    catalog_version = models.CharField(max_length=32, null=True, blank=True)
     # A bad or invented answer, flagged by Nestor in the admin with a short note (story 4.2). Kept when the purge
     # empties the texts (AD-9). Database defaults too, so an image that predates the columns keeps inserting (AD-14)
     bad_answer = models.BooleanField(default=False, db_default=False)
@@ -194,3 +198,30 @@ class Lead(models.Model):
 
     def __str__(self):
         return str(self.id)
+
+
+class PageEvent(models.Model):
+    """A significant page event the visitor's browser reported with a chat request (FR62, AD-37): the catalog's id,
+    the page it happened on and when. Only the `django_store` adapter creates one; the runner shows the last few in the
+    history. `purge_texts` empties its page path after 90 days, keeping the row (AD-9); an emptied event leaves the
+    history. It holds no text the browser wrote: the id is the catalog's and the path is validated by the API.
+    """
+
+    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name='page_events')
+    event_id = models.CharField(max_length=64)
+    # The site-relative path, as the API validated it; '' once purged
+    page_path = models.CharField(max_length=200, blank=True)
+    # When it happened, as the browser reported it, never later than the request it rode on
+    occurred_at = models.DateTimeField()
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['occurred_at']
+        indexes = [models.Index(fields=['conversation', 'occurred_at'], name='page_event_history')]
+        # A widget retrying a failed request sends the same events again: they are stored once
+        constraints = [
+            models.UniqueConstraint(fields=['conversation', 'event_id', 'occurred_at'], name='one_page_event_per_time')
+        ]
+
+    def __str__(self):
+        return f'{self.occurred_at:%Y-%m-%d %H:%M:%S} {self.event_id}'

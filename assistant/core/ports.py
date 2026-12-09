@@ -22,10 +22,33 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class Exchange:
-    """One earlier question and its answer, as history for the model."""
+    """One earlier question and its answer, as history for the model. `at` is when the turn started, so page events
+    can be placed between exchanges (AD-37); None when the store does not say. It does not take part in equality."""
 
     question: str
     answer: str
+    at: datetime | None = field(default=None, compare=False)
+
+
+@dataclass(frozen=True)
+class PageEvent:
+    """A page event as the browser reported it and the API checked it (FR62, AD-37): a catalog id, the site-relative
+    path of the page it happened on, and when, timezone-aware. Never text."""
+
+    id: str
+    path: str
+    at: datetime
+
+
+@dataclass(frozen=True)
+class HistoryEvent:
+    """A stored page event as the history shows it (AD-16, AD-37): when and where it happened, what happened (the
+    catalog's label) and the phrase Clio said, from the catalog, never from the browser (NFR25)."""
+
+    at: datetime
+    path: str
+    label: str
+    phrase: str
 
 
 @dataclass(frozen=True)
@@ -249,6 +272,15 @@ class ConversationStore(Protocol):
         ...
 
     def save(self, record: TurnRecord) -> None: ...
+
+    def save_events(self, conversation_id: UUID, events: tuple[PageEvent, ...]) -> None:
+        """Store `events`, significant ones the runner already checked against the catalog, in the conversation. An
+        event the conversation already holds (same id and time) is not stored again."""
+        ...
+
+    def recent_events(self, conversation_id: UUID, limit: int) -> tuple[PageEvent, ...]:
+        """The last `limit` stored events still holding their page path (the purge empties it), oldest first."""
+        ...
 
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:
         """The spend of the messages created in `[start, end)`, from their `cost_eur` (AD-7). A message saved without a

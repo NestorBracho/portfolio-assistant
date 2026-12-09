@@ -14,6 +14,8 @@ RUNNER_FIELDS = {
     'question',
     'page_language',
     'visitor_key',
+    'history_events',
+    'catalog_version',
     'history',
     'page_path',
     'page_title',

@@ -70,7 +70,7 @@ def test_an_allowed_preflight_is_answered_for_its_origin(client):
     response = _preflight(client, SITE)
     assert response.status_code == 200
     assert response['Access-Control-Allow-Origin'] == SITE
-    assert response['Access-Control-Allow-Methods'] == 'OPTIONS, POST'
+    assert response['Access-Control-Allow-Methods'] == 'GET, OPTIONS, POST'
     assert response['Access-Control-Allow-Headers'] == 'accept, content-type'
     assert response['Access-Control-Max-Age'] == '86400'
     assert 'Access-Control-Allow-Credentials' not in response

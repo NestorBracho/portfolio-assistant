@@ -1,0 +1,35 @@
+{
+  "version": "catalog-v1",
+  "entries": [
+    {
+      "id": "example-significant",
+      "kind": "event",
+      "significant": true,
+      "label": "a placeholder event that the site never sends",
+      "phrases": {
+        "es": "Frase de ejemplo: este evento todavía no existe en la página.",
+        "en": "Placeholder phrase: this event does not exist on the page yet."
+      }
+    },
+    {
+      "id": "example-passing",
+      "kind": "event",
+      "significant": false,
+      "label": "a placeholder event that is never stored",
+      "phrases": {
+        "es": "Frase de ejemplo que no se guarda.",
+        "en": "Placeholder phrase that is not stored."
+      }
+    },
+    {
+      "id": "example-trigger",
+      "kind": "trigger",
+      "significant": false,
+      "label": "a placeholder trigger that no turn uses yet",
+      "phrases": {
+        "es": "Disparador de ejemplo.",
+        "en": "Placeholder trigger."
+      }
+    }
+  ]
+}

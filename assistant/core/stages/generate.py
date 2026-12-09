@@ -26,6 +26,7 @@ from string import Template
 from assistant.core import citations
 from assistant.core.markup import escape
 from assistant.core.messages import message_for
+from assistant.core.page_events import with_page_events
 from assistant.core.ports import Clock, LanguageModel, Section, ToolDefinition, ToolStep, Usage
 from assistant.core.pricing import Prices, UnknownModelError, ceiling_cost_eur, cost_eur
 from assistant.core.tools import Tool, ToolContext, execute
@@ -123,6 +124,8 @@ class Generate:
 
     def __call__(self, turn: Turn) -> Continue | Reply:
         system_prompt = self.render(turn)
+        # Stored page events reach the model as labelled notes beside the history, never as questions (AD-37)
+        history, question = with_page_events(turn.history, turn.question, turn.history_events)
         started = self._monotonic()
         usages = turn.usages
         steps: tuple[ToolStep, ...] = ()
@@ -155,8 +158,8 @@ class Generate:
             try:
                 completion = self._model.complete(
                     system_prompt,
-                    turn.history,
-                    turn.question,
+                    history,
+                    question,
                     tools=self._definitions,
                     steps=steps,
                     timeout=timeout,

@@ -409,7 +409,9 @@ def test_the_model_is_built_with_the_settings_output_cap(monkeypatch, settings):
 
 def test_the_prompt_hash_covers_the_tools_as_sent():
     *_, generate = wiring.build_runner()._stages
-    with_tools = load_current(tools=[definition.as_sent() for definition in wiring.tool_definitions()])
+    with_tools = load_current(
+        tools=[definition.as_sent() for definition in wiring.tool_definitions()], catalog=wiring.catalog_data()
+    )
     assert generate._system_prompt.hash == with_tools.hash != load_current().hash
 
 

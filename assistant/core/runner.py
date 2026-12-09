@@ -1,16 +1,29 @@
-"""Runs one chat turn through an ordered tuple of stages and always records it (AD-3, AD-5, AD-16)."""
+"""Runs one chat turn through an ordered tuple of stages and always records it (AD-3, AD-5, AD-16).
+
+From Epic 15 a turn may bring page events (AD-37): the runner keeps those the catalog knows as significant events,
+stores them in the conversation, and shows the last `HISTORY_EVENT_LIMIT` stored events beside the history, outside
+`HISTORY_LIMIT`. An unknown id is dropped and logged by id only; a failure storing or reading events never fails the
+turn.
+"""
 
 import json
 import logging
 import uuid
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from uuid import UUID
 
-from assistant.core.ports import Clock, ConversationStore, Section, TurnRecord
+from assistant.core.catalog import ID_PATTERN, Catalog
+from assistant.core.messages import FALLBACK_LANGUAGE
+from assistant.core.ports import Clock, ConversationStore, HistoryEvent, PageEvent, Section, TurnRecord
 from assistant.core.turn import Continue, Reason, Reply, Stage, StageFailed, Turn
 
 HISTORY_LIMIT = 10
+# AD-37: the stored page events the history shows, outside HISTORY_LIMIT, so they never displace an exchange
+HISTORY_EVENT_LIMIT = 5
+# The languages a page path starts with; any other path shows the phrase in the turn's language
+_PATH_LANGUAGES = ('es', 'en')
 
 logger = logging.getLogger(__name__)
 
@@ -30,10 +43,14 @@ class TurnResult:
 
 
 class Runner:
-    def __init__(self, store: ConversationStore, clock: Clock, stages: tuple[Stage, ...]):
+    def __init__(
+        self, store: ConversationStore, clock: Clock, stages: tuple[Stage, ...], catalog: Catalog | None = None
+    ):
         self._store = store
         self._clock = clock
         self._stages = tuple(stages)
+        # Without a catalog every event is dropped and no message records a catalog version
+        self._catalog = Catalog() if catalog is None else catalog
 
     def run(
         self,
@@ -44,12 +61,16 @@ class Runner:
         page_path: str | None = None,
         page_title: str | None = None,
         visitor_key: str | None = None,
+        events: Iterable[PageEvent] = (),
     ) -> TurnResult:
         # A failure before the turn exists raises without a record
         started_at = self._clock.now()
         opened_id = self._store.open(conversation_id)
         is_known = conversation_id is not None and opened_id == conversation_id
         history = self._store.recent_exchanges(opened_id, HISTORY_LIMIT) if is_known else ()
+        # The events ride on this request, so they land in the conversation it opened: never one of their own
+        stored = self._store_events(opened_id, events, started_at)
+        history_events = self._history_events(opened_id, page_language) if is_known or stored else ()
         turn = Turn(
             conversation_id=opened_id,
             message_id=uuid.uuid4(),
@@ -60,6 +81,8 @@ class Runner:
             page_path=page_path,
             page_title=page_title,
             visitor_key=visitor_key,
+            history_events=history_events,
+            catalog_version=self._catalog.version,
         )
 
         try:
@@ -89,6 +112,59 @@ class Runner:
         self._record(turn, reason, answer, None)
         return TurnResult(conversation_id=opened_id, answer=answer, reason=reason, sources=sources)
 
+    def _store_events(self, conversation_id, events, started_at):
+        """Stores the significant events the catalog knows, at no later than the turn's start; True when any was."""
+        kept = []
+        for event in events:
+            entry = self._catalog.event(event.id)
+            if entry is None:
+                # By id only, and only an id of the catalog's shape: never text the browser sent (NFR25)
+                logged_id = event.id if isinstance(event.id, str) and ID_PATTERN.fullmatch(event.id) else None
+                logger.warning(
+                    json.dumps(
+                        {
+                            'event': 'page_event_dropped',
+                            'event_id': logged_id,
+                            'conversation_id': str(conversation_id),
+                            'catalog_version': self._catalog.version,
+                        }
+                    )
+                )
+            elif entry.significant:
+                # A browser clock ahead of the server's cannot place an event after the question it rode on
+                placed = replace(event, at=min(event.at, started_at))
+                # The same event twice in one request is one event; the store ignores one it already holds
+                if placed not in kept:
+                    kept.append(placed)
+        if not kept:
+            return False
+        try:
+            self._store.save_events(conversation_id, tuple(kept))
+        except Exception as error:
+            logger.error(json.dumps(_event_failure('page_events_not_saved', conversation_id, error)))
+            return False
+        return True
+
+    def _history_events(self, conversation_id, page_language):
+        """The last stored events the catalog still knows, as the history shows them; none when they cannot be read."""
+        try:
+            stored = self._store.recent_events(conversation_id, HISTORY_EVENT_LIMIT)
+        except Exception as error:
+            logger.error(json.dumps(_event_failure('page_events_not_read', conversation_id, error)))
+            return ()
+        shown = []
+        for event in stored:
+            entry = self._catalog.event(event.id)
+            if entry is None:
+                continue
+            language = _path_language(event.path) or page_language
+            shown.append(
+                HistoryEvent(
+                    at=event.at, path=event.path, label=entry.label, phrase=entry.phrase(language, FALLBACK_LANGUAGE)
+                )
+            )
+        return tuple(shown)
+
     def _record(self, turn, reason, answer, error_kind):
         # A wall clock can step back; a latency is never negative
         latency_ms = max(0, (self._clock.now() - turn.started_at) // timedelta(milliseconds=1))
@@ -98,6 +174,16 @@ class Runner:
         except Exception as save_error:
             # No exc_info: a database error can quote the visitor's text
             logger.error(json.dumps(_loggable_fields(record, type(save_error).__name__)))
+
+
+def _path_language(path):
+    parts = path.split('/')
+    return parts[1] if len(parts) > 1 and parts[0] == '' and parts[1] in _PATH_LANGUAGES else None
+
+
+def _event_failure(event, conversation_id, error):
+    # The error's kind only: a database error can quote a row
+    return {'event': event, 'error_kind': type(error).__name__, 'conversation_id': str(conversation_id)}
 
 
 def _sources(turn):
@@ -138,6 +224,7 @@ def _loggable_fields(record, save_error_kind):
         'tool_calls': [record.as_dict() for record in turn.tool_calls],
         'prompt_version': turn.prompt_version,
         'prompt_hash': turn.prompt_hash,
+        'catalog_version': turn.catalog_version,
     }
 
 

@@ -1,6 +1,7 @@
 """The `ConversationStore` port backed by PostgreSQL through the Django ORM (AD-10, AD-15, AD-16).
 
-Every value that leaves this module is a core type (`UUID`, `Exchange`): no model or queryset reaches the core.
+Every value that leaves this module is a core type (`UUID`, `Exchange`, `PageEvent`): no model or queryset reaches the
+core.
 """
 
 import logging
@@ -10,10 +11,11 @@ from uuid import UUID
 
 from django.db.models import Q, Sum
 
-from assistant.core.ports import Exchange, TurnRecord
+from assistant.core.ports import Exchange, PageEvent, TurnRecord
 from assistant.core.pricing import UnknownModelError, ceiling_cost_eur, cost_eur
 from assistant.core.turn import Reason
 from assistant.persistence.models import Conversation, Message
+from assistant.persistence.models import PageEvent as PageEventRow
 
 logger = logging.getLogger(__name__)
 
@@ -35,9 +37,28 @@ class DjangoConversationStore:
             .exclude(answer__isnull=True)
             .exclude(answer='')
             .order_by('-created_at', '-id')  # the id only makes ties deterministic
-            .values_list('question', 'answer')[:limit]
+            .values_list('question', 'answer', 'created_at')[:limit]
         )
-        return tuple(Exchange(question=question, answer=answer) for question, answer in reversed(rows))
+        return tuple(Exchange(question=question, answer=answer, at=at) for question, answer, at in reversed(rows))
+
+    def save_events(self, conversation_id: UUID, events: tuple[PageEvent, ...]) -> None:
+        rows = [
+            PageEventRow(conversation_id=conversation_id, event_id=event.id, page_path=event.path, occurred_at=event.at)
+            for event in events
+        ]
+        # An event already stored (a retried request) is left as it is
+        PageEventRow.objects.bulk_create(rows, ignore_conflicts=True)
+
+    def recent_events(self, conversation_id: UUID, limit: int) -> tuple[PageEvent, ...]:
+        if limit < 1:
+            return ()
+        rows = (
+            PageEventRow.objects.filter(conversation_id=conversation_id)
+            .exclude(page_path='')
+            .order_by('-occurred_at', '-id')
+            .values_list('event_id', 'page_path', 'occurred_at')[:limit]
+        )
+        return tuple(PageEvent(id=event_id, path=path, at=at) for event_id, path, at in reversed(rows))
 
     def save(self, record: TurnRecord) -> None:
         turn = record.turn
@@ -75,6 +96,7 @@ class DjangoConversationStore:
             cited_source_ids=list(turn.cited_source_ids) if record.reason == Reason.ANSWERED else None,
             # One entry per tool call, never a result or a lead's details (AD-34); null when the turn called none
             tool_calls=[call.as_dict() for call in turn.tool_calls] if turn.tool_calls else None,
+            catalog_version=turn.catalog_version,
         )
 
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:

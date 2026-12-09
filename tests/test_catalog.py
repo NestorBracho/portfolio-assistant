@@ -1,0 +1,121 @@
+"""The page-event catalog (story 15.2: FR61, AD-8, AD-37, NFR26)."""
+
+import copy
+import json
+
+import pytest
+
+from assistant.api.serializers import EVENT_ID
+from assistant.core import catalog as core_catalog
+from assistant.core import confidential
+from assistant.core.catalog import Catalog, CatalogEntry, EntryKind
+from assistant.prompts.catalog import (
+    CATALOG_PATH,
+    ID_PATTERN,
+    LANGUAGES,
+    CatalogError,
+    load_catalog,
+    parse_catalog,
+    public_catalog,
+)
+from assistant.prompts.versions import prompt_hash
+from config import wiring
+
+ENTRY = {
+    'id': 'owl-cv-first',
+    'kind': 'event',
+    'significant': True,
+    'label': 'the visitor clicked the owl',
+    'phrases': {'es': 'Hola.', 'en': 'Hello.'},
+}
+
+
+def _catalog(*entries, version='catalog-v1'):
+    return json.dumps({'version': version, 'entries': list(entries)})
+
+
+def test_the_committed_catalog_is_valid_and_versioned():
+    catalog = load_catalog()
+    assert catalog['version'].startswith('catalog-v')
+    assert catalog['entries'], 'the catalog has at least one entry'
+    for entry in catalog['entries']:
+        assert set(entry['phrases']) == set(LANGUAGES)
+
+
+def test_the_catalog_is_public_text(settings):
+    # NFR26: no confidential term; the terms come from the setting the evaluations use
+    text = CATALOG_PATH.read_text(encoding='utf-8')
+    assert confidential.find(text, settings.CONFIDENTIAL_TERMS) == ()
+
+
+def test_every_layer_agrees_on_the_shape_of_an_id():
+    assert ID_PATTERN.pattern == core_catalog.ID_PATTERN.pattern == EVENT_ID.pattern
+    assert ID_PATTERN.fullmatch('a' * 64)
+    assert not ID_PATTERN.fullmatch('a' * 65)
+
+
+@pytest.mark.parametrize(
+    'broken',
+    [
+        'not json',
+        json.dumps([]),
+        json.dumps({'version': 'catalog-v1'}),
+        _catalog(version='v1'),
+        _catalog(version='catalog-v' + '1' * 24),
+        _catalog({**ENTRY, 'id': 'Owl CV'}),
+        _catalog({**ENTRY, 'id': 'a' * 65}),
+        _catalog({**ENTRY, 'kind': 'click'}),
+        _catalog({**ENTRY, 'significant': 'yes'}),
+        _catalog({**ENTRY, 'label': ' '}),
+        _catalog({**ENTRY, 'phrases': {'es': 'Hola.'}}),
+        _catalog({**ENTRY, 'phrases': {'es': 'Hola.', 'en': ''}}),
+        _catalog({**ENTRY, 'extra': 1}),
+        _catalog(ENTRY, ENTRY),
+    ],
+)
+def test_a_malformed_catalog_is_refused(broken):
+    with pytest.raises(CatalogError):
+        parse_catalog(broken)
+
+
+def test_the_public_catalog_leaves_the_label_out():
+    served = public_catalog(parse_catalog(_catalog(ENTRY)))
+    assert served == {
+        'version': 'catalog-v1',
+        'entries': [{'id': 'owl-cv-first', 'kind': 'event', 'significant': True, 'phrases': ENTRY['phrases']}],
+    }
+
+
+@pytest.mark.parametrize(('key', 'value'), [('label', 'another label'), ('phrases', {'es': 'Otra.', 'en': 'Other.'})])
+def test_the_prompt_hash_covers_the_catalogs_labels_and_phrases(key, value):
+    catalog = parse_catalog(_catalog(ENTRY))
+    edited = copy.deepcopy(catalog)
+    edited['entries'][0][key] = value
+    assert prompt_hash('t', 'l', [], catalog) != prompt_hash('t', 'l', [], edited)
+    assert prompt_hash('t', 'l', []) != prompt_hash('t', 'l', [], catalog)
+
+
+def test_without_a_catalog_the_hash_is_the_one_before_epic_15():
+    assert prompt_hash('t', 'l', []) == prompt_hash('t', 'l', [], None)
+
+
+def test_wiring_builds_the_cores_catalog_from_the_file():
+    built = wiring.build_catalog(parse_catalog(_catalog(ENTRY, {**ENTRY, 'id': 'start', 'kind': 'trigger'})))
+    assert built.version == 'catalog-v1'
+    assert built.event('owl-cv-first') == CatalogEntry(
+        'owl-cv-first', EntryKind.EVENT, True, 'the visitor clicked the owl', ENTRY['phrases']
+    )
+    # A trigger is not an event, and an unknown id is nothing
+    assert built.event('start') is None
+    assert built.event('unknown') is None
+
+
+def test_an_empty_catalog_knows_no_event():
+    assert Catalog().event('owl-cv-first') is None
+    assert Catalog().version is None
+
+
+def test_a_phrase_falls_back_to_the_other_language():
+    entry = CatalogEntry('x', EntryKind.EVENT, True, 'label', {'en': 'Hello.'})
+    assert entry.phrase('es', 'en') == 'Hello.'
+    assert entry.phrase('en', 'es') == 'Hello.'

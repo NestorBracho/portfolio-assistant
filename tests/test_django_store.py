@@ -8,10 +8,11 @@ import pytest
 
 from assistant.adapters.django_store import DjangoConversationStore
 from assistant.core import pricing
-from assistant.core.ports import ConversationStore, Exchange, Knowledge, TurnRecord, Usage
+from assistant.core.ports import ConversationStore, Exchange, Knowledge, PageEvent, TurnRecord, Usage
 from assistant.core.stages.budget import Budget
 from assistant.core.turn import Continue, Reason, Reply, ToolCallRecord, Turn
 from assistant.persistence.models import Conversation, Message
+from assistant.persistence.models import PageEvent as PageEventRow
 
 pytestmark = pytest.mark.django_db
 
@@ -450,3 +451,48 @@ def test_a_turn_without_tool_calls_stores_null(store):
 def test_a_tool_limit_reply_is_stored_with_its_reason(store):
     message = save(store, store.open(None), reason=Reason.TOOL_LIMIT, answer='Static.')
     assert message.reason == 'tool_limit'
+
+
+# Story 15.2 (AD-8, AD-37): page events and the catalog version
+
+
+def test_exchanges_carry_the_time_their_turn_started(store):
+    conversation_id = store.open(None)
+    save(store, conversation_id, started_at=START)
+    (exchange,) = store.recent_exchanges(conversation_id, 10)
+    assert exchange.at == START
+
+
+def test_a_message_records_the_catalog_version(store):
+    conversation_id = store.open(None)
+    assert save(store, conversation_id, catalog_version='catalog-v3').catalog_version == 'catalog-v3'
+    assert save(store, conversation_id).catalog_version is None
+
+
+def test_events_are_stored_and_the_last_ones_read_back_oldest_first(store):
+    conversation_id = store.open(None)
+    other = store.open(None)
+    events = tuple(PageEvent(f'owl-{n}', '/es/cv/', START + timedelta(minutes=n)) for n in range(4))
+    store.save_events(conversation_id, events)
+    store.save_events(other, (PageEvent('owl-x', '/en/', START),))
+
+    assert store.recent_events(conversation_id, 2) == events[2:]
+    assert store.recent_events(conversation_id, 0) == ()
+    row = PageEventRow.objects.get(event_id='owl-0')
+    assert (row.conversation_id, row.page_path, row.occurred_at) == (conversation_id, '/es/cv/', START)
+
+
+def test_a_purged_event_leaves_the_history(store):
+    conversation_id = store.open(None)
+    store.save_events(conversation_id, (PageEvent('owl-a', '/es/', START), PageEvent('owl-b', '/es/', START)))
+    PageEventRow.objects.filter(event_id='owl-a').update(page_path='')
+    assert [event.id for event in store.recent_events(conversation_id, 5)] == ['owl-b']
+
+
+def test_an_event_already_stored_is_not_stored_again(store):
+    # A widget retrying a failed request sends the same events again
+    conversation_id = store.open(None)
+    owl = PageEvent('owl-a', '/es/', START)
+    store.save_events(conversation_id, (owl,))
+    store.save_events(conversation_id, (owl, PageEvent('owl-a', '/es/', START + timedelta(seconds=1))))
+    assert PageEventRow.objects.filter(conversation_id=conversation_id).count() == 2
