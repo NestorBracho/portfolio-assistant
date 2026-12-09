@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-30-2026 15:45
-last_updated: 12-09-2026 00:00
+last_updated: 12-09-2026 18:00
 project: portfolio-assistant
 project_key: NOKEY
 tracking_system: file-system
@@ -192,6 +192,22 @@ story_location: _bmad-output/implementation-artifacts
 # Carried over, still open: phase 2's first production range (docs/results-phase-2.md section 3); README "Live demo:
 #   coming soon"; the epic 10 retrospective (optional).
 
+# ORDER AND DEPENDENCIES (Epic 15, Clio's character; docs/epics-clio-character.md; agreed with Nestor 12-09-2026):
+# =============================================================================================================
+# Sprint change proposal 12-09-2026 (docs/sprint-change-proposal-2026-12-09.md): Epic 15 sits between phase 4 and
+#   phase 5. It is not one of the brief's seven phases. Phase 5 starts after 15.9; phases 6 and 7 after phase 5.
+# Order: 14.1 first (phase 4's baseline on clio-v13). Then 15.1 -> 15.2 -> 15.3 and 15.4 in parallel -> 15.6 -> 15.7
+#   -> 15.8 -> 15.9. 15.5 is independent.
+# Repositories: 15.1 and 15.9 here; 15.5 in blogweb only; 15.2, 15.3, 15.4, 15.6, 15.7 and 15.8 span both, as two
+#   pull requests each, the backend first and additive.
+# Prompt versions: 15.1 is clio-v14 (PR #80, clio-v13, merged). 15.2, 15.6, 15.7 and 15.8 may each bring one; each
+#   takes the next when it merges.
+# 15.5 is built in blogweb on branch claude/clio-sprite-error-pages-590013 (commit 8152911), not pushed, no PR yet.
+#   Open: the English copy review, the chat button's Spanish name, the 500 scene.
+# Deferred to Nestor: review frases-en-ingles.md before the stories that use the phrases; the privacy notice
+#   (blogweb) explains memory before 15.7 is deployed; review every new case; manual deploys while DEPLOY_ENABLED
+#   is off. The voice guide and the phrases stay outside the repository (clio-guide/).
+
 development_status:
   epic-1: done
   1-1-a-project-that-runs-locally-and-guards-its-own-layers: done
@@ -283,3 +299,15 @@ development_status:
   epic-14: backlog
   14-1-the-baseline-sets-the-tool-thresholds-and-production-proves: backlog
   epic-14-retrospective: optional
+
+  epic-15: backlog
+  15-1-clio-s-new-voice: backlog
+  15-2-page-events-enter-the-conversation-without-a-model-call: backlog
+  15-3-clio-comments-in-the-tab-title: backlog
+  15-4-clio-prefers-the-dark-theme: backlog
+  15-5-clio-s-image-and-the-error-pages: review # built in blogweb, branch claude/clio-sprite-error-pages-590013, no PR yet
+  15-6-the-owls-on-the-site: backlog
+  15-7-clio-remembers-with-consent: backlog
+  15-8-clio-takes-the-visitor-to-other-pages: backlog
+  15-9-epic-15-closes-measured: backlog
+  epic-15-retrospective: optional

@@ -13,6 +13,10 @@ The assistant is built in seven phases, and each one ships to production with a 
 2. Retrieval over a knowledge base (RAG)
 3. Automated evaluations in CI
 4. Tools: case studies, stack, contact requests
+
+   Then Epic 15, outside the seven phases: Clio's character, memory between visits and navigation
+   ([PRD](prd-clio-character.md))
+
 5. Guardrails against prompt injection and off-topic use
 6. A cache and a router between a cheaper and a stronger model
 7. Observability with Langfuse

@@ -165,6 +165,31 @@ Que el proyecto sea una **evidencia demostrable de ingeniería de IA en producci
 
 ---
 
+### Épica 15 — Clío tiene carácter y presencia en el sitio (entre la fase 4 y la 5)
+
+No es una de las siete fases del brief: se añadió el 9 de diciembre de 2026
+([propuesta de cambio](sprint-change-proposal-2026-12-09.md)) y va después de la historia 14.1 y antes de la fase 5,
+porque cambia el prompt y el historial que miden las evaluaciones de los guardrails.
+
+**Construir**
+- La voz nueva de Clío (`clio-v14`): la archivista del sitio, con su deber y una pequeña vanidad declarada.
+- Presencia en la página: el título de la pestaña, la protesta por el tema claro, las lechuzas, las páginas de error.
+- Memoria entre visitas con consentimiento, y olvido a petición.
+- Navegación a otras páginas del sitio, solo cuando el visitante lo pide.
+
+**Definición de terminado**
+- Ningún umbral existente baja con la voz nueva; el criterio de personalidad entra en la línea base de la épica.
+- La memoria es opcional y se puede borrar; la navegación nunca ocurre sin petición ni a una ruta inválida.
+
+**Métricas**
+- Acierto del criterio de personalidad; respuestas de más de 80 palabras.
+- Visitantes que vuelven y conversaciones retomadas.
+
+Detalle: [PRD](prd-clio-character.md) y [épicas](epics-clio-character.md). La guía de voz, la imagen y las frases
+viven fuera del repositorio.
+
+---
+
 ### Fase 5 — Guardrails
 
 **Construir**
