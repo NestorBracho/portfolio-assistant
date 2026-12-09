@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-30-2026 15:45
-last_updated: 12-09-2026 18:00
+last_updated: 12-09-2026 20:00
 project: portfolio-assistant
 project_key: NOKEY
 tracking_system: file-system
@@ -300,8 +300,8 @@ development_status:
   14-1-the-baseline-sets-the-tool-thresholds-and-production-proves: backlog
   epic-14-retrospective: optional
 
-  epic-15: backlog
-  15-1-clio-s-new-voice: backlog
+  epic-15: in-progress
+  15-1-clio-s-new-voice: in-progress
   15-2-page-events-enter-the-conversation-without-a-model-call: backlog
   15-3-clio-comments-in-the-tab-title: backlog
   15-4-clio-prefers-the-dark-theme: backlog

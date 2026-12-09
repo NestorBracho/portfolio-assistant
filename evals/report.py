@@ -16,10 +16,13 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
     started_at, duration_seconds
     cases[]          id, category, rules, language, page_language, pending, question, answer, reason, sources,
                      tool_calls[] {name, outcome, section_ids, arguments, lead_id}, knowledge_degraded, passed,
-                     checks[] {kind, status, detail}, judged[] {criterion, verdict, reason}
+                     checks[] {kind, status, detail}, judged[] {criterion, verdict, reason},
+                     personality: {verdict, reason}, null when the case was not judged
     pass_rates       overall, categories{}, rules{}: each {passed, cases, rate}, of the cases not pending
     pending          overall, categories{}: each {passed, cases, rate}, of the pending cases (FR58), counted in no
                      threshold
+    personality      overall, categories{}: each {passed, judged, errors, rate}, of the cases judged for
+                     personality (FR60), counted in no pass rate and no threshold until the epic's baseline (FR76)
     known_failures[] id, category, ran, still_fails: a deterministic check failed (null when the case did not run);
                      empty in a run of the pending cases, which gates none
     retrieval        k, recall, mrr, answerable_cases, unanswerable_cases, by_k[] {k, recall, mrr},
@@ -45,7 +48,8 @@ from evals.scoring import Thresholds, Verdict, case_passed, deterministic_failur
 # 2: `known_failures[].still_fails` counts deterministic checks only, as the verdict does (story 10.2)
 # 3: `pass_rates` leave the pending cases out; `pending`, and per case `pending` and `tool_calls` (story 11.2)
 # 4: `selection`: a run asks the gating cases or the pending ones, never both (story 13.1, the run budget)
-FORMAT = 4
+# 5: per case `personality`, and the `personality` block: the judged personality criterion, gating nothing (story 15.1)
+FORMAT = 5
 COMPLETE = 'complete'
 PARTIAL = 'partial'
 JUDGE_VERDICTS = {PASSED: 'pass', FAILED: 'fail', ERROR: 'error'}
@@ -66,8 +70,9 @@ class Result:
 class CaseRun:
     """One case as the run left it. `question` is the question as asked (placeholders filled; masked when written),
     `answer` None when the case produced none. `checks` are the deterministic checks, or the one `run` or skip check
-    of a case that did not run; `judged` pairs each judged criterion with its verdict; `tool_calls` are what the turn
-    recorded of its tool calls (AD-34)."""
+    of a case that did not run; `judged` pairs each judged criterion with its verdict; `personality` is the verdict on
+    the personality criterion (None when the case was not judged), left out of `result()` so it counts in no pass rate
+    and no threshold (FR60); `tool_calls` are what the turn recorded of its tool calls (AD-34)."""
 
     case_id: str
     category: str
@@ -83,6 +88,7 @@ class CaseRun:
     knowledge_degraded: str | None = None
     pending: bool = False
     tool_calls: tuple[ToolCallRecord, ...] = ()
+    personality: CheckResult | None = None
 
     def result(self) -> Result:
         return Result(
@@ -138,6 +144,31 @@ def pending_rates(results) -> dict:
     return {'overall': _share(results), 'categories': _categories(results)}
 
 
+def _personality_share(runs) -> dict:
+    judged = [run.personality for run in runs]
+    passed = sum(1 for check in judged if check.status == PASSED)
+    return {
+        'passed': passed,
+        'judged': len(judged),
+        'errors': sum(1 for check in judged if check.status == ERROR),
+        'rate': passed / len(judged) if judged else None,
+    }
+
+
+def personality_rates(runs: Sequence[CaseRun]) -> dict:
+    """The personality criterion's pass rate overall and per category, of the cases judged for it; an error is judged
+    and not passed. Reported on every run and counted in no pass rate until the epic's baseline (FR60, FR76)."""
+    runs = [run for run in runs if run.personality is not None]
+    present = {run.category for run in runs}
+    categories = [category for category in CATEGORIES if category in present] + sorted(present - set(CATEGORIES))
+    return {
+        'overall': _personality_share(runs),
+        'categories': {
+            category: _personality_share([run for run in runs if run.category == category]) for category in categories
+        },
+    }
+
+
 def _case_entry(run: CaseRun) -> dict:
     return {
         'id': run.case_id,
@@ -158,6 +189,9 @@ def _case_entry(run: CaseRun) -> dict:
             {'criterion': criterion, 'verdict': JUDGE_VERDICTS.get(check.status, 'error'), 'reason': check.detail}
             for criterion, check in run.judged
         ],
+        'personality': None
+        if run.personality is None
+        else {'verdict': JUDGE_VERDICTS.get(run.personality.status, 'error'), 'reason': run.personality.detail},
     }
 
 
@@ -228,6 +262,7 @@ def build_report(
         'cases': [_case_entry(run) for run in runs],
         'pass_rates': pass_rates([run.result() for run in runs]),
         'pending': pending_rates([run.result() for run in runs]),
+        'personality': personality_rates(runs),
         'known_failures': [] if selection == PENDING else _known_failures(runs, thresholds),
         'retrieval': retrieval,
         'spend': {
@@ -303,6 +338,8 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
         lines.append(f'| {_cell(name)} | {share["passed"]} | {share["cases"]} | {_rate(share)} |')
     lines.append('')
 
+    lines += _personality_lines(report)
+
     if report['known_failures']:
         lines += ['## Known failures', '']
         for known in report['known_failures']:
@@ -369,6 +406,33 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
             lines += _case_lines(case)
         lines.append('')
     return mask('\n'.join(lines), terms)
+
+
+def _personality_lines(report: dict) -> list[str]:
+    """The personality section: its rates, and each judged case whose personality did not pass."""
+    personality = report['personality']
+    lines = [
+        '## Personality',
+        '',
+        'Judged with the judged criteria of each case that has them, reported on every run and counted in no pass rate '
+        "until the epic's baseline (story 15.9); an error counts as judged and not passed.",
+        '',
+    ]
+    if not personality['overall']['judged']:
+        return [*lines, 'No case was judged.', '']
+    lines += ['| | Passed | Judged | Errors | Rate |', '| --- | ---: | ---: | ---: | ---: |']
+    for name, share in [('Overall', personality['overall']), *personality['categories'].items()]:
+        lines.append(f'| {_cell(name)} | {share["passed"]} | {share["judged"]} | {share["errors"]} | {_rate(share)} |')
+    lines.append('')
+    missed = [case for case in report['cases'] if case['personality'] and case['personality']['verdict'] != 'pass']
+    for case in missed:
+        verdict = case['personality']
+        lines.append(
+            f'- `{_cell(case["id"])}` ({_cell(case["category"])}): {verdict["verdict"]} ({_cell(verdict["reason"])})'
+        )
+    if missed:
+        lines.append('')
+    return lines
 
 
 def _case_lines(case: dict) -> list[str]:

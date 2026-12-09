@@ -521,6 +521,27 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   reached production. The tunnel now lands on 8001. A check proves something only if nothing else could have
   answered it. Source: this PR, [runbook.md](runbook.md#opening-the-tunnel).
 
+## Epic 15: Clio's character
+
+- **The guide stays out; what comes out of it goes in.** The voice guide, the image and the fixed phrases live in a
+  folder outside the repository, by Nestor's decision; `clio-v14` is written from them and cites them, and only the
+  prompt is public. The guide's own dialogue examples carried facts to verify ("I'm on version 14" is not in the log),
+  so the prompt's examples keep only what the log's core states, and say so: the facts come from the log, never from
+  the examples. Source: story 15.1, [epics-clio-character.md](epics-clio-character.md).
+- **Two lists of five rules would have collided.** The guide calls its principles "the five rules"; the prompt already
+  numbers rules 1 to 11, and the evaluation cases name those by number. In the prompt the guide's five are bullets
+  titled "five principles", so "rule 6" still means one thing. Source: story 15.1.
+- **A criterion that gates nothing yet still has to be measured right.** Personality is judged on every run but
+  counted in no pass rate until the epic's baseline (15.9). It rides as the last criterion of each case's existing
+  judge call (every case already has one, so no new call), and its verdict is reported apart from the case's own. The
+  judge's instructions are untouched: their hash ties the 93.3 % agreement measured with Nestor, and changing them for
+  a criterion that does not count yet would have put that figure in doubt for every criterion that does. Source:
+  story 15.1.
+- **An answer over 80 words was answering a question nobody asked.** On `clio-v13`, `es-como-funcionas` ran to 124
+  words because "how do you work?" got how she answers and then the phases. The sources line counts toward the 80
+  too. `clio-v14` separates the two: how she works is how she answers; the phases are offered, not told. Source: the
+  live run of story 14.1's baseline (48357909181), story 15.1.
+
 ## Open questions for the post
 
 - The headline figures are recorded offline (phase 2 above); what is still missing is phase 2's first production

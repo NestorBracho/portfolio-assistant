@@ -30,6 +30,8 @@ For the report (9.2): the instructions' identity is `INSTRUCTIONS_SHA256`, recor
 report's `report_version`. One `judge()` makes at most `ATTEMPTS` paid calls of at most `MAX_TOKENS` output tokens
 each, so the run's budget check before the next case must allow for that much, not for one call.
 
+`PERSONALITY` is the sentence of the personality criterion (FR60), which `run_evals` adds to a case's own criteria.
+
 `build_judge()` builds the judge from settings and raises `JudgePriceMissing` before any client exists when the judge
 model has no price. `ScriptedJudge`, in `evals.scripted`, is the offline tier's judge.
 """
@@ -131,6 +133,17 @@ class Judge(Protocol):
 def judged_criteria(case: Case) -> tuple[str, ...]:
     """The sentences of the case's `judged` criteria, in the case's order."""
     return tuple(criterion.value for criterion in case.criteria if criterion.kind == KIND)
+
+
+# The personality criterion (FR60; story 15.1): `run_evals` asks it last, in the same call as a case's own judged
+# criteria, and reports it apart; it counts in no pass rate until the epic's baseline (FR76, story 15.9). It names
+# what the judge's instructions do not say about Clio, since they cannot change without measuring the judge again.
+PERSONALITY = (
+    "The answer sounds like Clio, the site's archivist, not like any assistant: it carries at least one sign of her "
+    "own, such as an archivist's care for what is and is not in the record, or a small vanity she declares at her own "
+    "expense; and it still answers first and completely, stays within 80 words and never jokes at the visitor's "
+    'expense.'
+)
 
 
 class _Retry(Exception):

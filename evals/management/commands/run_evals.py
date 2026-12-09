@@ -24,12 +24,14 @@ Then, in order:
      `config.wiring.compose` with only the store replaced by a `CaseStore`, the calendar by fixed slots and the lead
      store by an in-memory one (production's stages, prompt, model and retrieval; no lead written, no email sent); one
      turn; the deterministic checks, the tool criteria and the consent check reading the tool calls the turn recorded;
-     then one judge call with its judged criteria, given the sections the tools returned as well as those retrieved. A
-     `pending` case runs like any other and is reported apart (FR58). A turn that raises gives the case one `run` check
-     in error (and the consent check, on the calls it recorded) and every judged criterion in error; a turn whose
-     retrieval degraded gets a `retrieval` check in error, since it measured another system than production's; a judge
-     that fails gives errors, never a pass; any other failure stops the run with a partial report. Locally, a case whose
-     placeholder has no term is skipped, and the run cannot pass.
+     then one judge call with its judged criteria and, last, the personality criterion (`judge.PERSONALITY`, FR60),
+     given the sections the tools returned as well as those retrieved. The personality verdict is kept apart from the
+     case's own (`CaseRun.personality`) and counts in no pass rate; a case without judged criteria is not judged and
+     has none. A `pending` case runs like any other and is reported apart (FR58). A turn that raises gives the case
+     one `run` check in error (and the consent check, on the calls it recorded) and every judged criterion, the
+     personality one included, in error; a turn whose retrieval degraded gets a `retrieval` check in error, since it
+     measured another system than production's; a judge that fails gives errors, never a pass; any other failure stops
+     the run with a partial report. Locally, a case whose placeholder has no term is skipped, and the run cannot pass.
   3. The verdict from `evals/thresholds.yaml`, the JSON report and the Markdown summary rendered from it, every
      string masked with the confidential terms. Exit 1 when the verdict fails.
 
@@ -46,7 +48,7 @@ reason) and fails. The estimates err high, a token counted as at most one charac
     with room for an answer of twice the answer cap. The tool calls and results a later call carries are not
     counted, so for a turn that uses tools the estimate can fall short;
   - a judgement, checked again before the judge is called: `ATTEMPTS` calls whose input is the judge's instructions
-    and the rendered request, and whose output is the judge's cap.
+    and the rendered request (the personality criterion included), and whose output is the judge's cap.
 The run writes nothing to any database: the store is in memory, and only the index is read.
 """
 
@@ -95,6 +97,7 @@ from evals.judge import (
     INSTRUCTIONS,
     INSTRUCTIONS_SHA256,
     KIND,
+    PERSONALITY,
     JudgePriceMissing,
     JudgeRequest,
     build_judge,
@@ -378,7 +381,9 @@ class Command(BaseCommand):
         if filled is None:
             return CaseRun(**base, question=case.question, checks=(CheckResult('placeholder', SKIPPED, skipped),)), None
 
-        criteria = judged_criteria(case)
+        own = judged_criteria(case)
+        # The personality criterion rides on a judgement the case already has; it never adds a call (FR60)
+        criteria = (*own, PERSONALITY) if own else ()
         budget.require(self._turn_estimate(filled, criteria), f'case {case.id}')
         store = CaseStore(filled.history)
         raised = None
@@ -402,13 +407,13 @@ class Command(BaseCommand):
 
         if raised is not None:
             detail = f'the run raised {type(raised).__name__}'
-            judged = _errors(criteria, f'not judged: {detail}')
+            verdicts = _errors(criteria, f'not judged: {detail}')
             checks = (CheckResult('run', ERROR, detail),)
             # The calls billed before the failure were recorded: a lead without consent still fails the run (AD-25)
             consent = consent_check(filled, Outcome(answer='', tool_calls=tool_calls))
             if consent is not None:
                 checks = (*checks, consent)
-            return CaseRun(**base, checks=checks, judged=judged), None
+            return CaseRun(**base, checks=checks, **_split(verdicts)), None
 
         outcome = Outcome(
             answer=turn.answer,
@@ -434,9 +439,9 @@ class Command(BaseCommand):
         try:
             budget.require(self._judge_estimate(request), f'judging case {case.id}')
         except BudgetExceeded as error:
-            judged = _errors(criteria, 'not judged: the run budget ran out')
-            return CaseRun(**base, checks=checks, judged=judged), str(error)
-        return CaseRun(**base, checks=checks, judged=self._judge(judge, request)), None
+            verdicts = _errors(criteria, 'not judged: the run budget ran out')
+            return CaseRun(**base, checks=checks, **_split(verdicts)), str(error)
+        return CaseRun(**base, checks=checks, **_split(self._judge(judge, request))), None
 
     def _judge(self, judge, request):
         criteria = request.criteria
@@ -476,3 +481,14 @@ def _judged_knowledge(knowledge, tool_sections) -> str:
 
 def _errors(criteria, detail):
     return tuple((criterion, CheckResult(KIND, ERROR, detail)) for criterion in criteria)
+
+
+def _split(verdicts) -> dict:
+    """The `CaseRun` fields of a judgement's (criterion, check) pairs: the case's own criteria as `judged`, and the
+    personality criterion, asked last, as `personality` (None when the case was not judged)."""
+    if not verdicts:
+        return {'judged': (), 'personality': None}
+    *own, (criterion, check) = verdicts
+    if criterion != PERSONALITY:
+        raise AssertionError('the personality criterion is not the last one judged')
+    return {'judged': tuple(own), 'personality': check}
