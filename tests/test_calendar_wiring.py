@@ -153,8 +153,11 @@ def test_the_policy_is_read_from_the_environment(monkeypatch):
         CALENDAR_SLOT_MINUTES='45',
         CALENDAR_HORIZON_DAYS='5',
         CALENDAR_SLOT_COUNT='4',
+        CALENDAR_WEEKDAYS='Mon, tue,wed,thu',
     )
-    assert module.CALENDAR_SLOT_POLICY == SlotPolicy('America/Caracas', time(10, 30), time(14), 45, 5, 4)
+    assert module.CALENDAR_SLOT_POLICY == SlotPolicy(
+        'America/Caracas', time(10, 30), time(14), 45, 5, 4, frozenset({0, 1, 2, 3})
+    )
 
 
 @pytest.mark.parametrize(
@@ -165,6 +168,9 @@ def test_the_policy_is_read_from_the_environment(monkeypatch):
         {'CALENDAR_DAY_START': 'nine'},
         {'CALENDAR_DAY_START': '18:00', 'CALENDAR_DAY_END': '09:00'},
         {'CALENDAR_SLOT_MINUTES': '0'},
+        {'CALENDAR_WEEKDAYS': ''},
+        {'CALENDAR_WEEKDAYS': 'mon,sat'},
+        {'CALENDAR_WEEKDAYS': 'monday'},
     ],
 )
 def test_a_policy_that_cannot_work_stops_startup(monkeypatch, variables):
@@ -375,6 +381,28 @@ def test_an_mcp_error_on_the_write_is_a_refusal_and_a_network_failure_is_inconcl
     assert 'Write refused, as it should be (MCP error -32603: insufficient scope)' in capsys.readouterr().out
 
     _fake_server(monkeypatch, {'suggest_time': _Result({'timeSlots': []}), 'create_event': httpx2.ConnectError('down')})
+    with pytest.raises(CommandError, match='Inconclusive'):
+        call_command('check_calendar', try_write=True)
+
+
+def test_an_http_403_on_the_write_is_a_refusal_even_inside_an_exception_group(configured, monkeypatch, capsys):
+    # Google's Calendar MCP server answers a write the free/busy scope does not cover with HTTP 403, which the MCP
+    # client raises from its task group
+    request = httpx2.Request('POST', 'https://mcp.example.com/mcp')
+    forbidden = httpx2.HTTPStatusError('403', request=request, response=httpx2.Response(403, request=request))
+    _token_endpoint(monkeypatch, {'access_token': 'a', 'scope': FREEBUSY})
+    _fake_server(
+        monkeypatch,
+        {'suggest_time': _Result({'timeSlots': []}), 'create_event': ExceptionGroup('task group', [forbidden])},
+    )
+    call_command('check_calendar', try_write=True)
+    assert 'Write refused, as it should be (HTTP 403)' in capsys.readouterr().out
+
+    server_error = httpx2.HTTPStatusError('500', request=request, response=httpx2.Response(500, request=request))
+    _fake_server(
+        monkeypatch,
+        {'suggest_time': _Result({'timeSlots': []}), 'create_event': ExceptionGroup('task group', [server_error])},
+    )
     with pytest.raises(CommandError, match='Inconclusive'):
         call_command('check_calendar', try_write=True)
 

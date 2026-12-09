@@ -63,6 +63,8 @@ def test_the_query_carries_the_policy():
         {'slot_minutes': 600},
         {'day_start': time(9, 0, tzinfo=UTC)},
         {'day_end': time(18, 0, 30)},
+        {'weekdays': frozenset()},
+        {'weekdays': frozenset({0, 5})},
     ],
 )
 def test_a_policy_that_cannot_work_is_refused_when_built(changes):
@@ -101,6 +103,13 @@ def test_weekends_today_and_days_past_the_horizon_get_no_slot():
         _period(11, (9, 0), (18, 0)),  # past the horizon
     ]
     assert compute_slots(periods, POLICY, NOW) == ()
+
+
+def test_only_the_policys_weekdays_get_slots():
+    # Monday to Thursday, as on a booking page closed on Fridays: Friday 4 gets nothing, Monday 7 does
+    policy = SlotPolicy(**{**POLICY.__dict__, 'weekdays': frozenset({0, 1, 2, 3})})
+    periods = [_period(4, (9, 0), (18, 0)), _period(7, (9, 0), (10, 0))]
+    assert _starts(compute_slots(periods, policy, NOW)) == [(7, 9, 0), (7, 9, 30)]
 
 
 def test_slots_are_spread_over_days_earliest_first_then_sorted():

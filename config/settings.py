@@ -271,6 +271,18 @@ GOOGLE_CALENDAR_ID = env.str('GOOGLE_CALENDAR_ID', default='').strip()
 CALENDAR_BOOKING_URL = env.str('CALENDAR_BOOKING_URL', default='').strip()
 
 
+WEEKDAY_NAMES = ('mon', 'tue', 'wed', 'thu', 'fri')
+
+
+def _weekdays(value):
+    """`CALENDAR_WEEKDAYS` as weekday numbers (0 is Monday): names such as mon,tue,wed,thu, comma-separated."""
+    names = [name.strip().lower() for name in value.split(',') if name.strip()]
+    unknown = [name for name in names if name not in WEEKDAY_NAMES]
+    if unknown:
+        raise ValueError(f'unknown weekdays {unknown}')
+    return frozenset(WEEKDAY_NAMES.index(name) for name in names)
+
+
 def _slot_policy():
     """How free periods become slots (AD-32), checked at startup."""
     try:
@@ -281,11 +293,13 @@ def _slot_policy():
             slot_minutes=_positive_int('CALENDAR_SLOT_MINUTES', '30'),
             horizon_days=_positive_int('CALENDAR_HORIZON_DAYS', '7'),
             count=_positive_int('CALENDAR_SLOT_COUNT', '3'),
+            weekdays=_weekdays(env.str('CALENDAR_WEEKDAYS', default='mon,tue,wed,thu,fri')),
         )
     except (ValueError, ZoneInfoNotFoundError) as error:
         raise ImproperlyConfigured(
             f'The calendar settings are not valid ({error}): CALENDAR_TIME_ZONE must be an IANA zone and '
-            'CALENDAR_DAY_START and CALENDAR_DAY_END times such as 09:00 and 18:00, the start first'
+            'CALENDAR_DAY_START and CALENDAR_DAY_END times such as 09:00 and 18:00, the start first, and '
+            'CALENDAR_WEEKDAYS some of mon,tue,wed,thu,fri'
         ) from None
 
 

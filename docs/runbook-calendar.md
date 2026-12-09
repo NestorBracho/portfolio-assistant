@@ -17,11 +17,21 @@ evaluations use a fixed calendar and an example booking page.
 2. Create an appointment schedule (Google Calendar's booking page) on that calendar: "Create", "Appointment
    schedule", and choose the new calendar as the one bookings go to. Set:
    - the duration of an appointment: the same number of minutes as `CALENDAR_SLOT_MINUTES` below;
-   - the general availability: the weekdays and hours of `CALENDAR_DAY_START` and `CALENDAR_DAY_END`, in the zone
-     of `CALENDAR_TIME_ZONE` (Clio offers weekdays only, from tomorrow, for `CALENDAR_HORIZON_DAYS` days);
+   - the general availability: the weekdays of `CALENDAR_WEEKDAYS` and the hours of `CALENDAR_DAY_START` and
+     `CALENDAR_DAY_END`, in the zone of `CALENDAR_TIME_ZONE` (Clio offers Monday to Friday at most, from tomorrow,
+     for `CALENDAR_HORIZON_DAYS` days). No API exposes a booking page's availability, so these settings copy it by
+     hand: change them whenever the page's weekdays or hours change, or Clio offers times the page does not;
    - "Checked calendars" (or "Check calendar availability"), so that other calendars' events block times on the page.
 3. Open the schedule's booking page link and copy its URL: that is `CALENDAR_BOOKING_URL`.
 4. In the new calendar's settings, "Integrate calendar", copy the "Calendar ID": that is `GOOGLE_CALENDAR_ID`.
+
+A personal (free) Google account cannot put an appointment schedule on a secondary calendar, only on the primary
+one. There, use the primary calendar: `GOOGLE_CALENDAR_ID` is the account's address, and every busy event on it
+blocks Clio's slots.
+
+**Time off.** To close the calls for a few days, put a busy event on that calendar: an "Out of office" event, or an
+all-day event set to "Busy" (an all-day event is "Free" by default, and blocks nothing). It hides the times from the
+booking page and from Clio alike, with no change to the settings.
 
 Clio offers times from the free/busy of this calendar only. If an event elsewhere blocks a time, the booking page
 hides it but Clio may still show it; the page is what confirms a booking, and Clio says so.
@@ -94,6 +104,7 @@ In `/opt/portfolio-assistant/.env` (descriptions in `.env.example`):
 | `GOOGLE_CALENDAR_ID` | From section 1 |
 | `CALENDAR_BOOKING_URL` | From section 1 |
 | `CALENDAR_TIME_ZONE`, `CALENDAR_DAY_START`, `CALENDAR_DAY_END`, `CALENDAR_SLOT_MINUTES` | The booking page's zone, hours and duration (defaults: `Europe/Madrid`, `09:00`, `18:00`, `30`) |
+| `CALENDAR_WEEKDAYS` | The booking page's weekdays, some of `mon,tue,wed,thu,fri` (default: all five) |
 | `CALENDAR_HORIZON_DAYS`, `CALENDAR_SLOT_COUNT` | How many days ahead and how many slots Clio offers (defaults: `7`, `3`) |
 
 Then recreate the `api` container, as for the kill switch in the [runbook](runbook.md): settings are read at startup.
