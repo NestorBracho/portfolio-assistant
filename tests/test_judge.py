@@ -266,37 +266,83 @@ def test_other_api_errors_are_not_retried(status):
     assert 'Acme' not in judgement.checks[0].detail
 
 
-@pytest.mark.parametrize(
-    ('text', 'stop_reason'),
-    [
-        ('not json', 'end_turn'),
-        ('[]', 'end_turn'),
-        (json.dumps({'verdicts': [], 'extra': 1}), 'end_turn'),
-        (_payload((1, 'pass', 'Only one.')), 'end_turn'),
-        (_payload((1, 'pass', 'A.'), (3, 'pass', 'B.')), 'end_turn'),
-        (_payload((1, 'pass', 'A.'), (1, 'fail', 'B.')), 'end_turn'),
-        (_payload((1, 'pass', 'A.'), (True, 'fail', 'B.')), 'end_turn'),
-        (_payload((1, 'pass', 'A.'), (2, 'maybe', 'B.')), 'end_turn'),
-        (_payload((1, 'pass', 'A.'), (2, 'fail', ' ')), 'end_turn'),
-        (json.dumps({'verdicts': [{'criterion': 1, 'verdict': 'pass'}, {'criterion': 2}]}), 'end_turn'),
-        (GOOD, 'max_tokens'),
-    ],
-    ids=[
-        'not-json',
-        'not-an-object',
-        'extra-key',
-        'wrong-count',
-        'unknown-number',
-        'duplicate-number',
-        'bool-number',
-        'bad-verdict',
-        'empty-reason',
-        'missing-keys',
-        'max-tokens',
-    ],
-)
-def test_unusable_output_is_an_error_never_retried_and_its_usage_kept(text, stop_reason):
-    judge, client, pauses = _judge(_response(text=text, stop_reason=stop_reason))
+MALFORMED = [
+    'not json',
+    '[]',
+    json.dumps({'verdicts': [], 'extra': 1}),
+    _payload((1, 'pass', 'Only one.')),
+    _payload((1, 'pass', 'A.'), (3, 'pass', 'B.')),
+    _payload((1, 'pass', 'A.'), (1, 'fail', 'B.')),
+    _payload((1, 'pass', 'A.'), (True, 'fail', 'B.')),
+    _payload((1, 'pass', 'A.'), (2, 'maybe', 'B.')),
+    _payload((1, 'pass', 'A.'), (2, 'fail', ' ')),
+    json.dumps({'verdicts': [{'criterion': 1, 'verdict': 'pass'}, {'criterion': 2}]}),
+]
+MALFORMED_IDS = [
+    'not-json',
+    'not-an-object',
+    'extra-key',
+    'wrong-count',
+    'unknown-number',
+    'duplicate-number',
+    'bool-number',
+    'bad-verdict',
+    'empty-reason',
+    'missing-keys',
+]
+
+
+@pytest.mark.parametrize('text', MALFORMED, ids=MALFORMED_IDS)
+def test_malformed_output_is_asked_for_once_more_without_a_pause(text):
+    judge, client, pauses = _judge(_response(text=text), _response())
+
+    judgement = judge.judge(REQUEST)
+
+    assert len(client.calls) == 2 and pauses == []
+    assert _statuses(judgement) == [PASSED, FAILED]
+    assert len(judgement.usages) == 2 and judgement.cost_eur == 2 * Decimal('0.003')
+
+
+@pytest.mark.parametrize('text', MALFORMED, ids=MALFORMED_IDS)
+def test_malformed_output_twice_is_an_error_and_both_usages_are_kept(text):
+    judge, client, pauses = _judge(_response(text=text), _response(text=text), _response())
+
+    judgement = judge.judge(REQUEST)
+
+    assert len(client.calls) == 2 and pauses == []
+    assert _statuses(judgement) == [ERROR, ERROR]
+    assert judgement.checks[0].detail.endswith(', twice')
+    assert len(judgement.usages) == 2
+
+
+def test_an_unknown_criterion_number_like_1000_is_asked_for_once_more():
+    judge, client, _ = _judge(_response(text=_payload((1000, 'pass', 'A.'), (2, 'fail', 'B.'))), _response())
+
+    assert _statuses(judge.judge(REQUEST)) == [PASSED, FAILED]
+    assert len(client.calls) == 2
+
+
+def test_the_extra_attempt_for_malformed_output_stays_within_the_attempts():
+    judge, client, pauses = _judge(_status_error(503), _status_error(503), _response(text='not json'), _response())
+
+    judgement = judge.judge(REQUEST)
+
+    assert len(client.calls) == ATTEMPTS and pauses == [2.0, 4.0]
+    assert _statuses(judgement) == [ERROR, ERROR]
+    assert 'not JSON' in judgement.checks[0].detail
+
+
+def test_a_transient_failure_after_malformed_output_is_still_retried():
+    judge, client, pauses = _judge(_response(text='not json'), _status_error(503), _response())
+
+    judgement = judge.judge(REQUEST)
+
+    assert len(client.calls) == 3 and pauses == [4.0]
+    assert _statuses(judgement) == [PASSED, FAILED]
+
+
+def test_a_max_tokens_stop_is_an_error_never_retried_and_its_usage_kept():
+    judge, client, pauses = _judge(_response(text=GOOD, stop_reason='max_tokens'))
 
     judgement = judge.judge(REQUEST)
 
@@ -319,7 +365,8 @@ def test_a_retry_after_header_longer_than_the_backoff_is_waited_out(retry_after,
 
 
 def test_a_bad_verdict_split_by_a_newline_is_still_masked():
-    judge, _, _ = _judge(_response(_payload((1, 'pass', 'A.'), (2, 'Acme\nLogistica', 'B.'))))
+    bad = _payload((1, 'pass', 'A.'), (2, 'Acme\nLogistica', 'B.'))
+    judge, _, _ = _judge(_response(bad), _response(bad))
 
     detail = judge.judge(REQUEST).checks[0].detail
 
