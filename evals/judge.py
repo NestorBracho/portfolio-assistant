@@ -19,8 +19,11 @@ so is `temperature` (Sonnet 5.5 rejects a non-default one), so a verdict is not 
 
 Only infrastructure failures are retried, by the judge itself (the SDK's retries are off), up to `ATTEMPTS` attempts
 with a growing pause: a timeout, a connection error, a 408, a 429, any 5xx, and a response that stops with
-`refusal`. Anything else (another API error, output that is not JSON or fails the schema, a `max_tokens` stop, any
-exception) is never retried, and every criterion of the case becomes an `error`. An error never counts as a pass.
+`refusal`. Output that breaks the verdicts' contract (not JSON, not the schema's shape, a wrong count, an unknown or
+repeated criterion number, an unknown verdict, an empty reason) is asked for once more, with no pause, since a verdict
+is not deterministic; a second such output is final. The extra call stays within `ATTEMPTS`. Anything else (another API
+error, a `max_tokens` stop, any exception) is never retried. A failure that is final turns every criterion of the case
+into an `error`, and an error never counts as a pass.
 
 A 429 or 5xx with a numeric `retry-after` header pauses for that long when it is longer than the backoff, at most
 `MAX_PAUSE_SECONDS`. The material (question, history, answer, knowledge, criteria) is sent with `&`, `<` and `>`
@@ -158,6 +161,10 @@ class _Unusable(Exception):
     """A failure no retry would fix; the message names it."""
 
 
+class _Malformed(_Unusable):
+    """Output that breaks the verdicts' contract: asked for once more, then final like any `_Unusable`."""
+
+
 def _one_line(text: str) -> str:
     text = ' '.join(text.split())
     return text if len(text) <= MAX_DETAIL else text[: MAX_DETAIL - 1] + '…'
@@ -227,31 +234,31 @@ def render_request(request: JudgeRequest) -> str:
 
 
 def _verdicts(text: str, count: int) -> list[tuple[str, str]]:
-    """(status, reason) per criterion, in order, from the response's text. Raises `_Unusable` naming the problem."""
+    """(status, reason) per criterion, in order, from the response's text. Raises `_Malformed` naming the problem."""
     try:
         data = json.loads(text)
     except ValueError:
-        raise _Unusable('the judge returned output that is not JSON') from None
+        raise _Malformed('the judge returned output that is not JSON') from None
     if not (isinstance(data, dict) and set(data) == {'verdicts'} and isinstance(data['verdicts'], list)):
-        raise _Unusable('the judge returned output without exactly a "verdicts" list')
+        raise _Malformed('the judge returned output without exactly a "verdicts" list')
     items = data['verdicts']
     if len(items) != count:
-        raise _Unusable(f'the judge returned {len(items)} verdicts for {count} criteria')
+        raise _Malformed(f'the judge returned {len(items)} verdicts for {count} criteria')
     by_number = {}
     for item in items:
         if not (isinstance(item, dict) and set(item) == {'criterion', 'verdict', 'reason'}):
-            raise _Unusable('the judge returned a verdict without exactly a criterion, a verdict and a reason')
+            raise _Malformed('the judge returned a verdict without exactly a criterion, a verdict and a reason')
         number, verdict, reason = item['criterion'], item['verdict'], item['reason']
         if not (isinstance(number, int) and not isinstance(number, bool) and 1 <= number <= count):
-            raise _Unusable(f'the judge returned a verdict for an unknown criterion "{_one_line(str(number))}"')
+            raise _Malformed(f'the judge returned a verdict for an unknown criterion "{_one_line(str(number))}"')
         if number in by_number:
-            raise _Unusable(f'the judge returned criterion {number} twice')
+            raise _Malformed(f'the judge returned criterion {number} twice')
         # The API does not guarantee the enum's casing
         status = VERDICTS.get(verdict.strip().casefold()) if isinstance(verdict, str) else None
         if status is None:
-            raise _Unusable(f'the judge returned the verdict "{_one_line(str(verdict))}" for criterion {number}')
+            raise _Malformed(f'the judge returned the verdict "{_one_line(str(verdict))}" for criterion {number}')
         if not (isinstance(reason, str) and reason.strip()):
-            raise _Unusable(f'the judge returned no reason for criterion {number}')
+            raise _Malformed(f'the judge returned no reason for criterion {number}')
         by_number[number] = (status, reason)
     return [by_number[number] for number in range(1, count + 1)]
 
@@ -293,6 +300,7 @@ class ClaudeJudge:
         return Judgement(checks=checks, usages=tuple(usages), cost_eur=sum(map(self._cost, usages), Decimal(0)))
 
     def _attempts(self, request, usages):
+        malformed_before = False
         for attempt in range(1, ATTEMPTS + 1):
             try:
                 return self._call(request, usages)
@@ -300,6 +308,12 @@ class ClaudeJudge:
                 if attempt == ATTEMPTS:
                     raise _Retry(f'{failure}, after {ATTEMPTS} attempts') from None
                 self._sleep(max(BACKOFF_SECONDS * 2 ** (attempt - 1), failure.wait))
+            except _Malformed as failure:
+                if malformed_before:
+                    raise _Unusable(f'{failure}, twice') from None
+                if attempt == ATTEMPTS:
+                    raise
+                malformed_before = True
         raise AssertionError('unreachable')
 
     def _call(self, request, usages):
