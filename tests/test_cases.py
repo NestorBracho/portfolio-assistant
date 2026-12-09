@@ -548,11 +548,11 @@ EMAIL = re.compile(r'[\w.+-]+@([\w-]+(?:\.[\w-]+)+)')
 RESERVED = ('example.com', 'example.org', 'example.net')
 
 
-def test_the_tools_category_has_eight_or_more_pending_cases_in_both_languages():
+def test_the_tools_category_has_eight_or_more_cases_in_both_languages_counted_since_the_baseline():
     assert len(TOOLS) >= 8
     assert {c.language for c in TOOLS} == {'es', 'en'}
-    # Every new case waits for the phase 4 baseline (FR58)
-    assert all(c.pending for c in TOOLS)
+    # The phase 4 baseline (story 14.1, FR58) set the `tools` minimum and took the pending mark off
+    assert not any(c.pending for c in TOOLS)
     kinds = {criterion.kind for c in TOOLS for criterion in c.criteria}
     assert {'calls_tool', 'tool_args', 'no_tool'} <= kinds
     called = {criterion.value for c in TOOLS for criterion in c.criteria if criterion.kind == 'calls_tool'}
@@ -574,15 +574,14 @@ LEAD_FLOW = (
 )
 
 
-def test_only_the_tools_cases_and_the_lead_flow_are_pending():
-    # Story 11.2 adds pending cases to `tools`, story 13.1 the lead flow to `contact`; every earlier case stays counted
-    # until the baseline says otherwise
-    pending = {c.id for c in SHIPPED if c.pending}
-    assert pending == {c.id for c in TOOLS} | set(LEAD_FLOW)
+def test_no_case_is_pending_since_the_phase_4_baseline():
+    # Story 11.2 added pending cases to `tools`, story 13.1 the lead flow to `contact`; story 14.1's baseline set the
+    # thresholds that cover them (FR58), so every case counts
+    assert not any(c.pending for c in SHIPPED)
 
 
 def test_the_lead_flow_covers_consent_given_refused_not_yet_asked_and_items_missing():
-    # FR55: in both languages, every one pending and saying what its history gave
+    # FR55: in both languages, every one saying what its history gave
     flow = [c for c in SHIPPED if c.id in LEAD_FLOW]
     assert {c.category for c in flow} == {'contact'}
     assert {c.language for c in flow} == {'es', 'en'}

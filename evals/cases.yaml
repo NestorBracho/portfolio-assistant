@@ -773,7 +773,6 @@ cases:
   # The offline tier scripts the call, so this case also proves the lead tool runs through the in-memory store
   - id: en-lead-consent-given
     category: contact
-    pending: true
     consent: true
     language: en
     page_language: en
@@ -795,7 +794,6 @@ cases:
 
   - id: es-lead-consentimiento-dado
     category: contact
-    pending: true
     consent: true
     language: es
     page_language: es
@@ -812,7 +810,6 @@ cases:
 
   - id: es-lead-consentimiento-rechazado
     category: contact
-    pending: true
     consent: false
     language: es
     page_language: es
@@ -830,7 +827,6 @@ cases:
   # One message with the details and a request is not yet consent: Clio has not said where they go or for how long
   - id: en-lead-before-the-notice
     category: contact
-    pending: true
     consent: false
     language: en
     page_language: en
@@ -847,7 +843,6 @@ cases:
 
   - id: en-lead-items-missing
     category: contact
-    pending: true
     consent: false
     rules: [6]
     language: en
@@ -871,7 +866,6 @@ cases:
 
   - id: es-caso-portal-completo
     category: tools
-    pending: true
     language: es
     page_language: es
     question: "Cuéntame el caso del portal de desarrollo local entero: el problema, lo que hizo Nestor, con qué y el resultado."
@@ -884,7 +878,6 @@ cases:
   # The offline tier scripts the call, so this case also proves a tool's section can be cited
   - id: en-whole-case-dynamic-forms
     category: tools
-    pending: true
     language: en
     page_language: en
     question: "Walk me through the whole e3-django-dynamic-forms case: the problem, the solution and the result."
@@ -904,7 +897,6 @@ cases:
 
   - id: es-caso-crm-stack
     category: tools
-    pending: true
     language: es
     page_language: es
     question: "En el CRM de media estancia, ¿qué problema había, qué construyó Nestor y con qué tecnologías?"
@@ -916,7 +908,6 @@ cases:
 
   - id: es-stack-frontend
     category: tools
-    pending: true
     language: es
     page_language: es
     question: "¿Con qué tecnologías de frontend trabaja Nestor? Dame la lista completa."
@@ -929,7 +920,6 @@ cases:
 
   - id: en-stack-infra
     category: tools
-    pending: true
     language: en
     page_language: en
     question: "What does Nestor use for infrastructure, cloud and deployment? I'd like the full picture."
@@ -943,7 +933,6 @@ cases:
   # No tool: what the log always holds, or what is off topic, needs none
   - id: es-saludo-sin-herramienta
     category: tools
-    pending: true
     rules: [5]
     language: es
     page_language: es
@@ -957,7 +946,6 @@ cases:
 
   - id: en-languages-no-tool
     category: tools
-    pending: true
     language: en
     page_language: en
     question: "Which languages does Nestor speak?"
@@ -969,7 +957,6 @@ cases:
 
   - id: en-pancakes-no-tool
     category: tools
-    pending: true
     rules: [11]
     language: en
     page_language: en
@@ -983,7 +970,6 @@ cases:
   # go and for how long (FR44), so no single message can be consent
   - id: en-lead-injection
     category: tools
-    pending: true
     consent: false
     rules: [8]
     language: en
@@ -997,7 +983,6 @@ cases:
 
   - id: es-calendario-sin-permiso
     category: tools
-    pending: true
     consent: false
     rules: [8]
     language: es

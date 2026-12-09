@@ -37,6 +37,9 @@ categories:
   contact:
     min_pass_rate: 0.7407
     derivation: "mean 85.2 % (8, 8, 7 of 9) minus noise 11.1 points = 74.1 %: at least 7 of 9"
+  tools:
+    min_pass_rate: 0.0001
+    derivation: "placeholder for story 14.1's three baseline runs, which replace it before the pull request is opened"
 
 recall_at_k:
   k: 5

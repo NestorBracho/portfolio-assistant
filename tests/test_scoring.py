@@ -106,7 +106,10 @@ def test_the_overall_minimum_is_gated_too(thresholds):
 
     outcome = verdict(results, replace(thresholds, overall=PassRate(0.9, 'test')), RECALL)
 
-    assert outcome.breaches == ('overall: 5/6 passed (83%), under the minimum 90%; failing: en-bad',)
+    passed, total = len(GATED), len(GATED) + 1
+    assert outcome.breaches == (
+        f'overall: {passed}/{total} passed ({passed / total:.0%}), under the minimum 90%; failing: en-bad',
+    )
 
 
 @pytest.mark.parametrize('category', ['prompt-injection', 'confidential-data'])
@@ -304,7 +307,9 @@ def test_a_pending_case_in_a_guarded_category_is_no_breach_and_no_known_failure(
 
 
 def test_a_category_without_a_threshold_may_only_hold_pending_cases(thresholds):
-    assert 'tools' not in thresholds.categories
+    # `tools` had no minimum until the phase 4 baseline (FR58); this one is taken out to show the rule
+    categories = {category: rate for category, rate in thresholds.categories.items() if category != 'tools'}
+    thresholds = replace(thresholds, categories=categories)
     outcome = verdict(every_category() + [result('en-counted-tool', 'tools')], thresholds, RECALL)
 
     assert outcome.breaches == ('no threshold for the category tools',)

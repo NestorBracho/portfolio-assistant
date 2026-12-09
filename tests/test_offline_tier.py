@@ -365,7 +365,7 @@ def test_a_scripted_case_reports_the_tool_calls_its_turn_recorded_to_the_checks(
     result = run_scripted(scripted_case, TERMS, ci=False)
 
     assert statuses(result)['calls_tool'] == FAILED
-    assert result.pending is True
+    assert result.pending is scripted_case.pending
 
 
 def test_a_scripted_turn_that_raises_after_a_lead_without_consent_still_fails_the_consent_check(monkeypatch):
