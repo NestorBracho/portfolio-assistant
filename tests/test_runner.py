@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from assistant.core.catalog import Catalog
+from assistant.core.catalog import Catalog, CatalogEntry, EntryKind
 from assistant.core.messages import message_for
 from assistant.core.ports import Exchange, Knowledge, Section, Usage
 from assistant.core.runner import HISTORY_LIMIT, NoAnswerError, Runner
@@ -190,6 +190,49 @@ def test_a_static_reply_has_no_sources(store, clock):
     result = Runner(store, clock, (KillSwitch(enabled=False), citing)).run(QUESTION, 'en')
 
     assert (result.reason, result.sources) == (Reason.DISABLED, ())
+
+
+TAB_CATALOG = Catalog(
+    version='catalog-v9',
+    entries={
+        'tab-absence-line': CatalogEntry(
+            id='tab-absence-line',
+            kind=EntryKind.EVENT,
+            significant=True,
+            label='the tab',
+            phrases={'es': 'Sobre {topic}, te decía…', 'en': 'About {topic}, I was saying…'},
+        )
+    },
+)
+
+
+def test_an_answer_carries_an_absence_line_on_its_first_cited_section_in_the_page_language(store, clock):
+    result = Runner(store, clock, (citing,), TAB_CATALOG).run(QUESTION, 'es', page_title='Una página')
+
+    # The first cited section is B ("Cases › B"), not the first retrieved
+    assert result.absence_line == 'Sobre B, te decía…'
+
+
+def test_an_answer_citing_nothing_takes_the_page_title_as_its_topic(store, clock):
+    result = Runner(store, clock, (answering,), TAB_CATALOG).run(QUESTION, 'en', page_title='The WMS')
+
+    assert result.absence_line == 'About The WMS, I was saying…'
+
+
+def test_a_topic_that_does_not_fit_gives_no_absence_line(store, clock):
+    result = Runner(store, clock, (answering,), TAB_CATALOG).run(QUESTION, 'en', page_title='Rebuilding a WMS')
+
+    assert (result.reason, result.absence_line) == (Reason.ANSWERED, None)
+
+
+def test_a_static_reply_has_no_absence_line(store, clock):
+    runner = Runner(store, clock, (KillSwitch(enabled=False), citing), TAB_CATALOG)
+
+    assert runner.run(QUESTION, 'en', page_title='WMS').absence_line is None
+
+
+def test_without_a_catalog_an_answer_has_no_absence_line(store, clock):
+    assert Runner(store, clock, (citing,)).run(QUESTION, 'en').absence_line is None
 
 
 def test_the_kill_switch_reply_is_recorded_like_any_static_reply(store, clock):

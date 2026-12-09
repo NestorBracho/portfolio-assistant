@@ -66,6 +66,34 @@ def test_the_theme_has_its_five_events_and_only_the_protest_is_significant():
     assert {entry_id for entry_id, entry in theme.items() if entry['significant']} == {'theme-protest'}
 
 
+TAB_IDS = {
+    'tab-absence-line',
+    'tab-keeps-talking-1',
+    'tab-keeps-talking-2',
+    'tab-notices-1',
+    'tab-notices-2',
+    'tab-notices-3',
+    'tab-accepts-1',
+    'tab-accepts-2',
+    'tab-accepts-3',
+}
+
+
+def test_the_tab_titles_are_significant_events_of_at_most_28_characters():
+    # Story 15.3 (FR64, NFR24): the widget sends only the last title shown, so every one is significant; the
+    # template's fixed text fits too, and its slot appears once in each language
+    entries = {entry['id']: entry for entry in load_catalog()['entries']}
+    assert {entry_id for entry_id in entries if entry_id.startswith('tab-')} == TAB_IDS
+    for entry_id in TAB_IDS:
+        entry = entries[entry_id]
+        assert (entry['kind'], entry['significant']) == ('event', True), entry_id
+        for phrase in entry['phrases'].values():
+            # The template leaves room for a topic of at least four characters
+            limit = 24 if entry_id == 'tab-absence-line' else 28
+            assert len(phrase.replace('{topic}', '')) <= limit, (entry_id, phrase)
+            assert phrase.count('{topic}') == (1 if entry_id == 'tab-absence-line' else 0), (entry_id, phrase)
+
+
 def test_the_catalog_is_public_text(settings):
     # NFR26: no confidential term; the terms come from the setting the evaluations use
     text = CATALOG_PATH.read_text(encoding='utf-8')

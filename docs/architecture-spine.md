@@ -553,8 +553,9 @@ flowchart LR
 - **Binds:** FR64, NFR23
 - **Prevents:** a model call or a token spent on a tab title
 - **Rule:** the core builds `absence_line` from a template in the catalog and a topic (the title of the first cited
-  section, else the page title), cut to 28 characters, in the page language. Answered responses carry it; static
-  replies carry none.
+  section's last heading, else the page title), in the page language, at most 28 characters. *Amended in story 15.3
+  (Nestor, 2026-12-09):* a topic that does not fit whole gives no line (null), never a cut word, and the widget falls
+  back to a generic catalog phrase. Answered responses carry the field; static replies carry null.
 
 ## Consistency Conventions
 

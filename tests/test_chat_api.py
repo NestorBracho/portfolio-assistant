@@ -133,6 +133,7 @@ def test_a_first_message_gets_an_answer_and_a_conversation_id(client, runner):
         'answer': 'An answer.',
         'reason': 'answered',
         'sources': [],
+        'absence_line': None,
         'navigation': None,
     }
     assert runner.calls == [('Who is Nestor?', 'es', None)]
@@ -151,6 +152,27 @@ def test_the_sources_of_an_answer_are_its_cited_sections_in_order(client, use_ru
         {'id': 'cv/a', 'title': 'CV › A', 'url': '/en/cv/'},
         {'id': 'case/b', 'title': 'Cases › B', 'url': None},
     ]
+
+
+def test_an_answer_carries_the_absence_line_the_runner_built(client, use_runner):
+    class TabRunner:
+        def run(self, question, page_language, conversation_id=None, **page):
+            return TurnResult(CONVERSATION_ID, 'An answer.', Reason.ANSWERED, absence_line='Sobre el WMS, te decía…')
+
+    use_runner(TabRunner())
+    body = _chat(client, message='¿Qué es el WMS?', page_language='es').json()
+    assert body['absence_line'] == 'Sobre el WMS, te decía…'
+
+
+def test_a_static_reply_from_the_runner_has_a_null_absence_line(client, use_runner):
+    class OffRunner:
+        def run(self, question, page_language, conversation_id=None, **page):
+            return TurnResult(CONVERSATION_ID, 'Off.', Reason.DISABLED)
+
+    use_runner(OffRunner())
+    body = _chat(client, message='Hi', page_language='en').json()
+    assert body['reason'] == 'disabled'
+    assert body['absence_line'] is None
 
 
 @pytest.mark.parametrize('conversation_id', [None, str(CONVERSATION_ID)])
@@ -445,7 +467,8 @@ def test_switched_off_the_api_answers_the_static_text_and_records_it_without_cos
     response = _chat(client, message='Who is Nestor?', page_language=language)
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {'conversation_id', 'answer', 'reason', 'sources', 'navigation'}
+    assert set(body) == {'conversation_id', 'answer', 'reason', 'sources', 'absence_line', 'navigation'}
+    assert body['absence_line'] is None
     assert body['navigation'] is None
     assert body['reason'] == 'disabled'
     assert body['sources'] == []

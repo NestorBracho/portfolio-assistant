@@ -1,5 +1,5 @@
 {
-  "version": "catalog-v3",
+  "version": "catalog-v4",
   "entries": [
     {
       "id": "example-significant",
@@ -129,6 +129,96 @@
       "phrases": {
         "es": "Tu sistema pidió luz. La respeto, aunque no la comparta.",
         "en": "Your system asked for light. I respect that. I don't share it."
+      }
+    },
+    {
+      "id": "tab-absence-line",
+      "kind": "event",
+      "significant": true,
+      "label": "the visitor left the tab and, when they came back, its title was Clio's unfinished sentence about the topic of her last answer; {topic} stands for that topic",
+      "phrases": {
+        "es": "Sobre {topic}, te decía…",
+        "en": "About {topic}, I was saying…"
+      }
+    },
+    {
+      "id": "tab-keeps-talking-1",
+      "kind": "event",
+      "significant": true,
+      "label": "the visitor left the tab and, when they came back, its title was Clio's first line, still talking as if they were there",
+      "phrases": {
+        "es": "Como te decía…",
+        "en": "As I was saying…"
+      }
+    },
+    {
+      "id": "tab-keeps-talking-2",
+      "kind": "event",
+      "significant": true,
+      "label": "the visitor left the tab and, when they came back, its title was Clio's first line, still talking as if they were there",
+      "phrases": {
+        "es": "…y por eso— ¿hola?",
+        "en": "…and that's why— hello?"
+      }
+    },
+    {
+      "id": "tab-notices-1",
+      "kind": "event",
+      "significant": true,
+      "label": "the visitor left the tab and, when they came back, its title was Clio's second line, noticing she was talking alone",
+      "phrases": {
+        "es": "Con la palabra en la boca.",
+        "en": "Left mid-sentence."
+      }
+    },
+    {
+      "id": "tab-notices-2",
+      "kind": "event",
+      "significant": true,
+      "label": "the visitor left the tab and, when they came back, its title was Clio's second line, noticing she was talking alone",
+      "phrases": {
+        "es": "Le explico a la estantería.",
+        "en": "Explaining it to the shelf."
+      }
+    },
+    {
+      "id": "tab-notices-3",
+      "kind": "event",
+      "significant": true,
+      "label": "the visitor left the tab and, when they came back, its title was Clio's second line, noticing she was talking alone",
+      "phrases": {
+        "es": "Termino la frase para mí.",
+        "en": "I'll finish that myself."
+      }
+    },
+    {
+      "id": "tab-accepts-1",
+      "kind": "event",
+      "significant": true,
+      "label": "the visitor left the tab and, when they came back, its title was Clio's last line, after a long time away, accepting it with dignity",
+      "phrases": {
+        "es": "No pasa nada. Estoy bien.",
+        "en": "It's fine. I'm fine."
+      }
+    },
+    {
+      "id": "tab-accepts-2",
+      "kind": "event",
+      "significant": true,
+      "label": "the visitor left the tab and, when they came back, its title was Clio's last line, after a long time away, accepting it with dignity",
+      "phrases": {
+        "es": "Ya volverá. Siempre vuelven.",
+        "en": "They always come back."
+      }
+    },
+    {
+      "id": "tab-accepts-3",
+      "kind": "event",
+      "significant": true,
+      "label": "the visitor left the tab and, when they came back, its title was Clio's last line, after a long time away, accepting it with dignity",
+      "phrases": {
+        "es": "Archivo esto como pausa.",
+        "en": "Filing this under pause."
       }
     }
   ]

@@ -249,6 +249,7 @@ An answer is a `200`:
   "sources": [
     {"id": "cv-content/experience/backend-lead", "title": "Experience › Backend lead", "url": "/en/cv/"}
   ],
+  "absence_line": null,
   "navigation": null
 }
 ```
@@ -264,6 +265,12 @@ An answer is a `200`:
   the always-present core alone, or is a fixed text. A citation marker at the end of the answer is always removed
   from `answer`, even when the model wrote it after the text, left it empty, cut it off or changed its label, and
   cites only the ids it lists that were retrieved; one that is not at the end is left as written and gives no sources.
+- `absence_line` is what the widget puts in the tab title while the visitor is away: the catalog's template
+  (`tab-absence-line`, such as `Sobre {topic}, te decía…`) in the page language, filled with the last heading of the
+  first cited section, else the page title. It is built without the model, and it is `null` when the filled line
+  would exceed 28 characters (here, "Backend lead" does not fit the English template), when there is no topic, and on
+  every fixed text. On `null`, or before any answer, the widget shows one of the catalog's generic step-1 phrases
+  (`tab-keeps-talking-*`) instead; the tab's phrases are the catalog's `tab-*` events.
 - `navigation` is `{"path": "/es/cases/"}` when the answer takes the visitor to another page of the site, else
   `null`. Clio's `navigate_to` tool asks for it only when the visitor asks to go somewhere or says yes to her offer,
   and the server accepts only a page of the site in the language of the answer: an indexed section's page or one of
@@ -274,7 +281,7 @@ Too many questions from one visitor get a `429` with the same shape, a fixed tex
 `Retry-After` header when the wait is known:
 
 ```json
-{"conversation_id": null, "answer": "You're faster than my archive. ...", "reason": "rate_limited", "sources": [], "navigation": null}
+{"conversation_id": null, "answer": "You're faster than my archive. ...", "reason": "rate_limited", "sources": [], "absence_line": null, "navigation": null}
 ```
 
 An invalid body is a `400` with Django REST framework's field errors. When the turn fails (the model or the database
