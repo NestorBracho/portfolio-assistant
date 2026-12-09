@@ -5,7 +5,8 @@
 It exchanges the refresh token and prints the scopes the access token holds, failing when they go beyond free/busy;
 then reads the coming week's free periods of the booking calendar through Google's Calendar MCP server, as Clio does,
 and prints how many came back. With `--try-write`, and only once the scopes held free/busy alone, it asks the server
-to create an event on that calendar and passes only when Google refuses, printing what it said; a write that could
+to create an event on that calendar and passes only when Google refuses (an MCP error, an error result, or HTTP 401
+or 403), printing what it said; a write that could
 not be tried is inconclusive. It caches nothing and prints no event.
 """
 
@@ -31,6 +32,20 @@ from assistant.persistence.google_calendar_client import (
 
 CREATE_EVENT = 'create_event'
 TIMEOUT_SECONDS = 10
+# Google's MCP server refuses a tool the token's scopes do not cover with the HTTP status itself, not an MCP error
+REFUSED_STATUSES = (401, 403)
+
+
+def _refused_status(error: BaseException) -> int | None:
+    """The status of an HTTP refusal in `error`, which the MCP client may have wrapped in exception groups."""
+    if isinstance(error, httpx2.HTTPStatusError) and error.response.status_code in REFUSED_STATUSES:
+        return error.response.status_code
+    if isinstance(error, BaseExceptionGroup):
+        for inner in error.exceptions:
+            status = _refused_status(inner)
+            if status is not None:
+                return status
+    return None
 
 
 async def _call(url: str, token: str, name: str, arguments: dict):
@@ -108,6 +123,10 @@ class Command(BaseCommand):
             self.stdout.write(f'Write refused, as it should be (MCP error {error.code}: {error.message[:200]})')
             return
         except Exception as error:
+            status = _refused_status(error)
+            if status is not None:
+                self.stdout.write(f'Write refused, as it should be (HTTP {status})')
+                return
             # A network failure or a timeout proves nothing about the grant
             raise CommandError(
                 f'Inconclusive: the write could not be tried ({type(error).__name__}). Run it again'
