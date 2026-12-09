@@ -173,8 +173,8 @@ story_location: _bmad-output/implementation-artifacts
 #   changes the same prompt.
 # Progress (12-09-2026): 13.1 (PR #78, clio-v12) and 13.2 (PR #79) merged; Epic 13 closed in code. Outside stories,
 #   merged: #80 (clio-v13: Clio says she is in phase 4), #81 (check_calendar counts Google's 403 as a refused write;
-#   CALENDAR_WEEKDAYS; es-telefono-direccion allows one question, as every other case). #82 (the refusal inside
-#   nested exception groups) open.
+#   CALENDAR_WEEKDAYS; es-telefono-direccion allows one question, as every other case), #82 (the refusal inside
+#   nested exception groups; Clio's knowledge says phase 4 is in production). #82 is not deployed yet.
 # Deployed by hand (12-09-2026): production was still on 8e695a1 (phase 3, clio-v8). The site's privacy notice was
 #   updated first (blogweb#98, NFR16), then main ca53ca9 deployed (run 48296079501: migrations 0008 and 0009), then
 #   66890bb (run 48318481397, #80 and #81). The instance's .env holds the calendar and lead settings;
