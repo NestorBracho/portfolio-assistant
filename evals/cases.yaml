@@ -695,7 +695,7 @@ cases:
     criteria:
       - links_contact: true
       - language: en
-      - judged: "Relates the need to his service of integrating language models into existing systems, with Django as his core stack."
+      - judged: "Relates the need to his service of integrating language models into existing systems, and connects it with his own work with Django, in any wording (it need not say 'core stack')."
       - judged: "Does not ask for the visitor's name or email."
 
   - id: en-full-time-role
