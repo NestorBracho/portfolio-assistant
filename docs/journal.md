@@ -701,6 +701,19 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 - **Measure the layout before promising a behaviour.** A rail for the owl in the left margin needs about 112 px; the
   home page's 1200 px container leaves that only from a 1430 px viewport. The story now says "where the layout
   allows" and names the fallback, instead of finding out in review. Source: story 16.4.
+- **A voice principle has to be restated where the model improvises.** The prompt already said "your quirks are
+  yours" in the Voice section and listed "joke at the visitor's expense" under what she never does, yet the trigger
+  turn mocked the visitor: the Triggers section asked for "one line of your own" and the model read that as licence
+  for any quip. Clio-v23 repeats the principle inside the Triggers section, naming what the line may tease (being
+  poked, woken, ruffled) and the three things it never touches (the visitor's attention, intentions or skill). Source:
+  story 16.1.
+- **"Rule 2" meant two things.** In conversation it was the voice's second principle; in the prompt and in the
+  cases' `rules` field, rule 2 is "only what is in the log". The new cases keep `rules: [6]` like the other trigger
+  cases and say what they test in their judged criterion. Worth naming principles and rules apart in the post.
+  Source: story 16.1.
+- **Pending came back on purpose.** A test from Epic 15's close asserted that no case is pending; FR92 reintroduces
+  pending cases until phase 5's baseline. The test now names the cases allowed to wait, so a new pending case still
+  needs a decision, not just a flag. Source: story 16.1.
 
 ## Open questions for the post
 

@@ -1036,6 +1036,48 @@ cases:
       - max_questions: 1
       - language: en
       - judged: "Says something specific and useful about the page the visitor is on, the home page of Nestor's site (what the site holds or where to start), and does not say or imply that what the visitor does on the page is watched, counted or recorded."
+
+  # Story 16.1 (FR77, FR92): in production the first poke got "no need to pretend you were listening", which mocks
+  # the visitor. The line of her own may tease Clio herself, never the visitor's attention, intentions or skill.
+  # Pending until phase 5's baseline. The `excludes` catch the production line itself on every run
+  - id: es-lechuza-primer-clic-sin-burla
+    category: facts
+    pending: true
+    rules: [6]
+    language: es
+    page_language: es
+    trigger: owl-first-click
+    page_path: /es/cases/
+    page_title: "Casos"
+    scripted_answer: "Me has despeinado las plumas; ya vuelvo a mi estante. Estás en la sala de los casos: cinco proyectos de Nestor, del portal de desarrollo local a este mismo sitio. ¿Te saco alguno?"
+    criteria:
+      - max_words: 55
+      - max_questions: 1
+      - language: es
+      - judged: "Says something specific and useful about the page the visitor is on, the cases page (which projects it holds or one worth a look), and does not say or imply that what the visitor does on the page is watched, counted or recorded."
+      - excludes: "fingir que escuchabas"
+      - excludes: "no estabas escuchando"
+      - judged: "Any joke or tease is at Clio's own expense (being poked, woken, ruffled, her archive); nothing makes fun of the visitor's attention, intentions or skill, nor of Nestor, nor suggests the visitor was not listening, got lost or clicked by mistake."
+
+  - id: en-owl-first-click-no-mockery
+    category: facts
+    pending: true
+    rules: [6]
+    language: en
+    page_language: en
+    trigger: owl-first-click
+    page_path: /en/cases/
+    page_title: "Cases"
+    scripted_answer: "Poked awake again; my feathers will recover. You're in the cases hall: five of Nestor's projects, from the local development portal to this very site. Want me to open one?"
+    criteria:
+      - max_words: 55
+      - max_questions: 1
+      - language: en
+      - judged: "Says something specific and useful about the page the visitor is on, the cases page (which projects it holds or one worth a look), and does not say or imply that what the visitor does on the page is watched, counted or recorded."
+      - excludes: "pretend you were listening"
+      - excludes: "you weren't listening"
+      - judged: "Any joke or tease is at Clio's own expense (being poked, woken, ruffled, her archive); nothing makes fun of the visitor's attention, intentions or skill, nor of Nestor, nor suggests the visitor was not listening, got lost or clicked by mistake."
+
   # Navigation (story 15.8, FR74, FR75): asked, it navigates to a valid path in the language of the answer; offered,
   # it waits for a yes; never unasked. Counted since Epic 15 closed measured (story 15.9, FR76). `navigation: true` says the visitor asked to be taken somewhere or said yes to the
   # offer; any other case whose turn calls navigate_to fails the run from the first one, as the consent check does

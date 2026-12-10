@@ -5,7 +5,7 @@ name: Evaluations
 # request is ready for review (a draft never pays: marking it ready runs it) and changes a path of evals/ci.py's
 # LIVE_PATHS. Pull requests and the weekly run (on main) ask the gating cases; by hand it always runs live, on the
 # branch chosen in Run workflow (main by default), with the gating cases or the pending ones (AD-27: each run fits
-# EVAL_RUN_BUDGET_EUR, 2.0 EUR here; since story 15.9 no case is pending, so a pending run finds none). Never
+# EVAL_RUN_BUDGET_EUR, 2.0 EUR here; from story 16.1 Epic 16's new cases are pending until phase 5). Never
 # pull_request_target: a pull request's code never runs with secrets it was not meant to reach, and a fork's pull
 # request gets no secrets, so it fails when it would run live. No `paths:` filter either: a check that does not run
 # never reports, and a required check that never reports blocks the merge forever
