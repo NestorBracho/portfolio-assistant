@@ -190,6 +190,31 @@ viven fuera del repositorio.
 
 ---
 
+### Épica 16 — Clío vive en la página (alrededor de la fase 5)
+
+Tampoco es una de las siete fases: se añadió el 11 de diciembre de 2026
+([propuesta de cambio](sprint-change-proposal-2026-12-11.md)), tras ver la épica 15
+en producción. Cambia cómo vive Clío en la web, no lo que sabe ni cómo razona. El bloque A va antes de la fase 5; el B,
+en `blogweb`, a la vez; el C, con ella o después.
+
+**Construir**
+- El chat abre directo en la conversación: la etiqueta IA en la cabecera y lo demás en un menú y en la privacidad.
+- La lechuza como única entrada a Clío, que reacciona en silencio a lo que hace el visitante y nunca tapa contenido.
+- La memoria ofrecida por Clío en personaje; el consentimiento es un clic.
+- Preguntas desde el contenido (un caso, un fragmento, un bloque de código) y como mucho una intervención por visita.
+
+**Definición de terminado**
+- Al abrir el chat no hay avisos; ningún elemento de Clío tapa un elemento clicable; como mucho un mensaje no
+  solicitado por visita.
+- Ningún umbral existente baja en las historias que cambian el prompt.
+
+**Métricas**
+- Visitantes que abren el chat; visitantes que activan la memoria; turnos con contexto de lectura y su coste.
+
+Detalle: [PRD](prd-clio-on-the-page.md) y [épicas](epics-clio-on-the-page.md).
+
+---
+
 ### Fase 5 — Guardrails
 
 **Construir**

@@ -316,3 +316,20 @@ development_status:
   15-8-clio-takes-the-visitor-to-other-pages: done # PR #89; blogweb #106
   15-9-epic-15-closes-measured: done # this story's PR; the regressions it found are in deferred-work.md for phase 5
   epic-15-retrospective: optional
+
+  # Epic 16: Clio lives in the page (sprint change proposal 2026-12-11; docs/prd-clio-on-the-page.md,
+  # docs/epics-clio-on-the-page.md). Block A (16.1 -> 16.2 -> 16.3) before phase 5; block B (16.4 -> 16.5 -> 16.6)
+  # in blogweb beside phase 5; block C: 16.7 after phase 5's input stages, 16.8 after 16.6. No closing story: the new
+  # cases stay pending until phase 5's baseline. Prompt versions: 16.1, 16.3 and 16.7 each take the next one (from
+  # clio-v23). Deferred to Nestor: the GDPR check before 16.2 and 16.3 deploy; the whisper phrases and the memory
+  # offer's tone in clio-guide/; the new sprites before 16.6; reviewing 16.4's document and every new case.
+  epic-16: backlog
+  16-1-the-owl-s-first-poke-never-mocks-the-visitor: backlog
+  16-2-the-chat-opens-straight-into-the-conversation: backlog
+  16-3-clio-offers-to-remember-in-character: backlog
+  16-4-the-owl-s-behaviour-is-designed-before-it-is-built: backlog
+  16-5-the-owl-and-the-chat-are-one-character: backlog
+  16-6-the-owl-reacts-to-the-visitor: backlog
+  16-7-clio-knows-what-the-visitor-is-reading: backlog
+  16-8-one-earned-intervention-per-visit: backlog
+  epic-16-retrospective: optional

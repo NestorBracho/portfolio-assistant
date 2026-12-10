@@ -681,6 +681,27 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   and score, and a test fails when a new file under `evals/` is not placed on one side or the other. Source:
   spec-eval-gate-objective.
 
+## Epic 16: Clio lives in the page
+
+- **Shipping a character is not the same as placing it.** Epic 15 met every acceptance criterion and was measured,
+  yet a look at production the next day showed an owl and a chat button in opposite corners, the owl over the home
+  page's call to action, and two privacy notices as the chat's first words. The criteria described each piece; none
+  described the page as a visitor meets it. Epic 16 adds the missing kind of criterion: "no page has two Clio
+  elements", "the owl never covers a clickable element". Source: docs/sprint-change-proposal-2026-12-11.md.
+- **The line that broke a rule was not in the catalog.** The first owl poke got "no need to pretend you were
+  listening", which mocks the visitor against rule 2. Every fixed phrase had been reviewed; this one is a trigger
+  turn, written by the model. Reviewing the phrases was not reviewing the voice; the fix is a prompt rule and a case.
+  Source: story 16.1.
+- **Defining "intervention" settled most of the design.** The brief asked for at most one per visit; the open
+  question was what counts. "Something Clio says without the visitor having done anything" kept the tab titles, the
+  theme protest and the owl's answers (each answers an action) and made the return welcome the visit's one. Source:
+  docs/prd-clio-on-the-page.md, section 2.
+- **Consent stays a click even when the model asks for it.** Clio now offers memory in her voice, but the offer is a
+  tool whose only effect is a button; the server never turns memory on from what the model read (AD-43).
+- **Measure the layout before promising a behaviour.** A rail for the owl in the left margin needs about 112 px; the
+  home page's 1200 px container leaves that only from a 1430 px viewport. The story now says "where the layout
+  allows" and names the fallback, instead of finding out in review. Source: story 16.4.
+
 ## Open questions for the post
 
 - The headline figures are recorded offline (phase 2 above); what is still missing is phase 2's first production

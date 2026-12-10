@@ -17,6 +17,11 @@ The assistant is built in seven phases, and each one ships to production with a 
    Then Epic 15, outside the seven phases: Clio's character, memory between visits and navigation
    ([PRD](prd-clio-character.md))
 
+   Then Epic 16's block A, outside the seven phases: Clio lives in the page, first the chat without paperwork, the
+   first poke fixed and the memory offer ([PRD](prd-clio-on-the-page.md)). Its block B (the owl as the only entry and
+   her reactions, in `blogweb`) runs beside phase 5; block C (reading context, the one earned intervention) with or
+   after it
+
 5. Guardrails against prompt injection and off-topic use
 6. A cache and a router between a cheaper and a stronger model
 7. Observability with Langfuse

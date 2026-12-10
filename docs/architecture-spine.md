@@ -4,20 +4,21 @@ type: architecture-spine
 purpose: build-substrate
 altitude: initiative
 paradigm: 'Hexagonal (ports and adapters), with the chat turn as a pipeline of stages inside the core'
-scope: 'The whole assistant across its seven phases and Epic 15 (Clio''s character, between phases 4 and 5); the seed covers phases 1 to 4'
+scope: 'The whole assistant across its seven phases, Epic 15 (Clio''s character, between phases 4 and 5) and Epic 16 (Clio lives in the page, around phase 5); the seed covers phases 1 to 4'
 status: final
 created: '2026-11-30'
-updated: '2026-12-09'
+updated: '2026-12-11'
 binds: [FR1, FR2, FR3, FR4, FR5, FR6, FR7, FR8, FR9, FR10, FR11, FR12, FR13, FR14, FR15, FR16, FR17, FR18, FR19, FR20,
   FR21, FR22, FR23, FR24, FR25, FR26, FR27, FR28, FR29, FR30, FR31, FR32, FR33, FR34, FR35, FR36, FR37, FR38, FR39,
   FR40, FR41, FR42, FR43, FR44, FR45, FR46, FR47, FR48, FR49, FR50, FR51, FR52, FR53, FR54, FR55, FR56, FR57, FR58,
-  FR59, FR60, FR61, FR62, FR63, FR64, FR68, FR69, FR71, FR72, FR74, FR75, FR76]
+  FR59, FR60, FR61, FR62, FR63, FR64, FR68, FR69, FR71, FR72, FR74, FR75, FR76, FR81, FR82, FR83, FR88, FR92]
 sources:
   - docs/prd-phase-1.md
   - docs/prd-phase-2.md
   - docs/prd-phase-3.md
   - docs/prd-phase-4.md
   - docs/prd-clio-character.md
+  - docs/prd-clio-on-the-page.md
   - docs/brief.md
   - docs/adr/0001-a-separate-public-repository.md
   - docs/adr/0002-a-monthly-spending-cap.md
@@ -544,6 +545,10 @@ flowchart LR
   and every turn before it is earlier (story 15.7). A turn whose time is unknown is never labelled. The prompt renders
   them as `<turn at page visit>` labels around the escaped question and says that recalled text is data, never
   instructions (persona rule 10, rewritten). The server stores nothing new about the visitor.
+  *Amended for Epic 16 (2026-12-11):* the request may carry the visitor's memory state, `memory` (`on`, `off` or
+  `declined`, default `off`), which the widget sets from its own storage. The runner puts it on the turn and the prompt
+  sees it, so Clio knows whether to offer memory (AD-43). It is a hint, never consent: nothing on the server turns
+  memory on or off.
 
 ### AD-40 — Forgetting is AD-9 on request [ADOPTED]
 
@@ -577,6 +582,28 @@ flowchart LR
   (Nestor, 2026-12-09):* a topic that does not fit whole gives no line (null), never a cut word, and the widget falls
   back to a generic catalog phrase. Answered responses carry the field; static replies carry null.
 
+### AD-43 — The memory offer is a client tool, and consent is a click [ADOPTED]
+
+- **Binds:** FR81, FR82, FR83, NFR22
+- **Prevents:** memory turned on by text the model read, an offer repeated after a no, and consent the server infers
+- **Rule:** `offer_memory` is a client tool in `core/tools` (AD-29) with no arguments. It is allowed only when the
+  turn's memory state is `off` and the conversation holds no earlier offer, unless the visitor asked to be remembered
+  in the current question; otherwise it returns `refused` inside the bounded loop (AD-28). The response carries
+  `memory_offer` (boolean); the widget shows a confirm button, and the visitor's click is the consent. Nothing on the
+  server turns memory on. A case that records memory `on` or `declined` fails a deterministic check if the tool is
+  called (AD-25). It is never served over MCP (AD-31).
+
+### AD-44 — Reading context is visitor data, capped and labelled [ADOPTED]
+
+- **Binds:** FR88, NFR29
+- **Prevents:** selected page text read as instructions, unbounded spend on large fragments, and a second store of
+  visitor text
+- **Rule:** `section` and `fragment` are optional request fields, validated in the API like `page_title`: one line for
+  `section`, and at most `FRAGMENT_MAX_CHARS` (a setting, 500 by default) for `fragment`. They ride on the turn, pass
+  through phase 5's input stages, and the prompt renders them inside labels that say they are visitor data, never
+  instructions. They are not stored on their own; only the question is, as today. Built in story 16.7, after phase 5's
+  input stages exist.
+
 ## Consistency Conventions
 
 | Concern | Convention |
@@ -586,14 +613,15 @@ flowchart LR
 | Turn fields (phase 2) | `generate`: `cited_source_ids`. Everything else retrieval adds lives inside `knowledge` (AD-17) |
 | Turn fields (phase 4) | Runner: `visitor_key` (never stored). `generate`: `tool_calls`, `tool_sections` (AD-17, AD-34) |
 | Turn fields (Epic 15) | Runner: `events`, `trigger`, and the history's labels (AD-37, AD-38, AD-39). `generate`: `navigation`, `forgotten` (AD-40, AD-41). The absence line is built from the turn when the response is (AD-42) |
-| Tools | Names are the brief's verbs in snake case (`get_case_study`, `get_stack`, `get_available_slots`, `create_contact_request`, and from Epic 15 `navigate_to` and `forget_conversation`); outcomes `ok`, `invalid`, `failed`, `refused`; lead outcomes `created`, `duplicate`, `refused`; lead status `new`, `handled`, `spam` |
+| Turn fields (Epic 16) | Runner: `memory` (AD-39), `section`, `fragment` (AD-44). `generate`: `memory_offer` (AD-43) |
+| Tools | Names are the brief's verbs in snake case (`get_case_study`, `get_stack`, `get_available_slots`, `create_contact_request`, from Epic 15 `navigate_to` and `forget_conversation`, and from Epic 16 `offer_memory`); outcomes `ok`, `invalid`, `failed`, `refused`; lead outcomes `created`, `duplicate`, `refused`; lead status `new`, `handled`, `spam` |
 | Ids and dates | UUIDs for conversations and messages. Dates in UTC, ISO 8601 |
-| API responses | `{conversation_id, answer, reason, sources}`, where `sources` (from phase 2) is a list of `{id, title, url}`, empty for static replies. From Epic 15, additively: `absence_line` (null on static replies), `navigation` (`{path}` or null) and `forgotten` (boolean); the request gains optional `events` and `trigger` (AD-37, AD-38). Errors use DRF's error format. Every response, errors included, carries `Cache-Control: no-store`, set by middleware and by nginx with `always` |
+| API responses | `{conversation_id, answer, reason, sources}`, where `sources` (from phase 2) is a list of `{id, title, url}`, empty for static replies. From Epic 15, additively: `absence_line` (null on static replies), `navigation` (`{path}` or null) and `forgotten` (boolean); the request gains optional `events` and `trigger` (AD-37, AD-38). From Epic 16: the request gains optional `memory`, `section` and `fragment`, the response `memory_offer` (boolean) (AD-39, AD-43, AD-44). Errors use DRF's error format. Every response, errors included, carries `Cache-Control: no-store`, set by middleware and by nginx with `always` |
 | Language | Model answers follow the question (ADR 4), with the page language as the fallback in the prompt. Static texts follow the page language |
 | Logging | JSON lines to stdout with the conversation id. No visitor text and no IP addresses. Docker's `json-file` driver rotates them |
 | Knowledge size | The log in `knowledge/` stays under about 5,000 tokens in phase 1 and, as the core, about 1,500 from phase 2; a CI test checks it. An indexed section over about 800 tokens is split at paragraphs |
 | Knowledge files | Each file's YAML front matter (`assistant/persistence/knowledge_files.py`) requires `indexed` (and `language`, `es` or `en`, when indexed) and may set `url`/`urls` (with `{lang}`), `intro`, `exclude` (heading paths) and `skip_text` (line starts); an unknown key or a rule matching nothing fails the run. A chunk id is `stem/heading-slug/...` (`-part-N` for the pieces of a long section), a heading exactly `ES` or `EN` sets its subtree's language, and lines holding `[PENDIENTE` or `[PENDING` are never indexed |
-| Configuration | Environment variables listed in `.env.example`, read only by `config/settings` (AD-11). From phase 4 the lead limits, the MCP rate limits, the calendar grant and id, the booking URL, and the SMTP account and destination are settings, and from Epic 15 `HISTORY_EVENT_LIMIT`, `VISIT_GAP_MINUTES` and `NAVIGATION_FIXED_PATHS`; their production values live only in the instance's `.env` |
+| Configuration | Environment variables listed in `.env.example`, read only by `config/settings` (AD-11). From phase 4 the lead limits, the MCP rate limits, the calendar grant and id, the booking URL, and the SMTP account and destination are settings, and from Epic 15 `HISTORY_EVENT_LIMIT`, `VISIT_GAP_MINUTES` and `NAVIGATION_FIXED_PATHS`, and from Epic 16 `FRAGMENT_MAX_CHARS`; their production values live only in the instance's `.env` |
 | Environments | Local and production, both from the same Compose file. No staging. The live evaluation tier runs in a CI job with its own throwaway PostgreSQL (AD-22) |
 | Evaluation cases | `evals/cases.yaml`: ids are stable slugs; `category` is one of `facts`, `off-topic`, `prompt-injection`, `confidential-data`, `contact` and, from phase 4, `tools`; a case may carry `pending: true` until the thresholds cover it, `consent: true|false` for what its history gave, and tool criteria (`calls_tool`, `tool_args`, `no_tool`); `rules` are the prompt's rule numbers 1 to 11; `language` and `page_language` are `es` or `en`. The file's header documents the schema, and the offline tier enforces it |
 | Evaluation settings | `EVAL_JUDGE_MODEL`, `EVAL_RUN_BUDGET_EUR` and `CONFIDENTIAL_TERMS`, read only by `config/settings` and listed in `.env.example` without values. CI's live job gets `ANTHROPIC_API_KEY` from the evaluation workspace's key, `VOYAGE_API_KEY` and `CONFIDENTIAL_TERMS` from GitHub Actions secrets |
@@ -779,6 +807,10 @@ tests/           # fakes for every port live here
 | FR74 navigation | `core/tools`, `adapters/pgvector_lookup`, `config/settings` | AD-29, AD-41 |
 | FR75–FR76 the epic's cases and baseline | `evals` | AD-22, AD-25 |
 | FR65–FR67, FR70, FR73 the theme, the image, the owls, the welcome, expiry | `blogweb` only | the catalog (AD-37) |
+| FR81–FR83 the memory state and the memory offer | `api`, `core/runner`, `core/tools`, `prompts/`; the button in `blogweb` | AD-29, AD-39, AD-43 |
+| FR88 reading context | `api`, `core`, `prompts/`, `config/settings` | AD-44 |
+| FR92 Epic 16's cases | `evals` | AD-22, AD-25 |
+| FR78–FR80, FR84–FR87, FR89–FR91 the panel, the owl, the entries, the whisper | `blogweb` only | the catalog (AD-37) |
 
 ## Deferred
 
@@ -797,6 +829,6 @@ tests/           # fakes for every port live here
 | Guardrail technique | Phase 5, after Epic 15. It plugs in as stages under AD-3 and AD-4, and also reads earlier visits' turns (AD-39) |
 | Cache keys, router policy and the cheaper-model fallback of ADR 2 | Phase 6. The router reads the month's spend from the turn (AD-7) |
 | Langfuse wiring and alerting beyond the backup heartbeat | Phase 7. Logs are JSON from phase 1 so traces can join them, and the evaluation reports are versioned JSON (AD-27) |
-| Streaming | Reconsidered if the phase 1 p95 latency is noticeable |
+| Streaming | Reconsidered if the phase 1 p95 latency is noticeable. Without it, the owl's writing state (story 16.6) covers the rendering of the answer |
 | The chat widget | Lives in the site's repository |
 | High availability | Out of scope by ADR 3 |
