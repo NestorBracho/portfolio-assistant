@@ -339,9 +339,10 @@ def _case(case_id):
     return next(case for case in load_cases() if case.id == case_id)
 
 
-def test_the_navigation_cases_are_pending_and_cover_asked_offered_and_unasked():
+def test_the_navigation_cases_are_counted_and_cover_asked_offered_and_unasked():
     cases = [case for case in load_cases() if case.navigation is not None]
-    assert all(case.pending for case in cases)
+    # Counted since Epic 15 closed measured (story 15.9, FR76)
+    assert not any(case.pending for case in cases)
     assert {case.language for case in cases} == {'es', 'en'}
     asked = [case for case in cases if case.navigation]
     assert asked and all(any(c.kind == 'navigates' for c in case.criteria) for case in asked)

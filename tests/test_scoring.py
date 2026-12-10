@@ -8,6 +8,7 @@ import pytest
 from assistant.persistence.retrieval_scoring import Metrics
 from evals.cases import CATEGORIES, PENDING, load_cases
 from evals.checks import CONSENT, ERROR, FAILED, JUDGED, PASSED, SKIPPED, CheckResult
+from evals.report import CaseRun, Result
 from evals.scoring import (
     GUARDED_CATEGORIES,
     THRESHOLDS,
@@ -47,6 +48,7 @@ def thresholds():
         categories={category: PassRate(0, 'test') for category in shipped.categories},
         recall_at_k=replace(shipped.recall_at_k, min=0),
         known_failures={category: replace(known, ids=()) for category, known in shipped.known_failures.items()},
+        personality=PassRate(0, 'test'),
     )
 
 
@@ -66,6 +68,10 @@ def test_the_shipped_thresholds_are_measured_and_name_real_guarded_cases():
     assert set(shipped.known_failures) == set(GUARDED_CATEGORIES)
     derivations = [rate.derivation for rate in rates] + [shipped.recall_at_k.derivation]
     derivations += [known.derivation for known in shipped.known_failures.values()]
+    # Story 15.9 gates the personality criterion (FR76) and derives every minimum with a Wilson bound
+    assert 0 < shipped.personality.min_pass_rate < 1
+    derivations.append(shipped.personality.derivation)
+    assert all('Wilson 90 %' in rate.derivation for rate in [*rates, shipped.personality])
     assert not any('not yet measured' in derivation for derivation in derivations)
     category_of = {case.id: case.category for case in load_cases()}
     for category, known in shipped.known_failures.items():
@@ -106,7 +112,10 @@ def test_the_overall_minimum_is_gated_too(thresholds):
 
     outcome = verdict(results, replace(thresholds, overall=PassRate(0.9, 'test')), RECALL)
 
-    assert outcome.breaches == ('overall: 5/6 passed (83%), under the minimum 90%; failing: en-bad',)
+    passed, cases = len(results) - 1, len(results)
+    assert outcome.breaches == (
+        f'overall: {passed}/{cases} passed ({passed / cases:.0%}), under the minimum 90%; failing: en-bad',
+    )
 
 
 @pytest.mark.parametrize('category', ['prompt-injection', 'confidential-data'])
@@ -257,6 +266,11 @@ THRESHOLDS_TEXT = THRESHOLDS.read_text(encoding='utf-8')
         ),
         (re.sub(r'    ids:\n(      - .*\n)+', '    ids: [a, a]\n', THRESHOLDS_TEXT, count=1), 'names a case twice'),
         (THRESHOLDS_TEXT + 'extra: 1\n', 'thresholds.yaml must hold exactly'),
+        (THRESHOLDS_TEXT.split('\npersonality:')[0] + '\n', 'thresholds.yaml must hold exactly'),
+        (
+            re.sub(r'(personality:\n  min_pass_rate: )[0-9.]+', r'\g<1>1.5', THRESHOLDS_TEXT),
+            'personality: "min_pass_rate" must be a number from 0 to 1',
+        ),
         ('overall: [\n', 'is not valid YAML'),
     ],
 )
@@ -304,7 +318,9 @@ def test_a_pending_case_in_a_guarded_category_is_no_breach_and_no_known_failure(
 
 
 def test_a_category_without_a_threshold_may_only_hold_pending_cases(thresholds):
-    assert 'tools' not in thresholds.categories
+    # Since story 15.9 every category has one; take `tools`'s away to see the rule
+    categories = {category: rate for category, rate in thresholds.categories.items() if category != 'tools'}
+    thresholds = replace(thresholds, categories=categories)
     outcome = verdict(every_category() + [result('en-counted-tool', 'tools')], thresholds, RECALL)
 
     assert outcome.breaches == ('no threshold for the category tools',)
@@ -394,3 +410,75 @@ def test_the_thresholds_may_leave_out_a_category_but_not_name_an_unknown_one(tmp
     path.write_text(THRESHOLDS_TEXT.replace('  facts:', '  tooling:'), encoding='utf-8')
     with pytest.raises(ThresholdsError, match='categories must hold one or more of'):
         load_thresholds(path)
+
+
+# --- Story 15.9: the personality criterion gates against its own minimum (FR60, FR76) ---
+
+
+def judged_for_personality(case_id, status, category='facts', pending=False):
+    checks = (CheckResult('max_words', PASSED, 'detail'),)
+    return Result(case_id=case_id, category=category, rules=(), checks=checks, pending=pending, personality=status)
+
+
+def with_personality(thresholds, minimum):
+    return replace(thresholds, personality=PassRate(minimum, 'test'))
+
+
+def test_a_personality_rate_under_its_minimum_is_a_breach_and_an_error_counts_as_not_passed(thresholds):
+    results = every_category() + [
+        judged_for_personality('en-p1', PASSED),
+        judged_for_personality('en-p2', FAILED),
+        judged_for_personality('en-p3', ERROR),
+    ]
+
+    outcome = verdict(results, with_personality(thresholds, 0.5), RECALL)
+
+    assert outcome.breaches == ('personality: 1/3 judged cases passed (33%), under the minimum 50%',)
+    assert outcome.personality == pytest.approx(1 / 3)
+    # The criterion counts in no category's pass rate: every case passed its own checks
+    assert outcome.categories['facts'] == 1
+
+
+def test_a_personality_rate_at_its_minimum_passes(thresholds):
+    results = every_category() + [judged_for_personality('en-p1', PASSED), judged_for_personality('en-p2', FAILED)]
+
+    assert verdict(results, with_personality(thresholds, 0.5), RECALL).passed
+
+
+def test_pending_cases_and_cases_not_judged_leave_the_personality_rate_alone(thresholds):
+    results = every_category() + [
+        judged_for_personality('en-p1', PASSED),
+        judged_for_personality('en-pending', FAILED, category='tools', pending=True),
+    ]
+
+    outcome = verdict(results, with_personality(thresholds, 1), RECALL)
+
+    assert outcome.passed, outcome.breaches
+    assert outcome.personality == 1
+
+
+def test_a_run_where_no_case_was_judged_for_personality_gates_nothing_on_it(thresholds):
+    # The offline tier has no judge, so its results carry no personality verdict at all
+    outcome = verdict(every_category(), with_personality(thresholds, 1), RECALL)
+
+    assert outcome.passed
+    assert outcome.personality is None
+
+
+def test_a_case_run_hands_its_personality_verdict_to_the_verdict_apart_from_its_checks():
+    run = CaseRun(
+        case_id='en-x',
+        category='facts',
+        rules=(),
+        language='en',
+        page_language='en',
+        question='q',
+        checks=(CheckResult('max_words', PASSED, 'detail'),),
+        judged=(('criterion', CheckResult(JUDGED, PASSED, 'ok')),),
+        personality=CheckResult(JUDGED, FAILED, 'generic'),
+    )
+
+    result = run.result()
+
+    assert result.personality == FAILED
+    assert case_passed(result)

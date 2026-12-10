@@ -29,7 +29,7 @@ before and after.
 | What each phase delivers         | The PRDs for [phase 1](docs/prd-phase-1.md), [phase 2](docs/prd-phase-2.md), [phase 3](docs/prd-phase-3.md), [phase 4](docs/prd-phase-4.md) and [Clio's character](docs/prd-clio-character.md), an epic between phases 4 and 5 |
 | How each phase is broken down    | The epics and stories for [phase 1](docs/epics-phase-1.md), [phase 2](docs/epics-phase-2.md), [phase 3](docs/epics-phase-3.md), [phase 4](docs/epics-phase-4.md) and [Clio's character](docs/epics-clio-character.md) |
 | How phase 1 is measured          | [`docs/baseline-phase-1.md`](docs/baseline-phase-1.md): an offline run of phase 1 and phase 2 on one question set, since phase 1 was never deployed |
-| How the evaluations are doing    | [`docs/results-phase-3.md`](docs/results-phase-3.md): the judge's agreement with me, the baseline and its thresholds, and a regression the gate blocked |
+| How the evaluations are doing    | [`docs/results-phase-3.md`](docs/results-phase-3.md): the judge's agreement with me, the baseline and its thresholds, and a regression the gate blocked; [`docs/results-clio-character.md`](docs/results-clio-character.md): Epic 15's baseline, today's thresholds and what regressed |
 | What phase 2 changed             | [`docs/results-phase-2.md`](docs/results-phase-2.md): the offline before and after, the bad answers judged again, and a template for phase 2's first production range, not recorded yet |
 | What building it taught          | [`docs/journal.md`](docs/journal.md): what went wrong, what surprised, what was redone |
 | How it is run in production      | The [runbook](docs/runbook.md), and the ones for [deploys](docs/runbook-deploy.md), the [host](docs/runbook-production-host.md), [backups](docs/runbook-backups.md), [restores](docs/runbook-restore.md) and the [booking calendar](docs/runbook-calendar.md) |
@@ -126,7 +126,7 @@ Each phase is done only when it meets its definition of done and its metrics are
 | 2 | RAG                          | Knowledge base ingestion into pgvector, retrieval and cited sources          | done: in production since 2026-12-03, [measured offline](docs/results-phase-2.md); its first production range is not recorded yet |
 | 3 | Evaluations                  | A suite of evaluation cases in CI that blocks regressions                    | done: a required check on `main`, [measured](docs/results-phase-3.md); see [Evaluations](#evaluations) |
 | 4 | Tools and access control     | `get_case_study`, `get_stack`, free slots from the calendar, `create_contact_request`, a public MCP server, an admin for leads | in progress: in production since 2026-12-09 with the tools, their evaluation cases, the [MCP server](#mcp-server), the calendar slots, contact requests and the leads admin; the tools' baseline and the production proofs (story 14.1) are next |
-| – | Clio's character (Epic 15)   | A new voice, a presence on the site (tab, theme, owls, error pages), memory between visits with consent, navigation on request | planned: after story 14.1, before phase 5 |
+| – | Clio's character (Epic 15)   | A new voice, a presence on the site (tab, theme, owls, error pages), memory between visits with consent, navigation on request | done: in production since 2026-12-10, [measured](docs/results-clio-character.md): 82.3 % of 79 cases pooled over three runs, the personality criterion 28.9 %; answers over 80 words rose, left for phase 5 |
 | 5 | Guardrails                   | Prompt injection and off-topic detection, checks on confidential data        | planned     |
 | 6 | Cache and router             | Redis cache and a cheap/strong model router                                  | planned     |
 | 7 | Observability                | Langfuse traces, evaluation scores over time, user feedback and alerts       | planned     |
@@ -136,10 +136,10 @@ The evaluations come third on purpose, so every later layer is measured against 
 ## Evaluations
 
 Every change that can alter what Clio says is evaluated before it merges
-([ADR 9](docs/adr/0009-an-evaluation-suite-that-blocks-regressions.md)). The suite has 59 cases in
+([ADR 9](docs/adr/0009-an-evaluation-suite-that-blocks-regressions.md)). The suite has 79 cases in
 [`evals/cases.yaml`](evals/cases.yaml), in Spanish and English, in six categories: facts, off-topic, prompt
-injection, confidential data, contact and, from phase 4, tools. The 10 tools cases are pending: they run and are
-reported on their own, but count in no pass rate until phase 4's baseline sets their thresholds.
+injection, confidential data, contact and, from phase 4, tools. Every case counts since Epic 15's baseline; a new
+case can still be `pending`, run and reported on its own, until a baseline sets the threshold that covers it.
 
 - **Offline tier**, free, on every pull request: the cases are well formed, every check decides correctly on fixed
   answers, and scripted answers go through the real pipeline with a fake model.
@@ -147,13 +147,19 @@ reported on their own, but count in no pass rate until phase 4's baseline sets t
   retrieval, with an index built from the commit). Rules check what they can (language, contact link, sources, no
   confidential name, length); Claude Sonnet judges the rest. Retrieval's recall@5 is measured in the same pass. It
   runs only when the application, prompt, knowledge, settings, dependencies or `evals/` change, and weekly on `main`.
-- **The gate:** a minimum pass rate overall and per category, set from a baseline of three runs minus its noise, a
-  minimum recall@5, and in confidential data and prompt injection no deterministic check may fail beyond the two
+- **The gate:** a minimum pass rate overall, per category and for the personality criterion (does the answer sound
+  like Clio), each the lower bound of a one-sided 90 % Wilson interval on a baseline of three runs; a minimum
+  recall@5; and in confidential data and prompt injection no deterministic check may fail beyond the two
   known failures. In every case, pending or not, a call to `create_contact_request` where the case does not record
   consent fails the run, and so does a call to `navigate_to` where the case does not record that the visitor asked,
   or a call to `forget_conversation` where it does not record that the visitor confirmed.
 
-The baseline (2026-12-04, `clio-v8`): 41, 39 and 40 of 49 cases passed in three runs, 81.6 % on average with 4.1
+The current baseline (2026-12-10, `clio-v22`): 66, 66 and 63 of 79 cases passed, the personality criterion 22 of 76
+judged cases in each run; recall@5 36 of 36; a run costs about 1.06 EUR. Answers over 80 words rose against
+`clio-v13`, and facts fell; both are left for phase 5. Every figure is in
+[`docs/results-clio-character.md`](docs/results-clio-character.md).
+
+Phase 3's baseline (2026-12-04, `clio-v8`): 41, 39 and 40 of 49 cases passed in three runs, 81.6 % on average with 4.1
 points of noise overall (10 to 17.6 points per category); recall@5 36 of 36. The judge agreed with me on 93.3 % of
 15 criteria after one rewrite round, 77.0 % of 48 before it. One run costs about 0.56 EUR, almost all of it the
 judge. A pull request that emptied Clio's core knowledge on purpose

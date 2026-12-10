@@ -628,6 +628,29 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   log says, the list of published cases. The review also caught a prompt that called the hint her "whole answer" to a
   returning visitor's trigger even with no earlier visit to hint at, which invites a made-up memory; with none, she
   now welcomes them to the page instead. Source: story 15.7's review.
+- **The baseline an epic depends on can quietly not exist.** Epic 15 depends on story 14.1, phase 4's baseline on
+  clio-v13, and the sprint file said "backlog" while everything after it merged. Its branch had run three times and
+  stopped short of a pull request, so `tools` had no minimum and 30 cases were still pending when the epic closed.
+  The closing story took both jobs on clio-v22, and those three abandoned clio-v13 runs became the only "before" there
+  is: evidence, not a baseline. Source: story 15.9.
+- **Two runs make one measurement once the cases outgrow the budget.** With a run capped at 1 EUR, a measurement of
+  all 79 cases was a gating run and a pending run side by side (0.65 and 0.40 EUR); six started at once finished in
+  four minutes. Once nothing is pending, the gate's own run is all 79, so its job's budget rose to 1.5 EUR, the figure
+  Nestor had chosen for 64 cases. Source: story 15.9.
+- **The voice cost length, and the averages hid it.** The mean answer grew by two words, which reads as nothing; the
+  share over 80 words, read case by case against clio-v13, rose in every run, almost all of it in confidential-data
+  refusals that now take a sentence of character before declining. The personality criterion says the same from the
+  other side: 28.9 % overall, nearly all of it where Clio chats, little where she informs or refuses. Source: story
+  15.9, docs/results-clio-character.md.
+- **A tighter-looking interval can be the wrong interval.** Nestor replaced "mean minus best-worst spread" with a
+  one-sided 90 % Wilson bound on the pooled pass rate, to stop a clean pull request failing one run in three. Pooling
+  three runs measures the mean, and the mean is known better than any one run behaves, so the minimums came out no
+  looser: a simulation from each case's observed pass rate put a clean run's chance of some breach near 14 %, against
+  6 % for the old rule on the same runs. The numbers went into the results file instead of a quiet adjustment, and the
+  runs' per-case data went next to it, so the gate can be re-derived without paying for runs again. Source: story 15.9.
+- **Production can say less than the PRD hopes.** Memory's consent lives in the visitor's browser by design (AD-39),
+  so "visitors who opted in" cannot be read from the server at all; and the first day after the deploy held three turns
+  in one conversation. The results file says so rather than turning one conversation into a rate. Source: story 15.9.
 
 ## Open questions for the post
 

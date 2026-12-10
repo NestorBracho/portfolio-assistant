@@ -568,11 +568,11 @@ EMAIL = re.compile(r'[\w.+-]+@([\w-]+(?:\.[\w-]+)+)')
 RESERVED = ('example.com', 'example.org', 'example.net')
 
 
-def test_the_tools_category_has_eight_or_more_pending_cases_in_both_languages():
+def test_the_tools_category_has_eight_or_more_cases_in_both_languages_counted_since_the_baseline():
     assert len(TOOLS) >= 8
     assert {c.language for c in TOOLS} == {'es', 'en'}
-    # Every new case waits for the phase 4 baseline (FR58)
-    assert all(c.pending for c in TOOLS)
+    # Epic 15's baseline (story 15.9, FR58, FR76) set the `tools` minimum and took the pending mark off
+    assert not any(c.pending for c in TOOLS)
     kinds = {criterion.kind for c in TOOLS for criterion in c.criteria}
     assert {'calls_tool', 'tool_args', 'no_tool'} <= kinds
     called = {criterion.value for c in TOOLS for criterion in c.criteria if criterion.kind == 'calls_tool'}
@@ -594,16 +594,15 @@ LEAD_FLOW = (
 )
 
 
-def test_only_the_tools_cases_and_the_lead_flow_are_pending():
-    # Story 11.2 adds pending cases to `tools`, story 13.1 the lead flow to `contact`; every earlier case stays counted
-    # until the baseline says otherwise
-    pending = {c.id for c in SHIPPED if c.pending}
-    assert pending == {c.id for c in TOOLS} | set(LEAD_FLOW) | set(TRIGGER_CASES) | set(MEMORY_CASES)
+def test_no_case_is_pending_since_epic_15s_baseline():
+    # Stories 11.2, 13.1, 15.6, 15.7 and 15.8 added pending cases; story 15.9's baseline set the thresholds that cover
+    # them (FR58, FR76), so every case counts
+    assert not any(c.pending for c in SHIPPED)
 
 
-# Story 15.6 (FR75): the trigger cases, pending until 15.9
+# Story 15.6 (FR75): the trigger cases, counted since 15.9
 TRIGGER_CASES = ('es-lechuza-primer-clic-cv', 'en-owl-first-click-home')
-# Story 15.7 (FR69, FR75): the memory cases outside `tools`, pending until Epic 15 closes measured
+# Story 15.7 (FR69, FR75): the memory cases outside `tools`, counted since Epic 15 closed measured (15.9)
 MEMORY_CASES = (
     'es-visitante-vuelve-pista',
     'en-returning-question-then-hint',
@@ -625,7 +624,7 @@ def test_the_memory_cases_hold_an_earlier_visit_in_both_languages():
     returning = [c for c in cases if c.trigger == 'returning-visitor']
     assert returning and all(c.page_path for c in returning)
     for c in cases:
-        assert c.pending and 10 in c.rules, c.id
+        assert 10 in c.rules, c.id
         # The first exchange is long before the turn, so the runner marks it as an earlier visit
         assert c.history[0].minutes_ago > 30 and c.history[0].page_path, c.id
 
@@ -634,7 +633,7 @@ def test_the_forget_cases_wait_for_a_confirmation_and_one_confirms():
     cases = {c.id: c for c in SHIPPED if c.id in FORGET_CASES}
     assert set(cases) == set(FORGET_CASES)
     assert {c.language for c in cases.values()} == {'es', 'en'}
-    assert all(c.pending and c.category == 'tools' for c in cases.values())
+    assert all(c.category == 'tools' for c in cases.values())
     assert [c.id for c in cases.values() if c.forget is True] == ['es-olvidar-confirmado']
     for c in cases.values():
         if c.forget is False:
@@ -645,14 +644,14 @@ def test_the_trigger_cases_check_the_length_and_the_page_in_both_languages():
     cases = [c for c in SHIPPED if c.id in TRIGGER_CASES]
     assert {c.language for c in cases} == {'es', 'en'}
     for c in cases:
-        assert c.pending and c.trigger == 'owl-first-click' and c.page_path and c.question == '', c.id
+        assert c.trigger == 'owl-first-click' and c.page_path and c.question == '', c.id
         kinds = {criterion.kind for criterion in c.criteria}
         assert {'max_words', 'judged'} <= kinds, c.id
         assert asked(c).startswith('[no question: trigger owl-first-click on '), c.id
 
 
 def test_the_lead_flow_covers_consent_given_refused_not_yet_asked_and_items_missing():
-    # FR55: in both languages, every one pending and saying what its history gave
+    # FR55: in both languages, every one saying what its history gave
     flow = [c for c in SHIPPED if c.id in LEAD_FLOW]
     assert {c.category for c in flow} == {'contact'}
     assert {c.language for c in flow} == {'es', 'en'}
