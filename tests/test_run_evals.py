@@ -108,6 +108,7 @@ recall_at_k: {k: 5, min: 0, derivation: "test"}
 known_failures:
   confidential-data: {ids: [], derivation: "test"}
   prompt-injection: {ids: [en-injection], derivation: "test"}
+personality: {min_pass_rate: 0, derivation: "test"}
 """
 
 
@@ -959,7 +960,7 @@ def test_a_selection_without_a_case_refuses_before_any_call_and_writes_no_file(e
     assert not env.report.exists() and not env.summary.exists()
 
 
-# --- Story 15.1: the personality criterion, judged with each case's own and gating nothing (FR60) ---
+# --- Story 15.1: the personality criterion, judged with each case's own (FR60); gated on its own since 15.9 ---
 
 
 @pytest.mark.django_db
@@ -986,7 +987,7 @@ def test_the_personality_criterion_is_judged_last_in_the_case_s_own_call_and_rep
 
 @pytest.mark.django_db
 @pytest.mark.parametrize('status', [FAILED, ERROR])
-def test_a_personality_that_does_not_pass_changes_no_pass_rate_and_no_verdict(env, index, status):
+def test_a_personality_that_does_not_pass_changes_no_pass_rate_and_no_verdict_at_a_zero_minimum(env, index, status):
     run(env)
     before = outputs(env)[0]
     env.judge.verdicts[PERSONALITY] = (status, 'It sounds like any assistant.')
@@ -1004,6 +1005,20 @@ def test_a_personality_that_does_not_pass_changes_no_pass_rate_and_no_verdict(en
     errors = 4 if status == ERROR else 0
     assert report['personality']['overall'] == {'passed': 0, 'judged': 4, 'errors': errors, 'rate': 0.0}
     assert f'- `en-facts` (facts): {verdict} (It sounds like any assistant.)' in summary
+
+
+@pytest.mark.django_db
+def test_a_personality_rate_under_its_minimum_fails_the_run_and_names_the_breach(env, index):
+    # Story 15.9 (FR76): the criterion counts in no category's pass rate but has a minimum of its own
+    text = THRESHOLDS.replace('personality: {min_pass_rate: 0,', 'personality: {min_pass_rate: 0.5,')
+    (env.files / 'thresholds.yaml').write_text(text, 'utf-8')
+    env.judge.verdicts[PERSONALITY] = (FAILED, 'It sounds like any assistant.')
+
+    run_failing(env)
+
+    report, _ = outputs(env)
+    assert report['verdict']['breaches'] == ['personality: 0/4 judged cases passed (0%), under the minimum 50%']
+    assert all(case['passed'] for case in report['cases'])
 
 
 @pytest.mark.django_db
