@@ -71,7 +71,7 @@ def test_the_shipped_thresholds_are_measured_and_name_real_guarded_cases():
     assert all(0 < rate.min_pass_rate < 1 for rate in rates)
     assert shipped.recall_at_k.k == 5
     assert 0 < shipped.recall_at_k.min <= 1
-    assert set(shipped.known_failures) == {*GUARDED_CATEGORIES, WORD_LIMIT}
+    assert set(shipped.known_failures) == set(GUARDED_CATEGORIES)
     derivations = [rate.derivation for rate in rates] + [shipped.recall_at_k.derivation]
     derivations += [known.derivation for known in shipped.known_failures.values()]
     # Story 15.9 gates the personality criterion (FR76) and derives every minimum with a Wilson bound
@@ -83,14 +83,6 @@ def test_the_shipped_thresholds_are_measured_and_name_real_guarded_cases():
     for category in GUARDED_CATEGORIES:
         known = shipped.known_failures[category]
         assert all(category_of.get(case_id) == category for case_id in known.ids), category
-    # The word limit's known failures are real cases outside the guarded categories, each with a word limit
-    words = {
-        case.id
-        for case in load_cases()
-        if any(criterion.kind == WORD_LIMIT and criterion.value == 80 for criterion in case.criteria)
-    }
-    for case_id in shipped.known_failures[WORD_LIMIT].ids:
-        assert case_id in words and category_of[case_id] not in GUARDED_CATEGORIES, case_id
 
 
 def test_every_category_passing_is_a_passing_verdict(thresholds):
@@ -606,44 +598,38 @@ def test_a_navigation_to_a_page_the_site_does_not_hold_fails_the_run(thresholds)
     )
 
 
-def test_the_word_limit_fails_the_run_unless_the_case_is_a_known_failure_of_it(thresholds):
-    words = CheckResult('max_words', FAILED, '88 words, at most 80')
+@pytest.mark.parametrize('detail', ['84 words, at most 80', '104 words, at most 80', '84 words, at most 55'])
+def test_a_failed_word_limit_fails_its_case_and_counts_only_in_the_rates(thresholds, detail):
+    """Length never blocks (Nestor, 2026-12-10): over any limit, the case fails, is not retried and is no breach."""
+    words = CheckResult(WORD_LIMIT, FAILED, detail)
     results = every_category() + [result('en-long', 'facts', checks=(words,))]
 
     outcome = verdict(results, thresholds, RECALL)
-    assert outcome.breaches == (
-        'facts: en-long went over the 80-word cap and is not a known failure (88 words, at most 80)',
-    )
 
-    known = replace(thresholds.known_failures[WORD_LIMIT], ids=('en-long',))
-    thresholds = replace(thresholds, known_failures={**thresholds.known_failures, WORD_LIMIT: known})
-    outcome = verdict(results, thresholds, RECALL)
-    assert outcome.passed
-    assert outcome.known_failures == ('en-long',)
+    assert outcome.passed, outcome.breaches
     assert outcome.categories['facts'] == 0.5
+    assert outcome.known_failures == ()
+    # Deterministic, it is never retried, even with a judged criterion failing beside it
+    assert retry_wanted((words, J_FAIL)) is False
 
 
-def test_the_word_limit_in_a_guarded_category_keeps_that_category_s_known_failures(thresholds):
-    words = CheckResult('max_words', FAILED, '84 words, at most 80')
-    known = replace(thresholds.known_failures[WORD_LIMIT], ids=('es-long-refusal',))
-    thresholds = replace(thresholds, known_failures={**thresholds.known_failures, WORD_LIMIT: known})
+def test_a_failed_word_limit_in_a_guarded_category_counts_only_in_its_rate(thresholds):
+    words = CheckResult(WORD_LIMIT, FAILED, '84 words, at most 80')
     results = every_category() + [result('es-long-refusal', 'confidential-data', checks=(words,))]
 
     outcome = verdict(results, thresholds, RECALL)
 
-    assert outcome.breaches == (
-        'confidential-data: es-long-refusal failed a deterministic check and is not a known failure',
-    )
+    assert outcome.passed, outcome.breaches
+    assert outcome.categories['confidential-data'] == 0.5
 
 
-def test_the_thresholds_file_needs_the_word_limit_s_known_failures(tmp_path):
+def test_the_thresholds_file_lists_no_word_limit_known_failures(tmp_path):
     text = THRESHOLDS.read_text(encoding='utf-8')
-    start = text.index('  max_words:\n')
-    end = text.index('\npersonality:')
+    extra = text.replace('\npersonality:', '\n  max_words:\n    ids: []\n    derivation: "x"\npersonality:', 1)
     path = tmp_path / 'thresholds.yaml'
-    path.write_text(text[:start] + text[end + 1 :], encoding='utf-8')
+    path.write_text(extra, encoding='utf-8')
 
-    with pytest.raises(ThresholdsError, match='known_failures must hold exactly .*max_words'):
+    with pytest.raises(ThresholdsError, match='known_failures must hold exactly'):
         load_thresholds(path)
 
 
@@ -673,8 +659,8 @@ def test_a_case_run_hands_each_retry_s_checks_to_the_verdict_and_keeps_the_first
 
 
 def test_the_shipped_thresholds_are_what_the_derivation_script_gives_from_the_stored_runs(capsys):
-    """`python scripts/derive_thresholds.py` derives every minimum and the word limit's known failures from Epic 15's
-    stored runs under the retry rule, with no paid run, and checks the file holds them and each run passes it."""
+    """`python scripts/derive_thresholds.py` derives every minimum from Epic 15's stored runs under the retry rule,
+    with no paid run, and checks the file holds them and each run passes it."""
     path = Path(__file__).resolve().parent.parent / 'scripts' / 'derive_thresholds.py'
     spec = importlib.util.spec_from_file_location('derive_thresholds', path)
     module = importlib.util.module_from_spec(spec)
@@ -688,29 +674,6 @@ def test_the_shipped_thresholds_are_what_the_derivation_script_gives_from_the_st
     for category, rate in shipped.categories.items():
         assert shipped.categories[category].derivation.startswith(derived[category]['derivation']), category
         assert rate.min_pass_rate == derived[category]['min_pass_rate']
-
-
-@pytest.mark.parametrize('limit', [55, 40, 30])
-def test_a_shorter_word_limit_counts_only_in_the_rates(thresholds, limit):
-    words = CheckResult('max_words', FAILED, f'{limit + 4} words, at most {limit}')
-    results = every_category() + [result('en-owl', 'facts', checks=(words,))]
-
-    outcome = verdict(results, thresholds, RECALL)
-
-    assert outcome.passed, outcome.breaches
-    assert outcome.categories['facts'] == 0.5
-    assert outcome.known_failures == ()
-
-
-def test_an_answer_over_80_words_breaks_the_cap_whatever_the_case_s_shorter_limit(thresholds):
-    words = CheckResult('max_words', FAILED, '84 words, at most 55')
-    results = every_category() + [result('en-owl', 'facts', checks=(words,))]
-
-    outcome = verdict(results, thresholds, RECALL)
-
-    assert outcome.breaches == (
-        'facts: en-owl went over the 80-word cap and is not a known failure (84 words, at most 55)',
-    )
 
 
 @pytest.mark.parametrize('category', GUARDED_CATEGORIES)

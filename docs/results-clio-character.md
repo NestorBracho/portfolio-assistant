@@ -240,12 +240,9 @@ did not lower false failures; the gate now separates what blocks from what is me
   the guarded ones); the guarded categories' deterministic checks with their known failures (as before); the
   navigation-target check (new), which compares the page a reply navigates to with the pages `navigate_to` accepts,
   a guard against the tool accepting a page it should not (the tool already refuses an unknown page, so it never
-  failed on these runs); and the 80-word cap outside the guarded categories: a failed `max_words` check whose answer
-  is over 80 words, whatever the case's own limit, with the two cases that went over 80 in these runs as its known
-  failures (`en-which-phase`, `es-servicios-pagina-en`). The cap covers the cases that check length (13 of 79); an
-  answer of a case without a `max_words` check is not counted. A failed shorter limit within 80 words (the owl turns'
-  56 to 64 of 55 words in runs 1 and 3) counts only in the rates, like `language`. No guarded case has a `max_words`
-  check, so the guarded lists are unchanged (Nestor, 2026-12-10).
+  failed on these runs). Length does not block: a failed `max_words` check, any limit and in any category, fails its
+  case and counts only through the minimums, like `language`, and is never retried, being deterministic (Nestor,
+  2026-12-10; see "Length stopped blocking" below). The guarded lists are unchanged.
 - **The retry rule, declared before any run it gates:** a case whose deterministic checks all passed and whose own judged criteria include
   a fail (not an error) is asked again, Clio and the judge, at most twice, stopping once settled; it passes on two of
   three. The personality verdict is the first attempt's. A retry the budget refuses leaves the case failed.
@@ -305,6 +302,21 @@ minimums on single attempts, after is these minimums under the retry rule.
 The truth lies between. The personality criterion is now the main source of false failures left (0.6 % and 7.9 %
 on its own); it has no retry, by the spec. These figures are in-sample: the runs that set the minimums are the ones
 drawn from.
+
+**Length stopped blocking.** The gate first shipped with an 80-word cap as a blocking check: a failed `max_words`
+check over 80 words, whatever the case's limit, failed the run, with the two cases that went over 80 in these runs
+(`en-which-phase`, `es-servicios-pagina-en`) as its known failures. This pull request's own `live-evals` run
+(GitHub Actions run 48576225454, commit `fc8fc96`) failed on that cap alone: `es-como-funcionas` answered in 104
+words and `es-una-pista-por-visita` in 84, though neither went over in story 15.9's three runs; 4 of the 9 cases
+with an 80-word limit were over, with no prompt change. The per-case simulation could not foresee it: a case seen
+within the cap three times always passes in it, so it counts no length noise at all. Length is variance of Clio's
+own, not a guard against harm, so Nestor took it out of the blocking set: a failed `max_words` check now only fails
+its case.
+
+**First measurement under the objective gate** (run 48576225454, the same run, every other check passing): overall
+65/79, facts 12/22, off-topic 6/6, prompt-injection 8/8, confidential-data 10/10, contact 13/14, tools 16/19,
+personality 22/76; 3 cases retried, 3 attempts, 0.0368 EUR; the run cost 1.0923 EUR in 293 s. Every figure is over
+its minimum, so with length advisory this run would have passed.
 
 **Paths:** `evals/ci.py`'s `LIVE_PATHS` now names the files of `evals/` that ask, judge and score, and leaves out
 the HTTP views, serializers and throttling of `assistant/api/` (the live tier never runs them; the rest of `assistant/api/` stays, since the wiring and the settings load it); tests, docs, the report's format and the offline-tier and judge-review files no longer pay for a live run.

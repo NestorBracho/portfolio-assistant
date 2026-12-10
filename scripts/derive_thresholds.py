@@ -1,5 +1,5 @@
-"""Derives the live gate's minimums and the word limit's known failures from Epic 15's three stored measurements,
-under the retry rule, with no new paid run (the objective gate, 2026-12-10; `evals/thresholds.yaml`).
+"""Derives the live gate's minimums from Epic 15's three stored measurements, under the retry rule, with no new paid
+run (the objective gate, 2026-12-10; `evals/thresholds.yaml`).
 
     python scripts/derive_thresholds.py [--simulate]
 
@@ -12,8 +12,8 @@ verdict is the first attempt's.
 Each minimum is the lower bound of a one-sided 90 % Wilson interval (z = 1.2816) on the pass rate pooled over the
 three runs, with n the cases of one run (not the three pooled), rounded down to whole cases of one run, then down to
 four decimals, so the rate a run reaches with that many cases is never under it. The same for personality, with n
-the cases of one run judged for it. The 80-word cap's known failures are the cases outside the guarded categories
-with a failed `max_words` check over 80 words in any run, whatever the case's own limit.
+the cases of one run judged for it. The word limit blocks nowhere (Nestor, 2026-12-10): a failed `max_words` check
+counts only through these minimums.
 
 Prints each value with its derivation line and what it still catches (how many cases under its baseline mean, the
 mean of the three runs, a run must lose before the minimum breaks), then compares them with `evals/thresholds.yaml`
@@ -39,12 +39,10 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from evals.checks import FAILED, JUDGED, PASSED, WORD_CAP, CheckResult, word_count_of  # noqa: E402
+from evals.checks import FAILED, JUDGED, PASSED, CheckResult  # noqa: E402
 from evals.results import Result  # noqa: E402
 from evals.scoring import (  # noqa: E402
-    GUARDED_CATEGORIES,
     MAX_ATTEMPTS,
-    WORD_LIMIT,
     case_passed,
     load_thresholds,
     retry_wanted,
@@ -274,21 +272,6 @@ def derive(path: Path = RUNS) -> dict:
         'catches': catches(sum(per_run) / len(per_run), cases),
     }
 
-    over = sorted(
-        {
-            case['id']
-            for run in runs
-            for case in run['cases']
-            if case['category'] not in GUARDED_CATEGORIES
-            and any(
-                check['kind'] == WORD_LIMIT
-                and check['status'] == FAILED
-                and (word_count_of(CheckResult(check['kind'], check['status'], check['detail'])) or 0) > WORD_CAP
-                for check in case['checks']
-            )
-        }
-    )
-    values['word_limit'] = {'name': 'known_failures: max_words', 'ids': over}
     values['retries'] = retried
     return values
 
@@ -299,11 +282,8 @@ def main(argv: list[str] | None = None) -> int:
     for key, value in values.items():
         if key == 'retries':
             continue
-        if 'ids' in value:
-            print(f'{value["name"]}: {", ".join(value["ids"])}')
-        else:
-            print(f'{value["name"]}: {value["min_pass_rate"]}  # {value["derivation"]}')
-            print(f'    catches: {value["catches"]}')
+        print(f'{value["name"]}: {value["min_pass_rate"]}  # {value["derivation"]}')
+        print(f'    catches: {value["catches"]}')
     for number, counts in values['retries'].items():
         print(f'run {number}: {counts["cases"]} cases retried, {counts["attempts"]} attempts after the first')
 
@@ -314,8 +294,6 @@ def main(argv: list[str] | None = None) -> int:
         for key, value in values.items()
         if key in found and found[key].min_pass_rate != value['min_pass_rate']
     ]
-    if tuple(values['word_limit']['ids']) != shipped.known_failures[WORD_LIMIT].ids:
-        differ.append('known_failures: max_words differs from the derived list')
     # Each stored run, under the retry rule, against the file: it must pass, blocking checks included
     runs = yaml.safe_load(RUNS.read_text(encoding='utf-8'))['runs']
     for number, cases in results(runs).items():

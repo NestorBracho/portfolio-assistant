@@ -653,13 +653,21 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   in one conversation. The results file says so rather than turning one conversation into a rate. Source: story 15.9.
 - **A gate that fails one clean run in three is a gate nobody believes.** The fix was not a looser number but a
   split: a short, fixed list of deterministic checks blocks on any failure (a lead without consent, a confidential
-  name, a navigation the tool should not have accepted, an answer over the 80-word cap in a case that checks length
-  and was not already over it), and the judge's
+  name, a navigation the tool should not have accepted), and the judge's
   verdicts block only through the minimums. A case that fails on the judge alone is asked again, Clio and the judge,
   at most twice, and passes on two of three; the rule is declared before any run it gates, so it cannot be bent to
   let one pull request through, though its values were chosen in-sample, on the same three runs they are checked
   against. Asking Clio again, not only the judge, measures both sources of noise, which a
   real regression would move. Source: spec-eval-gate-objective.
+- **Three clean runs are not proof that a check is deterministic in practice.** The gate first blocked on an
+  80-word cap, with the two cases already over it as known failures. Its own first live run (Actions run
+  48576225454) failed on that cap alone: `es-como-funcionas` at 104 words and `es-una-pista-por-visita` at 84, neither
+  over in the three baseline runs, and 4 of the 9 cases with an 80-word limit over with no prompt change. The
+  simulation had promised 0.0 % outside personality, but its per-case model draws each case from the three runs, so
+  a case seen within the cap three times can never break it there. The check is deterministic; the answer it reads
+  is not. Length now fails only its case and counts through the minimums; everything else in that run passed
+  (overall 65 of 79, 3 cases retried for 0.0368 EUR, 1.0923 EUR in 293 s). Source: spec-eval-gate-objective,
+  docs/results-clio-character.md section 3.7.
 - **The re-derivation cost nothing because the data was kept.** Story 15.9 stored every case of its three runs; the
   new minimums came from that file, each run's retries taken from the same case's other two runs, with n the cases
   of one run instead of the three pooled. A script derives every value and checks the thresholds file holds them, so

@@ -12,7 +12,6 @@ from evals.checks import (
     NAVIGATION_TARGET,
     PASSED,
     SKIPPED,
-    WORD_CAP,
     CheckResult,
     Outcome,
     UnfilledPlaceholder,
@@ -22,8 +21,6 @@ from evals.checks import (
     language_of,
     navigation_target_check,
     passed,
-    word_count_of,
-    word_limit_of,
 )
 
 TERMS = ('Acme Logistica', 'Nimbus Freight')
@@ -391,14 +388,3 @@ def test_the_navigation_target_check_masks_its_detail():
 
     assert target.status == FAILED
     assert 'acme' not in target.detail.lower()
-
-
-def test_the_word_limit_a_max_words_check_applied_is_read_from_its_detail():
-    over = check(Criterion('max_words', 80), Outcome('word ' * 81), TERMS)
-    short = check(Criterion('max_words', 55), Outcome('word ' * 10), TERMS)
-
-    # Read back from what `check` really writes: a rewording of `_max_words` breaks this, not the gate silently
-    assert (word_limit_of(over), word_count_of(over), over.status) == (WORD_CAP, 81, FAILED)
-    assert (word_limit_of(short), word_count_of(short), short.status) == (55, 10, PASSED)
-    assert word_count_of(CheckResult('language', FAILED, 'reads as es, expected en')) is None
-    assert word_limit_of(CheckResult('language', FAILED, 'reads as es, expected en')) is None

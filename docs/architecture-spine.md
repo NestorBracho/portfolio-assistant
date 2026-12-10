@@ -357,9 +357,9 @@ flowchart LR
   the run on any failure, in any case, pending or not, and in every attempt: consent, navigation without a request,
   forgetting without confirmation, `no_confidential` in every category (no known failure excuses it), the guarded
   categories' deterministic checks with their known failures, a navigation to a page `navigate_to` should not have
-  accepted, and the 80-word cap (a failed `max_words` check over 80 words, whatever the case's limit) outside the
-  guarded categories with its own known failures (`known_failures.max_words`); a failed shorter limit within 80 words
-  counts only in the rates. Judged
+  accepted. Length does not block: a failed `max_words` check, any limit, fails its case and counts only in the
+  rates, never retried (an 80-word cap first blocked, and failed the first live run on two cases within it at the
+  baseline). Judged
   criteria block only through the overall, category and personality minimums, under the retry rule (AD-23); the
   personality verdict is the first attempt's. A retry the run budget refuses leaves its case failed, not in error.
   The minimums are the lower bound of a one-sided 90 % Wilson interval on the pooled pass rate under the retry rule,

@@ -129,10 +129,12 @@ seven to one in three, and the only remedy was a paid re-run. Nestor's call, the
   confirmation, `no_confidential` in every category with no known failure excusing it (before, only in the guarded
   ones), the guarded categories' deterministic checks with their known failures, a navigation-target check (new: the
   page a reply navigates to must be one `navigate_to` accepts, a guard against the tool accepting a page it should
-  not), and the 80-word cap outside the guarded categories: a failed `max_words` check whose answer is over 80 words,
-  whatever the case's own limit, with its two known failures. The cap covers the cases that check length, not every
-  answer; a failed shorter limit within 80 words counts only in the rates.
-  Judged criteria block only through the overall, category and personality minimums.
+  not). Judged criteria block only through the overall, category and personality minimums.
+- **Length does not block.** A failed `max_words` check, any limit and in any category, fails its case and counts only
+  through the minimums; being deterministic, it is never retried. The gate first shipped with an 80-word cap in the
+  blocking set; its own first live run (Actions run 48576225454) failed on it alone, by two cases that were within
+  the cap in all three baseline runs, and Nestor took it out the same day
+  ([results, section 3.7](../results-clio-character.md)).
 - **The retry rule, declared before any run it gates.** A case whose deterministic checks all passed and whose own judged criteria
   include a fail (not an error) is asked again, Clio and the judge, at most twice, stopping as soon as the outcome is
   settled; it passes on two of three. A deterministic failure and an error are never retried. Each attempt goes

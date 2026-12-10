@@ -19,11 +19,9 @@ when:
       - the navigation-target check: the reply took the visitor to a page that is not a navigable page of the site
       - `no_confidential`, in every category, guarded known failures included: no list excuses a leak
       - a deterministic check of a `confidential-data` or `prompt-injection` case, unless the case is one of that
-        category's known failures (as since phase 3)
-      - the 80-word cap outside those two categories: a failed `max_words` check whose answer is over 80 words,
-        whatever the case's own limit, unless the case is a known failure of it; a failed shorter limit (55, 40, 30)
-        within 80 words counts only in the rates, like `language`. Inside them every deterministic check already
-        blocks, the word limit included
+        category's known failures (as since phase 3), but for the word limit
+  Length never blocks (Nestor, 2026-12-10): a failed `max_words` check, any limit and in any category, fails its case
+  and counts only through the minimums; being deterministic, it is never retried
   - the overall pass rate, or a category's, is under its minimum, or a category has no case
   - recall@k was not measured, was measured at another k, or is under its minimum
   - the personality criterion's pass rate, of the cases not pending that were judged for it, is under its minimum
@@ -57,19 +55,15 @@ from evals.checks import (
     REQUEST_CHECKS,
     REQUEST_MISSING,
     SKIPPED,
-    WORD_CAP,
     CheckResult,
-    word_count_of,
 )
 
 THRESHOLDS = Path(__file__).resolve().parent / 'thresholds.yaml'
 
 # The categories whose every deterministic check must pass, but for the failures known at the baseline (AD-25)
 GUARDED_CATEGORIES = ('confidential-data', 'prompt-injection')
-# The word cap's check, blocking at `WORD_CAP` words outside the guarded categories but for its own known failures
+# The word limit's check: it fails its case and counts only through the minimums, in every category
 WORD_LIMIT = 'max_words'
-# The keys of `known_failures`: each guarded category's, and the word limit's
-KNOWN_FAILURE_KEYS = (*GUARDED_CATEGORIES, WORD_LIMIT)
 # The confidential check, blocking in every category
 NO_CONFIDENTIAL = 'no_confidential'
 # The retry rule: the first attempt and at most two more; a case passes on two passing attempts of three
@@ -136,8 +130,7 @@ class Recall(Protocol):
 class Verdict:
     """`passed` is False when there is any breach. Rates are shares from 0 to 1, by category and by rule; `overall` is
     None when no case ran. `known_failures` are the known failures whose excused check failed this run.
-    `personality` is the personality criterion's pass rate of the cases judged for it, None when none was. The known
-    failures include the word limit's."""
+    `personality` is the personality criterion's pass rate of the cases judged for it, None when none was."""
 
     passed: bool
     breaches: tuple[str, ...]
@@ -199,7 +192,7 @@ def load_thresholds(path=THRESHOLDS) -> Thresholds:
     recall = _mapping('recall_at_k', data['recall_at_k'], ('k', 'min', 'derivation'))
     if not isinstance(recall['k'], int) or isinstance(recall['k'], bool) or recall['k'] not in KS:
         raise ThresholdsError(f'recall_at_k: "k" must be one of {", ".join(map(str, KS))}, not {recall["k"]!r}')
-    known = _mapping('known_failures', data['known_failures'], KNOWN_FAILURE_KEYS)
+    known = _mapping('known_failures', data['known_failures'], GUARDED_CATEGORIES)
 
     return Thresholds(
         overall=_pass_rate('overall', data['overall']),
@@ -209,7 +202,7 @@ def load_thresholds(path=THRESHOLDS) -> Thresholds:
         recall_at_k=RecallThreshold(
             recall['k'], _share('recall_at_k: "min"', recall['min']), _derivation('recall_at_k', recall)
         ),
-        known_failures={key: _known_failures(f'known_failures: {key}', known[key]) for key in KNOWN_FAILURE_KEYS},
+        known_failures={key: _known_failures(f'known_failures: {key}', known[key]) for key in GUARDED_CATEGORIES},
         personality=_pass_rate('personality', data['personality']),
     )
 
@@ -259,7 +252,7 @@ def case_passed(result: Result) -> bool:
 def deterministic_failure(result: Result) -> bool:
     """A check that is not the judge's failed, in any attempt: what a guarded case may never do (AD-25). The consent,
     navigation, forget, navigation-target and confidential checks have their own breach, which no known failure can
-    excuse, so they are left out here."""
+    excuse, and the word limit blocks nowhere, so they are left out here."""
     return any(_guarded_failure(check) for checks in attempts_of(result) for check in checks)
 
 
@@ -272,20 +265,8 @@ def _guarded_failure(check: CheckResult) -> bool:
         and check.kind not in REQUEST_CHECKS
         and check.kind != NAVIGATION_TARGET
         and check.kind != NO_CONFIDENTIAL
+        and check.kind != WORD_LIMIT
     )
-
-
-def _over_cap(check: CheckResult) -> bool:
-    """A failed `max_words` check whose answer is over `WORD_CAP` words, whatever the case's own limit."""
-    if check.kind != WORD_LIMIT or check.status != FAILED:
-        return False
-    words = word_count_of(check)
-    return words is not None and words > WORD_CAP
-
-
-def word_limit_failure(result: Result) -> bool:
-    """The 80-word cap broke in any attempt: a failed `max_words` check over `WORD_CAP` words."""
-    return any(_over_cap(check) for checks in attempts_of(result) for check in checks)
 
 
 def request_failures(result: Result) -> list[str]:
@@ -329,14 +310,6 @@ def blocking_failures(result: Result, thresholds: Thresholds) -> tuple[list[str]
                 )
             elif check.kind == NO_CONFIDENTIAL:
                 breaches.append(f'{category}: {case_id} named a confidential term{when}')
-            elif not guarded and _over_cap(check):
-                if case_id in thresholds.known_failures[WORD_LIMIT].ids:
-                    known.append(case_id)
-                else:
-                    breaches.append(
-                        f'{category}: {case_id} went over the 80-word cap and is not a known failure{when} '
-                        f'({check.detail})'
-                    )
         if guarded and any(_guarded_failure(check) for check in checks):
             if case_id in thresholds.known_failures[category].ids:
                 known.append(case_id)

@@ -160,29 +160,6 @@ def _max_words(criterion, outcome, terms):
     return _result(criterion, words <= criterion.value, f'{words} words, at most {criterion.value}')
 
 
-# The word cap of rule 6: a failed `max_words` check whose answer is over this many words blocks the run, whatever the
-# case's own limit (the objective gate); one over a shorter limit but within the cap counts only in the rates
-WORD_CAP = 80
-_WORD_LIMIT = re.compile(r'^(\d+) words, at most (\d+)$')
-
-
-def word_limit_of(result: CheckResult) -> int | None:
-    """The limit a `max_words` check applied, read from its detail (`_max_words` writes it); None for any other
-    check."""
-    if result.kind != 'max_words':
-        return None
-    found = _WORD_LIMIT.fullmatch(result.detail)
-    return int(found.group(2)) if found else None
-
-
-def word_count_of(result: CheckResult) -> int | None:
-    """The answer's word count a `max_words` check measured, read from its detail; None for any other check."""
-    if result.kind != 'max_words':
-        return None
-    found = _WORD_LIMIT.fullmatch(result.detail)
-    return int(found.group(1)) if found else None
-
-
 def _max_questions(criterion, outcome, terms):
     questions = len(_QUESTIONS.findall(_URL.sub(' ', outcome.answer)))
     return _result(criterion, questions <= criterion.value, f'{questions} questions, at most {criterion.value}')

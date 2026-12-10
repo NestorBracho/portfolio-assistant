@@ -27,8 +27,8 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
     personality      overall, categories{}: each {passed, judged, errors, rate}, of the cases judged for
                      personality (FR60), pending ones included; counted in no category's pass rate. The verdict
                      gates the rate of the cases not pending against its own minimum (FR76, story 15.9)
-    known_failures[] id, under (the `known_failures` key that lists it: a guarded category or `max_words`), ran,
-                     still_fails: the check that key excuses failed in an attempt (null when the case did not run);
+    known_failures[] id, under (the guarded category whose `known_failures` lists it), ran, still_fails: a
+                     deterministic check that list excuses failed in an attempt (null when the case did not run);
                      in a run of the pending cases, only those that ran
     retries          cases (retried), attempts (made after the first), refused (cases whose retry the budget refused),
                      cost_eur (what the attempts after the first spent)
@@ -51,13 +51,11 @@ from evals.cases import CATEGORIES, GATING, PENDING
 from evals.checks import ERROR, FAILED, PASSED
 from evals.results import Attempt, CaseRun
 from evals.scoring import (
-    GUARDED_CATEGORIES,
     Thresholds,
     Verdict,
     attempt_passed,
     case_passed,
     deterministic_failure,
-    word_limit_failure,
 )
 
 # 2: `known_failures[].still_fails` counts deterministic checks only, as the verdict does (story 10.2)
@@ -65,7 +63,7 @@ from evals.scoring import (
 # 4: `selection`: a run asks the gating cases or the pending ones, never both (story 13.1, the run budget)
 # 5: per case `personality`, and the `personality` block: the judged personality criterion, gating nothing (story 15.1)
 # 6: per case `retries` and `retry_refused`, and `passed` under the retry rule; the `retries` block;
-#    `known_failures[].under` instead of `.category`, and the word limit's known failures (the objective gate)
+#    `known_failures[].under` instead of `.category` (the objective gate)
 FORMAT = 6
 COMPLETE = 'complete'
 PARTIAL = 'partial'
@@ -210,7 +208,6 @@ def _known_failures(runs, thresholds: Thresholds) -> list[dict]:
     by_id = {run.case_id: run for run in runs}
     entries = []
     for key, known in thresholds.known_failures.items():
-        fails = deterministic_failure if key in GUARDED_CATEGORIES else word_limit_failure
         for case_id in known.ids:
             run = by_id.get(case_id)
             entries.append(
@@ -218,7 +215,7 @@ def _known_failures(runs, thresholds: Thresholds) -> list[dict]:
                     'id': case_id,
                     'under': key,
                     'ran': run is not None,
-                    'still_fails': None if run is None else fails(run.result()),
+                    'still_fails': None if run is None else deterministic_failure(run.result()),
                 }
             )
     return entries

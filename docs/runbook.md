@@ -312,7 +312,7 @@ to what produced it; the cost and duration of a run are in its `spend` and `dura
 
 Read a failed summary from the top: **Breaches** names each threshold broken and each blocking check that failed
 (consent, a navigation nobody asked for, forgetting without confirmation, a confidential term, a guarded case's
-deterministic check, a page `navigate_to` should not have accepted, the 80-word cap), with the attempt when it was a retry; **Retries**
+deterministic check, a page `navigate_to` should not have accepted), with the attempt when it was a retry; **Retries**
 says how many cases were asked again, the attempts and their cost; **Cases that did not pass** lists each failed or
 errored check with its reason, attempt by attempt. A `judged error`, a `run error` or a `retrieval error`
 is an infrastructure failure (the judge or the model did not answer usably, or a turn's retrieval degraded to the
