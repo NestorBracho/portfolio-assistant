@@ -301,8 +301,9 @@ not load, an index that is empty, embedded with another model or lacking a chunk
 or an output path it cannot write. Locally, without `CONFIDENTIAL_TERMS`, the confidential checks and the cases with
 a placeholder are skipped, and the run cannot pass.
 
-`EVAL_RUN_BUDGET_EUR` (1 EUR by default) caps one run: before each call the command adds an estimate of it, which errs
-high, to what it has spent, and stops when that would pass the cap. A stopped run still writes its report, marked
+`EVAL_RUN_BUDGET_EUR` (1 EUR by default, 1.5 EUR in the `live-evals` job since story 15.9) caps one run: before each
+call the command adds an estimate of it, which errs high, to what it has spent, and stops when that would pass the
+cap. A stopped run still writes its report, marked
 `partial` with the reason, and fails. The report names the commit and whether the worktree was clean, the prompt
 version and hash, the index version, the models and the judge's instructions hash, so a figure can always be traced
 to what produced it; the cost and duration of a run are in its `spend` and `duration_seconds`.

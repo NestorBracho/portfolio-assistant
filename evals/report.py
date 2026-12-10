@@ -22,7 +22,8 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
     pending          overall, categories{}: each {passed, cases, rate}, of the pending cases (FR58), counted in no
                      threshold
     personality      overall, categories{}: each {passed, judged, errors, rate}, of the cases judged for
-                     personality (FR60), counted in no pass rate and no threshold until the epic's baseline (FR76)
+                     personality (FR60), pending ones included; counted in no category's pass rate. The verdict
+                     gates the rate of the cases not pending against its own minimum (FR76, story 15.9)
     known_failures[] id, category, ran, still_fails: a deterministic check failed (null when the case did not run);
                      empty in a run of the pending cases, which gates none
     retrieval        k, recall, mrr, answerable_cases, unanswerable_cases, by_k[] {k, recall, mrr},
@@ -64,6 +65,7 @@ class Result:
     rules: tuple[int, ...]
     checks: tuple[CheckResult, ...]
     pending: bool = False
+    personality: str | None = None
 
 
 @dataclass(frozen=True)
@@ -71,8 +73,9 @@ class CaseRun:
     """One case as the run left it. `question` is the question as asked (placeholders filled; masked when written),
     `answer` None when the case produced none. `checks` are the deterministic checks, or the one `run` or skip check
     of a case that did not run; `judged` pairs each judged criterion with its verdict; `personality` is the verdict on
-    the personality criterion (None when the case was not judged), left out of `result()` so it counts in no pass rate
-    and no threshold (FR60); `tool_calls` are what the turn recorded of its tool calls (AD-34)."""
+    the personality criterion (None when the case was not judged), kept out of the case's own checks so it counts in no
+    category's pass rate, and given to `result()` apart for its own minimum (FR60, FR76); `tool_calls` are what the
+    turn recorded of its tool calls (AD-34)."""
 
     case_id: str
     category: str
@@ -97,6 +100,7 @@ class CaseRun:
             rules=self.rules,
             checks=(*self.checks, *(check for _, check in self.judged)),
             pending=self.pending,
+            personality=None if self.personality is None else self.personality.status,
         )
 
 
@@ -157,7 +161,8 @@ def _personality_share(runs) -> dict:
 
 def personality_rates(runs: Sequence[CaseRun]) -> dict:
     """The personality criterion's pass rate overall and per category, of the cases judged for it; an error is judged
-    and not passed. Reported on every run and counted in no pass rate until the epic's baseline (FR60, FR76)."""
+    and not passed. Reported on every run and counted in no category's pass rate; the verdict gates it against its own
+    minimum (FR60, FR76)."""
     runs = [run for run in runs if run.personality is not None]
     present = {run.category for run in runs}
     categories = [category for category in CATEGORIES if category in present] + sorted(present - set(CATEGORIES))
@@ -414,8 +419,8 @@ def _personality_lines(report: dict) -> list[str]:
     lines = [
         '## Personality',
         '',
-        'Judged with the judged criteria of each case that has them, reported on every run and counted in no pass rate '
-        "until the epic's baseline (story 15.9); an error counts as judged and not passed.",
+        "Judged with the judged criteria of each case that has them and counted in no category's pass rate; the "
+        'verdict gates its rate against its own minimum (story 15.9). An error counts as judged and not passed.',
         '',
     ]
     if not personality['overall']['judged']:

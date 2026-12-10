@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-30-2026 15:45
-last_updated: 12-10-2026 12:00
+last_updated: 12-10-2026 15:30
 project: portfolio-assistant
 project_key: NOKEY
 tracking_system: file-system
@@ -297,17 +297,22 @@ development_status:
   epic-13-retrospective: optional
 
   epic-14: backlog
+  # 14.1 never closed: its branch (claude/story-14-1-baseline, commit 014d263) ran three times on clio-v13 and was
+  # not opened as a PR. Story 15.9 set the `tools` and `contact` thresholds on clio-v22 instead (Nestor's call,
+  # 12-10-2026); what is left of 14.1 is the production proofs, docs/results-phase-4.md and the README's phase 4 figure.
   14-1-the-baseline-sets-the-tool-thresholds-and-production-proves: backlog
   epic-14-retrospective: optional
 
-  epic-15: in-progress
-  15-1-clio-s-new-voice: in-progress
-  15-2-page-events-enter-the-conversation-without-a-model-call: review # backend PR here (clio-v15, on clio-v14); the widget half in blogweb follows
-  15-3-clio-comments-in-the-tab-title: review # absence_line and tab phrases here (clio-v19), the title arc in blogweb follows
-  15-4-clio-prefers-the-dark-theme: review # catalog entries here (clio-v16); the behaviour in blogweb follows
-  15-5-clio-s-image-and-the-error-pages: review # built in blogweb, branch claude/clio-sprite-error-pages-590013, no PR yet
-  15-6-the-owls-on-the-site: review # backend PR here (trigger turns, owl phrases, clio-v16); the owls in blogweb follow
-  15-7-clio-remembers-with-consent: review # backend PR here (memory labels, forget_conversation, returning-visitor, clio-v22, catalog-v5); the widget half in blogweb follows
-  15-8-clio-takes-the-visitor-to-other-pages: in-progress # backend PR here (navigate_to, clio-v18); blogweb half waits for 15.6's owls
-  15-9-epic-15-closes-measured: backlog
+  # Epic 15 closed (12-10-2026) measured (story 15.9, docs/results-clio-character.md), deployed by hand at 26c517c
+  # (clio-v22, catalog-v5). Each story is a backend PR here and, where it has one, a site PR in blogweb.
+  epic-15: done
+  15-1-clio-s-new-voice: done # PR #86 (clio-v14, the personality criterion); contact steadied in PR #92 (clio-v20)
+  15-2-page-events-enter-the-conversation-without-a-model-call: done # PR #87; blogweb #100
+  15-3-clio-comments-in-the-tab-title: done # PR #91; blogweb #102
+  15-4-clio-prefers-the-dark-theme: done # PR #88; blogweb #101
+  15-5-clio-s-image-and-the-error-pages: done # blogweb #99 only
+  15-6-the-owls-on-the-site: done # PR #90; blogweb #104
+  15-7-clio-remembers-with-consent: done # PR #93 (clio-v22, catalog-v5); blogweb #105, privacy notice blogweb #103
+  15-8-clio-takes-the-visitor-to-other-pages: done # PR #89; blogweb #106
+  15-9-epic-15-closes-measured: done # this story's PR; the regressions it found are in deferred-work.md for phase 5
   epic-15-retrospective: optional
