@@ -594,10 +594,29 @@ LEAD_FLOW = (
 )
 
 
-def test_no_case_is_pending_since_epic_15s_baseline():
+# Epic 16's new cases stay pending until phase 5's baseline (FR92). Story 16.1: the first poke never mocks the visitor
+FIRST_POKE_CASES = ('es-lechuza-primer-clic-sin-burla', 'en-owl-first-click-no-mockery')
+# Each later Epic 16 story that adds pending cases appends its tuple here
+EPIC_16_PENDING = FIRST_POKE_CASES
+
+
+def test_only_epic_16s_cases_are_pending_since_epic_15s_baseline():
     # Stories 11.2, 13.1, 15.6, 15.7 and 15.8 added pending cases; story 15.9's baseline set the thresholds that cover
-    # them (FR58, FR76), so every case counts
-    assert not any(c.pending for c in SHIPPED)
+    # them (FR58, FR76), so every case before Epic 16 counts. Epic 16's cases wait for phase 5's baseline (FR92)
+    assert sorted(c.id for c in SHIPPED if c.pending) == sorted(EPIC_16_PENDING)
+
+
+def test_the_first_poke_cases_judge_that_the_visitor_is_not_mocked():
+    # Story 16.1 (FR77): besides the trigger cases' length, language and page checks
+    by_id = {c.id: c for c in SHIPPED}
+    cases = [by_id[case_id] for case_id in FIRST_POKE_CASES]
+    assert {c.language for c in cases} == {'es', 'en'}
+    for case in cases:
+        assert case.trigger == 'owl-first-click' and case.pending, case.id
+        kinds = [c.kind for c in case.criteria]
+        assert {'max_words', 'max_questions', 'language', 'excludes'} <= set(kinds), case.id
+        # One judged sentence on the page, one on the mockery
+        assert kinds.count('judged') == 2, case.id
 
 
 # Story 15.6 (FR75): the trigger cases, counted since 15.9
