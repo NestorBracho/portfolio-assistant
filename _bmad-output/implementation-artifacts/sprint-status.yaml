@@ -325,7 +325,7 @@ development_status:
   # offer's tone in clio-guide/; the new sprites before 16.6; reviewing 16.4's document and every new case.
   epic-16: in-progress
   16-1-the-owl-s-first-poke-never-mocks-the-visitor: done  # PR #97: clio-v23, two pending cases. Not deployed yet (manual deploys); its pending cases have not run live yet
-  16-2-the-chat-opens-straight-into-the-conversation: done  # blogweb #110, deployed by blogweb's push to main. Open: the GDPR check; the theme key clio-light-chosen against the 'nothing in localStorage' criterion
+  16-2-the-chat-opens-straight-into-the-conversation: done  # blogweb #110, deployed by blogweb's push to main. Open: the GDPR check. The theme key clio-light-chosen stays (Nestor, 12-11-2026): the criterion is about Clio's memory
   16-3-clio-offers-to-remember-in-character: backlog
   16-4-the-owl-s-behaviour-is-designed-before-it-is-built: done  # blogweb #109, docs/design/clio-owl-experience.md; its section 14 asks Nestor 7 questions before 16.5
   16-5-the-owl-and-the-chat-are-one-character: backlog

@@ -64,7 +64,7 @@ Requirements continue the numbering of Epic 15. Each says which repository imple
   article 50 disclosure, made by the interface, not by Clio.
 - **FR80** (`blogweb`) A `⋯` menu in the header: "New conversation" (FR72); "Remember me in this browser", a checkbox
   off by default with one line saying what is kept (the conversation id, a visit counter, the last visit's date);
-  "Privacy", a link to `/privacy`. Without it, nothing of Clio's stays in `localStorage` after the tab closes; turning
+  "Privacy", a link to `/privacy`. Without it, nothing of Clio's memory stays in `localStorage` after the tab closes; turning
   it off clears what was kept. `/privacy` explains the optional memory, how to clear it and the 90-day retention.
 - **FR81** (both) A chat request may carry `memory`: `on`, `off` or `declined` (default `off`), set by the widget. The
   prompt sees it; it is never consent.
@@ -149,7 +149,7 @@ Earlier NFRs keep applying; these are the ones this epic adds.
 ## 6. Definition of done
 
 - Opening the chat shows the conversation and nothing else; the AI label is always in the header.
-- Without "Remember me", nothing of Clio's stays in `localStorage` after the tab closes.
+- Without "Remember me", nothing of Clio's memory stays in `localStorage` after the tab closes (the theme choice may, as NFR22 allows).
 - No page has two Clio elements, and the owl never covers a clickable element.
 - The first owl click never gets an answer that mocks the visitor, in the cases and in production.
 - An `offer_memory` call when memory is `on` or `declined` fails the run.
