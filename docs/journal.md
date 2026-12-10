@@ -607,6 +607,27 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 - **Only an answer moves the visitor.** A turn that calls `navigate_to` and then ends in a fixed text (`tool_limit`,
   the budget) leaves `navigation` null: moving someone to a page under a "something went wrong" line would be worse
   than staying. Source: story 15.8.
+- **Memory is the history that already existed, labelled.** A returning visitor's conversation already came back
+  whole; what Clio lacked was knowing which part was today. Each earlier exchange now reaches her wrapped in a
+  `<turn at page visit>` label, and the runner marks a visit as earlier by walking back from the turn's start to the
+  first gap longer than `VISIT_GAP_MINUTES`. A chain of short gaps (50, 25 and 1 minute ago) is one visit, however
+  long it lasted. An exchange without a known time is left exactly as before, so every existing evaluation case reads
+  the same prompt it did. Nothing new is stored about the visitor. Source: story 15.7's backend PR.
+- **Recalled text is escaped data.** Until now, earlier questions went to the model as they were typed. Once a
+  question can come back days later inside a label, it must not be able to close the label: `&`, `<` and `>` are
+  escaped. A trigger's note is the runner's own text from the catalog and is wrapped as it is. Source: story 15.7.
+- **Forgetting is the purge, on request, including the turn that asks.** `forget_conversation` takes no arguments
+  and runs the 90-day purge's update for one conversation: empty question and answer, null answers stay null, page
+  events lose their path, every row and metric stays, a lead is not touched. The trap was the turn itself: it is saved
+  after the tool runs, so the visitor's "yes, forget it" would have been the one message left. The store empties a
+  turn marked `forgotten` when it saves it. A forget without the visitor's confirmation fails the run from the first
+  one, through the same check as consent and navigation. Source: story 15.7, FR72, FR75.
+- **A case's history speaks in Clio's voice, so it must not invent.** The first draft of the memory cases gave Clio
+  earlier answers describing the WMS (stock, locations, orders) that the log does not hold: the case would have fed
+  her an unsourced fact as her own words and then judged her for repeating it. The histories now quote only what the
+  log says, the list of published cases. The review also caught a prompt that called the hint her "whole answer" to a
+  returning visitor's trigger even with no earlier visit to hint at, which invites a made-up memory; with none, she
+  now welcomes them to the page instead. Source: story 15.7's review.
 
 ## Open questions for the post
 

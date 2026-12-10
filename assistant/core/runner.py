@@ -9,6 +9,11 @@ A turn may also start from a catalog trigger instead of a question (AD-38): the 
 is opened or stored, and raises `UnknownTrigger` when it is not a trigger the catalog knows. The turn then runs every
 stage with an empty question and the entry on `turn.trigger`. An earlier trigger turn comes back in the history with
 its labelled note in place of the empty question; one whose trigger the catalog no longer knows is left out.
+
+Each exchange of the history keeps its time and page, and the runner marks those of an earlier visit (AD-39): walking
+back from the turn's start, the first gap between two times longer than `visit_gap` ends this visit, and every
+exchange before it belongs to an earlier one. An exchange whose time is unknown is never marked and does not break the
+chain. The conversation id is the only identity: nothing more is stored about the visitor.
 """
 
 import json
@@ -29,6 +34,8 @@ from assistant.core.turn import Continue, Reason, Reply, Stage, StageFailed, Tur
 HISTORY_LIMIT = 10
 # AD-37: the stored page events the history shows, outside HISTORY_LIMIT, so they never displace an exchange
 HISTORY_EVENT_LIMIT = 5
+# AD-39: a gap between two exchanges longer than this starts a new visit (`VISIT_GAP_MINUTES` in production)
+VISIT_GAP = timedelta(minutes=30)
 # The languages a page path starts with; any other path shows the phrase in the turn's language
 _PATH_LANGUAGES = ('es', 'en')
 
@@ -56,13 +63,25 @@ class TurnResult:
     absence_line: str | None = None
     # Epic 15 (AD-41): the site path the answer takes the visitor to; None for a static reply or when none
     navigation: str | None = None
+    # Epic 15 (AD-40): whether this turn emptied the conversation's text at the visitor's request; false for a reply
+    # before the model (kill switch, budget)
+    forgotten: bool = False
 
 
 class Runner:
     def __init__(
-        self, store: ConversationStore, clock: Clock, stages: tuple[Stage, ...], catalog: Catalog | None = None
+        self,
+        store: ConversationStore,
+        clock: Clock,
+        stages: tuple[Stage, ...],
+        catalog: Catalog | None = None,
+        *,
+        visit_gap: timedelta = VISIT_GAP,
     ):
+        if visit_gap <= timedelta(0):
+            raise ValueError('The visit gap must be positive')
         self._store = store
+        self._visit_gap = visit_gap
         self._clock = clock
         self._stages = tuple(stages)
         # Without a catalog every event is dropped and no message records a catalog version
@@ -92,7 +111,7 @@ class Runner:
         started_at = self._clock.now()
         opened_id = self._store.open(conversation_id)
         is_known = conversation_id is not None and opened_id == conversation_id
-        history = self._history(opened_id) if is_known else ()
+        history = self._history(opened_id, started_at) if is_known else ()
         # The events ride on this request, so they land in the conversation it opened: never one of their own
         stored = self._store_events(opened_id, events, started_at)
         history_events = self._history_events(opened_id, page_language) if is_known or stored else ()
@@ -148,12 +167,18 @@ class Runner:
             sources=sources,
             absence_line=absence,
             navigation=navigation,
+            # On both paths: a forget that succeeded before a static reply still emptied the conversation (AD-40)
+            forgotten=turn.forgotten,
         )
 
-    def _history(self, conversation_id):
-        """The last exchanges, an earlier trigger turn shown by its note; one the catalog no longer knows left out."""
+    def _history(self, conversation_id, started_at):
+        """The last exchanges, those of an earlier visit marked, an earlier trigger turn shown by its note; one the
+        catalog no longer knows left out."""
         shown = []
-        for exchange in self._store.recent_exchanges(conversation_id, HISTORY_LIMIT):
+        stored = mark_earlier_visits(
+            self._store.recent_exchanges(conversation_id, HISTORY_LIMIT), started_at, self._visit_gap
+        )
+        for exchange in stored:
             if exchange.trigger is None:
                 shown.append(exchange)
                 continue
@@ -226,6 +251,25 @@ class Runner:
             logger.error(json.dumps(_loggable_fields(record, type(save_error).__name__)))
 
 
+def mark_earlier_visits(history, started_at, gap):
+    """`history` with `earlier_visit` set on each exchange of an earlier visit (AD-39): walking back from `started_at`,
+    every timed exchange at or before the first gap longer than `gap` between two times. An untimed exchange is never
+    marked and does not break the chain."""
+    marked = list(history)
+    later = started_at
+    earlier = False
+    for index in range(len(marked) - 1, -1, -1):
+        exchange = marked[index]
+        if exchange.at is None:
+            continue
+        if not earlier and later - exchange.at > gap:
+            earlier = True
+        later = exchange.at
+        if earlier:
+            marked[index] = replace(exchange, earlier_visit=True)
+    return tuple(marked)
+
+
 def _path_language(path):
     parts = path.split('/')
     return parts[1] if len(parts) > 1 and parts[0] == '' and parts[1] in _PATH_LANGUAGES else None
@@ -275,6 +319,8 @@ def _loggable_fields(record, save_error_kind):
         'prompt_version': turn.prompt_version,
         'prompt_hash': turn.prompt_hash,
         'catalog_version': turn.catalog_version,
+        # Whether the turn emptied its conversation: the store then empties this turn's text too (AD-40)
+        'forgotten': turn.forgotten,
     }
 
 

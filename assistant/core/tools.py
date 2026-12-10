@@ -1,5 +1,5 @@
-"""The tools Clio may call: their specs, their pure validators and the functions that run them (FR40-FR44, FR46, FR74;
-AD-29, AD-30, AD-33, AD-41).
+"""The tools Clio may call: their specs, their pure validators and the functions that run them (FR40-FR44, FR46, FR72,
+FR74; AD-29, AD-30, AD-33, AD-40, AD-41).
 
 A `ToolSpec` is the part of a tool that needs no port: its name, its input schema (no field beyond those listed), a
 pure validator, and the names of the arguments a turn may keep (AD-34). A `Tool` pairs a spec with the function that
@@ -14,6 +14,10 @@ is logged by its kind only. A tool's own failure never raises (AD-5). Standard l
 
 `navigate_to` (Epic 15, AD-41) is a client tool: it writes nothing and returns the page the visitor is taken to, which
 `generate` puts on an answered turn. Its pages are built from the index's URLs and a fixed list, per language.
+
+`forget_conversation` (Epic 15, AD-40) is a client tool too: it takes no arguments and empties the text of the turn's
+own conversation through `ConversationStore.forget`, which `generate` marks on the turn so the API says so and the
+turn's own message is saved emptied. It needs the turn's context, and never touches a lead.
 
 `create_contact_request` is the one tool that writes (AD-29): it saves a lead through `LeadStore`. Its arguments are a
 visitor's personal data, so none of them is ever recorded, logged or quoted in an error; its record keeps the lead's
@@ -36,6 +40,7 @@ from assistant.core.markup import escape
 from assistant.core.ports import (
     Calendar,
     Clock,
+    ConversationStore,
     KnowledgeLookup,
     LeadCreation,
     LeadOutcome,
@@ -58,6 +63,7 @@ GET_STACK = 'get_stack'
 GET_AVAILABLE_SLOTS = 'get_available_slots'
 CREATE_CONTACT_REQUEST = 'create_contact_request'
 NAVIGATE_TO = 'navigate_to'
+FORGET_CONVERSATION = 'forget_conversation'
 # What a turn keeps of a recorded argument or an unknown tool's name: never more than this many characters (AD-34)
 RECORDED_CHARS = 64
 SLUG_MAX_CHARS = CASE_SLUG_MAX_CHARS
@@ -111,6 +117,8 @@ class Result:
     lead_id: str | None = None
     # The site path the visitor is taken to, for `navigate_to` alone (AD-41)
     navigation: str | None = None
+    # Whether the conversation's text was emptied, for `forget_conversation` alone (AD-40)
+    forgotten: bool = False
 
 
 @dataclass(frozen=True)
@@ -152,6 +160,7 @@ class Executed:
     record: ToolCallRecord
     sections: tuple[Section, ...] = ()
     navigation: str | None = None
+    forgotten: bool = False
 
 
 def _object_schema(properties: Mapping, required: tuple[str, ...]) -> Mapping:
@@ -365,8 +374,15 @@ NAVIGATE_SPEC = ToolSpec(
     recorded=_NAVIGATION_FIELDS,
 )
 
+# Forgetting (FR72, AD-40): no arguments, so nothing the model writes reaches the store
+FORGET_SPEC = ToolSpec(
+    name=FORGET_CONVERSATION,
+    input_schema=_object_schema({}, ()),
+    validate=_validate_no_arguments,
+)
+
 SPECS: Mapping[str, ToolSpec] = MappingProxyType(
-    {spec.name: spec for spec in (CASE_STUDY_SPEC, STACK_SPEC, SLOTS_SPEC, LEAD_SPEC, NAVIGATE_SPEC)}
+    {spec.name: spec for spec in (CASE_STUDY_SPEC, STACK_SPEC, SLOTS_SPEC, LEAD_SPEC, NAVIGATE_SPEC, FORGET_SPEC)}
 )
 
 
@@ -604,12 +620,40 @@ def navigate_to(lookup: KnowledgeLookup, fixed_paths: Iterable[str] = (), site_h
     return Tool(NAVIGATE_SPEC, run)
 
 
+FORGOTTEN_MESSAGE = (
+    'The conversation was forgotten: the text of every message in it, this one included, is emptied, and you will '
+    'not see it again. A request already passed on to Nestor is not affected. Tell the visitor it is done, in a few '
+    'words, without repeating anything they said.'
+)
+
+
+def forget_conversation(store: ConversationStore) -> Tool:
+    """`forget_conversation()`: empties the text of the turn's conversation (FR72, AD-40), at the visitor's request
+    and after they confirm it, as the prompt and the description say. Its rows stay, and so does any lead."""
+
+    def run(arguments: Mapping[str, str], context: ToolContext | None = None) -> Result:
+        if context is None:
+            raise NoContext('forgetting needs the conversation it empties')
+        store.forget(context.conversation_id)
+        return Result(content=FORGOTTEN_MESSAGE, forgotten=True)
+
+    return Tool(FORGET_SPEC, run)
+
+
 # What the model reads when a tool's port failed: the lookup's message unless the tool has its own
 NAVIGATION_FAILED_MESSAGE = (
     "The site's pages could not be read, so nothing navigates. Tell the visitor which section to open instead."
 )
+FORGET_FAILED_MESSAGE = (
+    'The conversation could not be forgotten right now, so nothing was emptied. Tell the visitor so, and that this '
+    'system empties the text of each message 90 days after it was written in any case.'
+)
 FAILED_MESSAGES: Mapping[str, str] = MappingProxyType(
-    {CREATE_CONTACT_REQUEST: LEAD_FAILED_MESSAGE, NAVIGATE_TO: NAVIGATION_FAILED_MESSAGE}
+    {
+        CREATE_CONTACT_REQUEST: LEAD_FAILED_MESSAGE,
+        NAVIGATE_TO: NAVIGATION_FAILED_MESSAGE,
+        FORGET_CONVERSATION: FORGET_FAILED_MESSAGE,
+    }
 )
 
 
@@ -679,4 +723,5 @@ def execute(tools: Mapping[str, Tool], use: ToolUse, context: ToolContext | None
         ),
         sections=result.sections,
         navigation=result.navigation,
+        forgotten=result.forgotten,
     )

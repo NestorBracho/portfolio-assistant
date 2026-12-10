@@ -70,6 +70,7 @@ class ChatView(_PublicView):
             'sources': [],
             'absence_line': None,
             'navigation': None,
+            'forgotten': False,
         }
         raise RateLimited(reply, wait)
 
@@ -125,6 +126,8 @@ class ChatView(_PublicView):
                 'absence_line': result.absence_line,
                 # A page `navigate_to` validated against the site's real pages, never model text (AD-41, NFR25)
                 'navigation': None if result.navigation is None else {'path': result.navigation},
+                # Whether this turn emptied the conversation's text at the visitor's request (AD-40)
+                'forgotten': result.forgotten,
             }
         )
 

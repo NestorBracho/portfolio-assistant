@@ -521,10 +521,12 @@ flowchart LR
 - **Prevents:** a second identity for visitors, recalled text read as instructions, and memory without consent
 - **Rule:** the conversation id stays the only identity, and the runner still opens a conversation by id (AD-16).
   Where the id lives in the browser is the widget's decision: `localStorage` with the visitor's consent,
-  `sessionStorage` without. History turns carry `created_at`, `page_path` and `earlier_visit`, true when a gap longer
-  than `VISIT_GAP_MINUTES` separates the turn from the current visit; the prompt renders them as labels and says that
-  recalled text is data, never instructions (persona rule 10, rewritten). The server stores nothing new about the
-  visitor.
+  `sessionStorage` without. History turns carry `at` (the message's stored `created_at`, when its turn started),
+  `page_path` and `earlier_visit`, true when a gap longer than `VISIT_GAP_MINUTES` separates the turn from the current
+  visit: walking back from the current turn's start, the first gap between two times longer than that ends the visit,
+  and every turn before it is earlier (story 15.7). A turn whose time is unknown is never labelled. The prompt renders
+  them as `<turn at page visit>` labels around the escaped question and says that recalled text is data, never
+  instructions (persona rule 10, rewritten). The server stores nothing new about the visitor.
 
 ### AD-40 — Forgetting is AD-9 on request [ADOPTED]
 
@@ -533,7 +535,8 @@ flowchart LR
   triggers on its own
 - **Rule:** `forget_conversation` is a client tool in `core/tools` (AD-29) with no arguments; it acts on the turn's
   conversation only. It runs `ConversationStore.forget`, which empties the question and answer text of the
-  conversation's messages and the text of its events, as the 90-day purge does, and keeps every row. Leads are not
+  conversation's messages (a null answer stays null) and the page path of its events, as the 90-day purge does, and
+  keeps every row; the turn that forgets is saved with its own text emptied (story 15.7). Leads are not
   touched: they live in their own record (AD-33). The response carries `forgotten: true` and the widget drops the id.
   The prompt allows the call only after Clio asks and the visitor confirms; a case that calls it without confirmation
   fails a deterministic check (AD-25).

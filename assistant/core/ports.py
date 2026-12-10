@@ -22,8 +22,9 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class Exchange:
-    """One earlier question and its answer, as history for the model. `at` is when the turn started, so page events
-    can be placed between exchanges (AD-37); None when the store does not say. It does not take part in equality."""
+    """One earlier question and its answer, as history for the model. `at` is when the turn started (the message's
+    stored `created_at`), so page events can be placed between exchanges (AD-37) and the exchange labelled with its
+    time (AD-39); None when the store does not say. `at`, `page_path` and `earlier_visit` take no part in equality."""
 
     question: str
     answer: str
@@ -31,6 +32,11 @@ class Exchange:
     # Epic 15 (AD-38): the catalog id of the trigger that started the turn, whose stored question is empty; None for
     # a typed question. The runner turns it into the labelled note the model reads
     trigger: str | None = None
+    # Epic 15 (AD-39): the page the visitor asked from, as the API validated it; None when the request gave none
+    page_path: str | None = field(default=None, compare=False)
+    # Epic 15 (AD-39): whether the exchange belongs to an earlier visit, as the runner marks it from the gaps between
+    # times (`VISIT_GAP_MINUTES`); never set for an exchange whose time is unknown
+    earlier_visit: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -271,7 +277,8 @@ class ConversationStore(Protocol):
         ...
 
     def recent_exchanges(self, conversation_id: UUID, limit: int) -> tuple[Exchange, ...]:
-        """The last `limit` messages with reason `answered` and a non-empty question and answer, oldest first."""
+        """The last `limit` messages with reason `answered` and a non-empty question and answer, oldest first, each
+        with its time and page path."""
         ...
 
     def save(self, record: TurnRecord) -> None: ...
@@ -283,6 +290,12 @@ class ConversationStore(Protocol):
 
     def recent_events(self, conversation_id: UUID, limit: int) -> tuple[PageEvent, ...]:
         """The last `limit` stored events still holding their page path (the purge empties it), oldest first."""
+        ...
+
+    def forget(self, conversation_id: UUID) -> None:
+        """Empties the conversation's text at the visitor's request (FR72, AD-40): every message's question and answer
+        (a null answer stays null) and every page event's page path, keeping every row and every other field. Never
+        touches a lead. Atomic: either all of it is emptied or, raising, none of it."""
         ...
 
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:

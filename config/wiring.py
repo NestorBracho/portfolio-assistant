@@ -6,6 +6,7 @@ gunicorn from booting. Anything else (tests, management commands) builds it on f
 
 import functools
 import threading
+from datetime import timedelta
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -47,10 +48,12 @@ CLIO_TOOLS = (
     tools.GET_AVAILABLE_SLOTS,
     tools.CREATE_CONTACT_REQUEST,
     tools.NAVIGATE_TO,
+    tools.FORGET_CONVERSATION,
 )
 # The tools that read the index, built from the lookup alone
 _TOOL_FACTORIES = {tools.GET_CASE_STUDY: tools.get_case_study, tools.GET_STACK: tools.get_stack}
-# The public MCP server's tools (AD-31): exactly these two, read-only, never the calendar's, the lead's or navigation
+# The public MCP server's tools (AD-31): exactly these two, read-only, never the calendar's, the lead's, navigation or
+# forgetting
 MCP_TOOLS = (tools.GET_CASE_STUDY, tools.GET_STACK)
 
 
@@ -172,6 +175,8 @@ def compose(
     )
     built[tools.CREATE_CONTACT_REQUEST] = tools.create_contact_request(leads)
     built[tools.NAVIGATE_TO] = tools.navigate_to(lookup, settings.NAVIGATION_FIXED_PATHS, site_hosts())
+    # The same store the runner saves to: forgetting empties the conversation it holds (AD-40)
+    built[tools.FORGET_CONVERSATION] = tools.forget_conversation(store)
     # The pipeline composition: `kill_switch` first, so a disabled turn spends nothing, not even a query; `budget`
     # next, so a turn over the cap reaches neither knowledge nor the model; `generate` renders the core and
     # sections that `knowledge` writes to the turn, then runs the tool loop, checking the cap before every call
@@ -189,7 +194,7 @@ def compose(
             cap_eur=settings.ANTHROPIC_MONTHLY_BUDGET_EUR,
         ),
     )
-    return Runner(store, clock, stages, build_catalog())
+    return Runner(store, clock, stages, build_catalog(), visit_gap=timedelta(minutes=settings.VISIT_GAP_MINUTES))
 
 
 def build_runner() -> Runner:

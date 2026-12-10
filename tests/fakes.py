@@ -3,7 +3,7 @@ blog's RSS feeds."""
 
 import hashlib
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -56,6 +56,7 @@ class StoredMessage:
     answer: str | None
     reason: Reason
     at: datetime | None = None
+    page_path: str | None = None
 
 
 class SaveFailedError(Exception):
@@ -77,6 +78,9 @@ class FakeConversationStore:
         # (conversation id, PageEvent) in the order saved
         self.events = []
         self.fail_on_events = False
+        # The conversations `forget` emptied, in order; `fail_on_forget` makes it raise instead
+        self.forgotten = []
+        self.fail_on_forget = False
 
     def add_conversation(self):
         conversation_id = uuid.uuid4()
@@ -87,8 +91,8 @@ class FakeConversationStore:
         """A message's cost in euros, already priced, created at `created_at`."""
         self.spends.append((created_at, Decimal(cost_eur)))
 
-    def add_message(self, conversation_id, question, answer, reason=Reason.ANSWERED, at=None):
-        self.messages.append(StoredMessage(conversation_id, question, answer, reason, at))
+    def add_message(self, conversation_id, question, answer, reason=Reason.ANSWERED, at=None, page_path=None):
+        self.messages.append(StoredMessage(conversation_id, question, answer, reason, at, page_path))
 
     def open(self, conversation_id):
         self.open_calls.append(conversation_id)
@@ -99,7 +103,7 @@ class FakeConversationStore:
     def recent_exchanges(self, conversation_id, limit):
         self.recent_exchanges_calls.append((conversation_id, limit))
         exchanges = [
-            Exchange(question=message.question, answer=message.answer, at=message.at)
+            Exchange(question=message.question, answer=message.answer, at=message.at, page_path=message.page_path)
             for message in self.messages
             if message.conversation_id == conversation_id
             and message.reason is Reason.ANSWERED
@@ -113,7 +117,25 @@ class FakeConversationStore:
             raise SaveFailedError('the database is down')
         self.saved.append(record)
         turn = record.turn
-        self.add_message(turn.conversation_id, turn.question, record.answer, record.reason, turn.started_at)
+        # As the real store: the turn that forgot the conversation is saved with its text emptied (AD-40)
+        question, answer = turn.question, record.answer
+        if turn.forgotten:
+            question, answer = '', None if answer is None else ''
+        self.add_message(turn.conversation_id, question, answer, record.reason, turn.started_at, turn.page_path)
+
+    def forget(self, conversation_id):
+        if self.fail_on_forget:
+            raise SaveFailedError('the database is down')
+        self.forgotten.append(conversation_id)
+        self.messages = [
+            message
+            if message.conversation_id != conversation_id
+            else replace(message, question='', answer=None if message.answer is None else '')
+            for message in self.messages
+        ]
+        self.events = [
+            (owner, event if owner != conversation_id else replace(event, path='')) for owner, event in self.events
+        ]
 
     def save_events(self, conversation_id, events):
         if self.fail_on_events:
