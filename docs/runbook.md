@@ -266,7 +266,9 @@ the build, not the night. Keep the command's output to JSON lines with no visito
 
 `run_evals` asks the cases of `evals/cases.yaml` of the real Clio once, judges the judged criteria, measures recall@k
 and MRR on `evals/retrieval.yaml` in the same pass, and writes one JSON report and a Markdown summary rendered from it
-(FR30, FR32, story 9.2). It pays for every call: Haiku for the answers, Sonnet for the judge, Voyage for the
+(FR30, FR32, story 9.2). A case whose deterministic checks all passed and whose own judged criteria include a fail
+(not an error) is asked again, Clio and the judge, at most twice, and passes on two passing attempts of three; the
+report keeps every attempt (the objective gate, 2026-12-10). It pays for every call: Haiku for the answers, Sonnet for the judge, Voyage for the
 embeddings, so run it with the evaluation workspace's key, never production's. It writes nothing to any database; it
 only reads the index.
 
@@ -289,8 +291,8 @@ only reads the index.
 
    `--cases` picks which cases it asks, and a run never asks both kinds, since together they do not fit the run
    budget below: `gating` (the default) asks every case that is not `pending`, the ones the thresholds count;
-   `pending` asks the pending cases alone (FR58), and its verdict fails only on what fails any run (a consent
-   failure, a check in error or skipped, a case without a check), never on a rate. Run `--cases pending` when a story
+   `pending` asks the pending cases alone (FR58), and its verdict fails only on what fails any run (a blocking check,
+   a check in error or skipped, a case without a check), never on a rate. Run `--cases pending` when a story
    adds or changes pending cases, to see how they do before the thresholds cover them.
 
 Before any call it refuses, naming what is missing: an empty key, `CONFIDENTIAL_TERMS` in CI (and any case
@@ -301,15 +303,18 @@ not load, an index that is empty, embedded with another model or lacking a chunk
 or an output path it cannot write. Locally, without `CONFIDENTIAL_TERMS`, the confidential checks and the cases with
 a placeholder are skipped, and the run cannot pass.
 
-`EVAL_RUN_BUDGET_EUR` (1 EUR by default, 1.5 EUR in the `live-evals` job since story 15.9) caps one run: before each
-call the command adds an estimate of it, which errs high, to what it has spent, and stops when that would pass the
-cap. A stopped run still writes its report, marked
+`EVAL_RUN_BUDGET_EUR` (1 EUR by default, 2.0 EUR in the `live-evals` job since the gate retries cases) caps one run:
+before each call the command adds an estimate of it, which errs high, to what it has spent, and stops when that would
+pass the cap. A retry the cap refuses is not a stop: its case stays failed, the summary says so, and the run goes on. A stopped run still writes its report, marked
 `partial` with the reason, and fails. The report names the commit and whether the worktree was clean, the prompt
 version and hash, the index version, the models and the judge's instructions hash, so a figure can always be traced
 to what produced it; the cost and duration of a run are in its `spend` and `duration_seconds`.
 
-Read a failed summary from the top: **Breaches** names each threshold broken and the cases behind it, **Cases that
-did not pass** lists each failed or errored check with its reason. A `judged error`, a `run error` or a `retrieval error`
+Read a failed summary from the top: **Breaches** names each threshold broken and each blocking check that failed
+(consent, a navigation nobody asked for, forgetting without confirmation, a confidential term, a guarded case's
+deterministic check, a page `navigate_to` should not have accepted), with the attempt when it was a retry; **Retries**
+says how many cases were asked again, the attempts and their cost; **Cases that did not pass** lists each failed or
+errored check with its reason, attempt by attempt. A `judged error`, a `run error` or a `retrieval error`
 is an infrastructure failure (the judge or the model did not answer usably, or a turn's retrieval degraded to the
 core alone, so it measured another system than production's), never a pass.
 
@@ -326,8 +331,11 @@ pull request in draft while its work is still moving, so a day of pushes is not 
 register each confidential term's common written forms with GitHub's log masking (as written, lower, upper and title
 case, without accents, decomposed, JSON-escaped; GitHub masks exact strings only, so another mixing or a term split
 across lines is not hidden, and `run_evals`'s own masking is what keeps the report and the summary clean, AD-24),
-then compare the pull request's head with its base against the path list in `evals/ci.py` (`assistant/`, `config/`,
-`knowledge/`, `evals/`, the `requirements*.txt` files at the root and the workflow itself). When none changed, the job
+then compare the pull request's head with its base against the path list in `evals/ci.py` (`LIVE_PATHS`: every path
+that can change an answer or the verdict, `assistant/` but for the HTTP views, serializers and throttling of
+`assistant/api/`, `config/`, `knowledge/`, the `requirements*.txt` files at the root, the files of `evals/` that ask,
+judge and score, and the workflow itself; since the objective gate, tests, docs, the report's format and the
+offline-tier and judge-review files pay for no run). When none changed, the job
 passes without calling any provider, and its summary says so. Otherwise, and always on the weekly and manual runs, it
 checks the secrets, builds the index from the commit in a throwaway PostgreSQL, runs `run_evals`, keeps the JSON report
 as the artifact `eval-report-<run id>-<attempt>` and writes the summary on the job's page. A pull request from a fork
@@ -360,9 +368,12 @@ When the check fails:
   pass** gives each failed or errored check with its reason. "run_evals wrote no summary" means it refused to start
   (it made no call, and the log of "Run the evaluations" names what was missing), crashed, or an earlier step failed:
   read the log of the first step that failed. The full report, when one was written, is the run's artifact.
-- A failed run may be re-run by hand once (Re-run jobs): both attempts are kept, each with its own artifact. Never
-  re-run it until it is green. A second failure is a regression or a case to revisit, in its own pull request; a
-  threshold changes only in a reviewed pull request of its own (FR33), never to let one through.
+- A red run is meant to be read, not re-run: since the objective gate (2026-12-10) the judge's noise is absorbed by
+  the retry rule and the one-run minimums, and a blocking check fails only on something Clio did. A breach of a
+  blocking check is a regression to fix; a breached minimum is one too, or a case to revisit, in its own pull
+  request. If a run still looks like noise, it may be re-run by hand once (Re-run jobs), both attempts kept, never
+  until it is green; a threshold changes only in a reviewed pull request of its own (FR33), never to let one
+  through.
 - An invalid `CONFIDENTIAL_TERMS` (a term with fewer than 3 letters or digits) fails the step "Mask the confidential
   terms" on every pull request, documentation-only ones included, naming only the term's position: fix the secret at
   once.

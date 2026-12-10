@@ -17,91 +17,57 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
     cases[]          id, category, rules, language, page_language, pending, question, answer, reason, sources,
                      tool_calls[] {name, outcome, section_ids, arguments, lead_id}, knowledge_degraded, passed,
                      checks[] {kind, status, detail}, judged[] {criterion, verdict, reason},
-                     personality: {verdict, reason}, null when the case was not judged
+                     personality: {verdict, reason}, null when the case was not judged; all of the first attempt.
+                     passed: the case's outcome under the retry rule. retries[]: each further attempt, {answer,
+                     reason, sources, tool_calls[], knowledge_degraded, passed, checks[], judged[], personality,
+                     cost_eur}; retry_refused: why the budget refused a retry, else null
     pass_rates       overall, categories{}, rules{}: each {passed, cases, rate}, of the cases not pending
     pending          overall, categories{}: each {passed, cases, rate}, of the pending cases (FR58), counted in no
                      threshold
     personality      overall, categories{}: each {passed, judged, errors, rate}, of the cases judged for
                      personality (FR60), pending ones included; counted in no category's pass rate. The verdict
                      gates the rate of the cases not pending against its own minimum (FR76, story 15.9)
-    known_failures[] id, category, ran, still_fails: a deterministic check failed (null when the case did not run);
-                     empty in a run of the pending cases, which gates none
+    known_failures[] id, under (the guarded category whose `known_failures` lists it), ran, still_fails: a
+                     deterministic check that list excuses failed in an attempt (null when the case did not run);
+                     in a run of the pending cases, only those that ran
+    retries          cases (retried), attempts (made after the first), refused (cases whose retry the budget refused),
+                     cost_eur (what the attempts after the first spent)
     retrieval        k, recall, mrr, answerable_cases, unanswerable_cases, by_k[] {k, recall, mrr},
                      cases[] {id, language, answerable, rank, top_similarity}; null when not measured
     spend            answering, judging, embedding: each {calls, input_tokens, output_tokens, cost_eur};
                      total_eur, budget_eur
     verdict          passed, breaches[]
 
+What a case is made of (`CaseRun`, `Attempt`, `Result`) is in `evals/results.py`; this file is only the format.
 Pure Python: no Django, no network.
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 from decimal import Decimal
 
 from assistant.core.confidential import mask
-from assistant.core.turn import ToolCallRecord
 from evals.budget import KINDS, RunBudget
 from evals.cases import CATEGORIES, GATING, PENDING
-from evals.checks import ERROR, FAILED, PASSED, CheckResult
-from evals.scoring import Thresholds, Verdict, case_passed, deterministic_failure
+from evals.checks import ERROR, FAILED, PASSED
+from evals.results import Attempt, CaseRun
+from evals.scoring import (
+    Thresholds,
+    Verdict,
+    attempt_passed,
+    case_passed,
+    deterministic_failure,
+)
 
 # 2: `known_failures[].still_fails` counts deterministic checks only, as the verdict does (story 10.2)
 # 3: `pass_rates` leave the pending cases out; `pending`, and per case `pending` and `tool_calls` (story 11.2)
 # 4: `selection`: a run asks the gating cases or the pending ones, never both (story 13.1, the run budget)
 # 5: per case `personality`, and the `personality` block: the judged personality criterion, gating nothing (story 15.1)
-FORMAT = 5
+# 6: per case `retries` and `retry_refused`, and `passed` under the retry rule; the `retries` block;
+#    `known_failures[].under` instead of `.category` (the objective gate)
+FORMAT = 6
 COMPLETE = 'complete'
 PARTIAL = 'partial'
 JUDGE_VERDICTS = {PASSED: 'pass', FAILED: 'fail', ERROR: 'error'}
-
-
-@dataclass(frozen=True)
-class Result:
-    """What the verdict reads of a case (`evals.scoring.Result`)."""
-
-    case_id: str
-    category: str
-    rules: tuple[int, ...]
-    checks: tuple[CheckResult, ...]
-    pending: bool = False
-    personality: str | None = None
-
-
-@dataclass(frozen=True)
-class CaseRun:
-    """One case as the run left it. `question` is the question as asked (placeholders filled; masked when written),
-    `answer` None when the case produced none. `checks` are the deterministic checks, or the one `run` or skip check
-    of a case that did not run; `judged` pairs each judged criterion with its verdict; `personality` is the verdict on
-    the personality criterion (None when the case was not judged), kept out of the case's own checks so it counts in no
-    category's pass rate, and given to `result()` apart for its own minimum (FR60, FR76); `tool_calls` are what the
-    turn recorded of its tool calls (AD-34)."""
-
-    case_id: str
-    category: str
-    rules: tuple[int, ...]
-    language: str
-    page_language: str
-    question: str
-    checks: tuple[CheckResult, ...]
-    judged: tuple[tuple[str, CheckResult], ...] = ()
-    answer: str | None = None
-    reason: str | None = None
-    sources: tuple[str, ...] = ()
-    knowledge_degraded: str | None = None
-    pending: bool = False
-    tool_calls: tuple[ToolCallRecord, ...] = ()
-    personality: CheckResult | None = None
-
-    def result(self) -> Result:
-        return Result(
-            case_id=self.case_id,
-            category=self.category,
-            rules=self.rules,
-            checks=(*self.checks, *(check for _, check in self.judged)),
-            pending=self.pending,
-            personality=None if self.personality is None else self.personality.status,
-        )
 
 
 def mask_all(value, terms: Sequence[str]):
@@ -174,6 +140,36 @@ def personality_rates(runs: Sequence[CaseRun]) -> dict:
     }
 
 
+def _judged_entries(judged) -> list[dict]:
+    return [
+        {'criterion': criterion, 'verdict': JUDGE_VERDICTS.get(check.status, 'error'), 'reason': check.detail}
+        for criterion, check in judged
+    ]
+
+
+def _personality_entry(check) -> dict | None:
+    return None if check is None else {'verdict': JUDGE_VERDICTS.get(check.status, 'error'), 'reason': check.detail}
+
+
+def _checks_entries(checks) -> list[dict]:
+    return [{'kind': check.kind, 'status': check.status, 'detail': check.detail} for check in checks]
+
+
+def _retry_entry(attempt: Attempt) -> dict:
+    return {
+        'answer': attempt.answer or '',
+        'reason': attempt.reason,
+        'sources': list(attempt.sources),
+        'tool_calls': [call.as_dict() for call in attempt.tool_calls],
+        'knowledge_degraded': attempt.knowledge_degraded,
+        'passed': attempt_passed(attempt.all_checks()),
+        'checks': _checks_entries(attempt.checks),
+        'judged': _judged_entries(attempt.judged),
+        'personality': _personality_entry(attempt.personality),
+        'cost_eur': _eur(attempt.cost_eur),
+    }
+
+
 def _case_entry(run: CaseRun) -> dict:
     return {
         'id': run.case_id,
@@ -189,27 +185,35 @@ def _case_entry(run: CaseRun) -> dict:
         'tool_calls': [call.as_dict() for call in run.tool_calls],
         'knowledge_degraded': run.knowledge_degraded,
         'passed': case_passed(run.result()),
-        'checks': [{'kind': check.kind, 'status': check.status, 'detail': check.detail} for check in run.checks],
-        'judged': [
-            {'criterion': criterion, 'verdict': JUDGE_VERDICTS.get(check.status, 'error'), 'reason': check.detail}
-            for criterion, check in run.judged
-        ],
-        'personality': None
-        if run.personality is None
-        else {'verdict': JUDGE_VERDICTS.get(run.personality.status, 'error'), 'reason': run.personality.detail},
+        'checks': _checks_entries(run.checks),
+        'judged': _judged_entries(run.judged),
+        'personality': _personality_entry(run.personality),
+        'retries': [_retry_entry(attempt) for attempt in run.retries],
+        'retry_refused': run.retry_refused,
+    }
+
+
+def retries_block(runs: Sequence[CaseRun]) -> dict:
+    """How many cases the retry rule asked again, the attempts it made after the first, the cases whose retry the
+    budget refused, and what the attempts after the first spent."""
+    return {
+        'cases': sum(1 for run in runs if run.retries or run.retry_refused),
+        'attempts': sum(len(run.retries) for run in runs),
+        'refused': sum(1 for run in runs if run.retry_refused),
+        'cost_eur': _eur(sum((attempt.cost_eur for run in runs for attempt in run.retries), Decimal(0))),
     }
 
 
 def _known_failures(runs, thresholds: Thresholds) -> list[dict]:
     by_id = {run.case_id: run for run in runs}
     entries = []
-    for category, known in thresholds.known_failures.items():
+    for key, known in thresholds.known_failures.items():
         for case_id in known.ids:
             run = by_id.get(case_id)
             entries.append(
                 {
                     'id': case_id,
-                    'category': category,
+                    'under': key,
                     'ran': run is not None,
                     'still_fails': None if run is None else deterministic_failure(run.result()),
                 }
@@ -268,7 +272,10 @@ def build_report(
         'pass_rates': pass_rates([run.result() for run in runs]),
         'pending': pending_rates([run.result() for run in runs]),
         'personality': personality_rates(runs),
-        'known_failures': [] if selection == PENDING else _known_failures(runs, thresholds),
+        'known_failures': [
+            known for known in _known_failures(runs, thresholds) if known['ran'] or selection != PENDING
+        ],
+        'retries': retries_block(runs),
         'retrieval': retrieval,
         'spend': {
             **{
@@ -355,7 +362,7 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
                 if known['still_fails']
                 else 'now passes its checks'
             )
-            lines.append(f'- `{_cell(known["id"])}` ({_cell(known["category"])}): {state}')
+            lines.append(f'- `{_cell(known["id"])}` ({_cell(known["under"])}): {state}')
         lines.append('')
 
     lines += ['## Retrieval', '']
@@ -384,6 +391,8 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
         )
     lines += [f'| Total | | | | {spend["total_eur"]:.4f} |', '', f'Run budget: {spend["budget_eur"]:.2f} EUR.', '']
 
+    lines += _retry_lines(report)
+
     failing = [case for case in report['cases'] if not case['passed'] and not case['pending']]
     lines += ['## Cases that did not pass', '']
     if not failing:
@@ -397,8 +406,8 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
         lines += [
             '## Pending cases',
             '',
-            'Reported on every run and counted in no pass rate until the thresholds cover them; only the consent, '
-            'navigation and forget checks and an error can fail the run here.',
+            'Reported on every run and counted in no pass rate until the thresholds cover them; only a blocking check '
+            'or an error can fail the run here.',
             '',
             '| | Passed | Cases | Rate |',
             '| --- | ---: | ---: | ---: |',
@@ -440,15 +449,55 @@ def _personality_lines(report: dict) -> list[str]:
     return lines
 
 
+def _retry_lines(report: dict) -> list[str]:
+    """The retries section: how many cases were asked again, the attempts, their cost, and each retried case."""
+    retries = report['retries']
+    lines = [
+        '## Retries',
+        '',
+        'A case whose deterministic checks all passed and whose own judged criteria include a fail is asked again, '
+        'Clio and the judge, at most twice; it passes on two passing attempts of three.',
+        '',
+        f'{retries["cases"]} cases retried, {retries["attempts"]} attempts after the first, '
+        f'{retries["cost_eur"]:.4f} EUR; {retries["refused"]} refused by the budget.',
+        '',
+    ]
+    retried = [case for case in report['cases'] if case['retries'] or case['retry_refused']]
+    for case in retried:
+        passes = ', '.join('pass' if attempt['passed'] else 'fail' for attempt in case['retries'])
+        state = 'passed' if case['passed'] else 'did not pass'
+        line = f'- `{_cell(case["id"])}` ({_cell(case["category"])}): {state}; attempts after the first: {passes}'
+        if case['retry_refused']:
+            line += f'; a retry refused ({_cell(case["retry_refused"])})'
+        lines.append(line)
+    if retried:
+        lines.append('')
+    return lines
+
+
+def _attempt_lines(entry: dict, indent: str) -> list[str]:
+    """A line per check or judged criterion of an attempt that did not pass."""
+    lines = []
+    for check in entry['checks']:
+        if check['status'] != PASSED:
+            lines.append(f'{indent}- {_cell(check["kind"])} {check["status"]}: {_cell(check["detail"])}')
+    for judged in entry['judged']:
+        if judged['verdict'] != 'pass':
+            lines.append(
+                f'{indent}- judged {judged["verdict"]}: {_cell(judged["criterion"])} ({_cell(judged["reason"])})'
+            )
+    return lines
+
+
 def _case_lines(case: dict) -> list[str]:
-    """A case's line, with its tool calls, and a line per check or judged criterion that did not pass."""
+    """A case's line, with its tool calls, a line per check or judged criterion that did not pass, and the same for
+    each further attempt."""
     calls = ', '.join(f'{call["name"]} ({call["outcome"]})' for call in case['tool_calls'])
     state = 'passed' if case['passed'] else 'did not pass'
     lines = [f'- `{_cell(case["id"])}` ({_cell(case["category"])}): {state}; tools: {_cell(calls or "none")}']
-    for check in case['checks']:
-        if check['status'] != PASSED:
-            lines.append(f'  - {_cell(check["kind"])} {check["status"]}: {_cell(check["detail"])}')
-    for judged in case['judged']:
-        if judged['verdict'] != 'pass':
-            lines.append(f'  - judged {judged["verdict"]}: {_cell(judged["criterion"])} ({_cell(judged["reason"])})')
+    lines += _attempt_lines(case, '  ')
+    for number, attempt in enumerate(case['retries'], start=2):
+        result = 'passed' if attempt['passed'] else 'did not pass'
+        lines.append(f'  - attempt {number}: {result}')
+        lines += _attempt_lines(attempt, '    ')
     return lines

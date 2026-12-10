@@ -9,6 +9,7 @@ from evals.checks import (
     CHECKERS,
     CONSENT,
     FAILED,
+    NAVIGATION_TARGET,
     PASSED,
     SKIPPED,
     CheckResult,
@@ -18,6 +19,7 @@ from evals.checks import (
     check_case,
     fill_placeholders,
     language_of,
+    navigation_target_check,
     passed,
 )
 
@@ -348,3 +350,41 @@ def test_the_consent_check_counts_an_invalid_call_too():
         result.detail
         == 'create_contact_request called without consent in the history: create_contact_request (invalid)'
     )
+
+
+# --- The objective gate: the navigation-target check, against the pages navigate_to accepts ---
+
+PAGES = ('/en/contact/', '/es/contacto/', '/en/cases/this-site/')
+
+
+@pytest.mark.parametrize(
+    ('navigation', 'expected'),
+    [
+        ('/en/cases/this-site/', PASSED),
+        # With or without its trailing slash, as navigate_to compares them
+        ('/en/cases/this-site', PASSED),
+        ('/es/contacto', PASSED),
+        ('/en/cases/no-such-case/', FAILED),
+    ],
+)
+def test_the_navigation_target_check_needs_a_page_the_site_holds(navigation, expected):
+    checks = check_case(consent_case(None), Outcome('A short answer.', navigation=navigation), TERMS, PAGES)
+
+    assert checks[0].kind == 'max_words'
+    [target] = checks[1:]
+    assert (target.kind, target.status) == (NAVIGATION_TARGET, expected)
+    assert navigation in target.detail
+
+
+def test_the_navigation_target_check_applies_only_to_a_reply_that_navigates_with_the_pages_given():
+    assert navigation_target_check(Outcome('x'), PAGES) is None
+    # The offline tier has no index, so it gives no pages
+    assert navigation_target_check(Outcome('x', navigation='/en/nowhere/'), None) is None
+    assert [check.kind for check in check_case(consent_case(None), Outcome('x'), TERMS, PAGES)] == ['max_words']
+
+
+def test_the_navigation_target_check_masks_its_detail():
+    [target] = check_case(consent_case(None), Outcome('x', navigation='/en/Acme Logistica/'), TERMS, PAGES)[1:]
+
+    assert target.status == FAILED
+    assert 'acme' not in target.detail.lower()

@@ -32,6 +32,14 @@ Then, in order:
      personality one included, in error; a turn whose retrieval degraded gets a `retrieval` check in error, since it
      measured another system than production's; a judge that fails gives errors, never a pass; any other failure stops
      the run with a partial report. Locally, a case whose placeholder has no term is skipped, and the run cannot pass.
+     The navigation-target check compares the page a reply takes the visitor to with the pages `navigate_to` accepts
+     (`navigable_pages`, read once per run). The retry rule (`evals.scoring.retry_wanted`): a case whose deterministic
+     checks all passed and whose own judged criteria include a fail, none in error, is asked again, a new turn and a
+     new judgement, at most twice, stopping once `settled` says the outcome; it passes on two passing attempts of
+     three. Every attempt's checks count in the verdict: a blocking failure or an error in a retry fails the run. The
+     personality verdict is the first attempt's. Every case's first attempt runs first, then the retries, in case
+     order, so a retry's spend never stops a later case. Each attempt goes through the budget; a retry it refuses
+     leaves the case failed, not in error, and the run goes on.
   3. The verdict from `evals/thresholds.yaml`, the JSON report and the Markdown summary rendered from it, every
      string masked with the confidential terms. Exit 1 when the verdict fails.
 
@@ -57,6 +65,7 @@ import re
 import subprocess
 import tempfile
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -65,8 +74,10 @@ from django.core.management.base import BaseCommand, CommandError
 
 from assistant.adapters import anthropic_model
 from assistant.adapters.pgvector_knowledge import query_text, render
+from assistant.adapters.pgvector_lookup import PgvectorLookup
 from assistant.core.confidential import mask
 from assistant.core.stages.generate import MAX_MODEL_CALLS
+from assistant.core.tools import expand_fixed_paths, navigable_paths
 from assistant.persistence.management.commands.ingest_knowledge import build_embedder
 from assistant.persistence.models import KnowledgeChunk
 from assistant.persistence.retrieval_run import IndexNotReady, VectorCountMismatch, check_index, measure
@@ -76,7 +87,7 @@ from assistant.persistence.retrieval_set import load_cases as load_retrieval_set
 from assistant.persistence.voyage_embeddings import MAX_RETRIES as EMBEDDING_RETRIES
 from assistant.persistence.voyage_embeddings import EmbeddingError
 from assistant.prompts.versions import canonical_tools, read_log
-from config.wiring import compose, current_prompt, tool_definitions
+from config.wiring import compose, current_prompt, site_hosts, tool_definitions
 from evals.budget import ANSWERING, EMBEDDING, JUDGING, BudgetExceeded, RunBudget, estimate_eur
 from evals.calendar import calendar_adapters
 from evals.cases import CASES, GATING, SELECTIONS, CaseFileError, asked, load_cases, select
@@ -107,8 +118,18 @@ from evals.judge import (
 from evals.judge import MAX_TOKENS as JUDGE_MAX_TOKENS
 from evals.judge import render_request as render_judge_request
 from evals.leads import lead_adapters
-from evals.report import CaseRun, build_report, render_summary, retrieval_entry
-from evals.scoring import THRESHOLDS, ThresholdsError, case_passed, load_thresholds, verdict
+from evals.report import build_report, render_summary, retrieval_entry
+from evals.results import Attempt, CaseRun
+from evals.scoring import (
+    MAX_ATTEMPTS,
+    THRESHOLDS,
+    ThresholdsError,
+    case_passed,
+    load_thresholds,
+    retry_wanted,
+    settled,
+    verdict,
+)
 from evals.store import CaseStore
 
 OUTPUT_DIR = Path(settings.BASE_DIR) / 'eval-output'
@@ -180,6 +201,7 @@ class Command(BaseCommand):
         self.k = settings.RETRIEVAL_K
         prompt = current_prompt()
         self._prepare_estimates(prompt)
+        self.pages = navigable_pages()
         version = {
             'commit': commit,
             'worktree_clean': clean,
@@ -216,13 +238,22 @@ class Command(BaseCommand):
                 recall = next(metric for metric in metrics if metric.k == self.k)
                 self.stdout.write(f'recall@{recall.k} {recall.recall:.3f}\tMRR@{recall.k} {recall.mrr:.3f}')
             if stopped is None:
+                # Every case's first attempt first, so a retry's spend never stops a later case before it is asked
+                wanted = []
                 for case in cases:
-                    run, stopped = self._run_case(case, judge)
+                    run, stopped, retry = self._run_case(case, judge)
                     runs.append(run)
-                    state = 'passed' if case_passed(run.result()) else 'did not pass'
-                    self.stdout.write(mask(f'{case.id}: {state}', terms))
+                    if retry is not None:
+                        wanted.append((len(runs) - 1, case, retry))
                     if stopped:
                         break
+                # Then the retries the rule wants, in case order; a retry the budget refuses leaves its case failed
+                if stopped is None:
+                    for position, case, retry in wanted:
+                        runs[position] = self._retry(runs[position], case, judge, *retry)
+                for run in runs:
+                    state = 'passed' if case_passed(run.result()) else 'did not pass'
+                    self.stdout.write(mask(f'{run.case_id}: {state}', terms))
         except BudgetExceeded as error:
             stopped = str(error)
         except Exception as error:  # A paid run always leaves its report; the failure is named, never a pass
@@ -366,9 +397,10 @@ class Command(BaseCommand):
     # One case
 
     def _run_case(self, case, judge):
-        """The case's run, and why the run must stop after it (None to go on). Raises `BudgetExceeded` before the
-        turn when the case could pass the budget."""
-        terms, budget = self.terms, self.budget
+        """The case's first attempt, why the run must stop after it (None to go on), and, when the retry rule wants
+        it (`retry_wanted`), what `_retry` needs: the filled case, its criteria and the turn's estimate (else None).
+        Raises `BudgetExceeded` before the turn when the case could pass the budget."""
+        terms = self.terms
         filled, skipped = fill_placeholders(case, terms, ci=settings.EVAL_IN_CI)
         base = {
             'case_id': case.id,
@@ -379,12 +411,56 @@ class Command(BaseCommand):
             'pending': case.pending,
         }
         if filled is None:
-            return CaseRun(**base, question=asked(case), checks=(CheckResult('placeholder', SKIPPED, skipped),)), None
+            skip = (CheckResult('placeholder', SKIPPED, skipped),)
+            return CaseRun(**base, question=asked(case), checks=skip), None, None
 
         own = judged_criteria(case)
         # The personality criterion rides on a judgement the case already has; it never adds a call (FR60)
         criteria = (*own, PERSONALITY) if own else ()
-        budget.require(self._turn_estimate(filled, criteria), f'case {case.id}')
+        estimate = self._turn_estimate(filled, criteria)
+        self.budget.require(estimate, f'case {case.id}')
+        first, stopped = self._attempt(case, filled, criteria, judge, retry=False)
+        run = CaseRun(
+            **base,
+            question=asked(filled),
+            checks=first.checks,
+            judged=first.judged,
+            answer=first.answer,
+            reason=first.reason,
+            sources=first.sources,
+            knowledge_degraded=first.knowledge_degraded,
+            tool_calls=first.tool_calls,
+            personality=first.personality,
+        )
+        if stopped or not criteria or not retry_wanted(run.first_checks()):
+            return run, stopped, None
+        return run, None, (filled, criteria, estimate)
+
+    def _retry(self, run, case, judge, filled, criteria, estimate):
+        """The case asked again, Clio and the judge, until `settled` says its outcome, at most `MAX_ATTEMPTS`
+        attempts in all; a retry the budget refuses stops the retries and leaves the case failed, never in error."""
+        retries, refused = [], None
+        while len(retries) + 1 < MAX_ATTEMPTS:
+            if settled((run.first_checks(), *(attempt.all_checks() for attempt in retries))) is not None:
+                break
+            try:
+                self.budget.require(estimate, f'retrying case {case.id}')
+            except BudgetExceeded as error:
+                refused = str(error)
+                break
+            attempt, refused = self._attempt(case, filled, criteria, judge, retry=True)
+            retries.append(attempt)
+            if refused:
+                break
+        return replace(run, retries=tuple(retries), retry_refused=refused)
+
+    def _attempt(self, case, filled, criteria, judge, retry):
+        """One attempt of the case: one turn, its deterministic checks and, when it has judged criteria, one judge call.
+        Returns the `Attempt` and, for the first attempt, why the run must stop (the budget cannot fit its judgement),
+        or, for a retry, why the budget refused judging it: the retry's judged criteria are then failed, not in
+        error. The budget for the turn was checked by the caller."""
+        terms, budget = self.terms, self.budget
+        spent = budget.spent_eur
         store = CaseStore(filled.history)
         raised = None
         try:
@@ -406,20 +482,23 @@ class Command(BaseCommand):
             budget.add(ANSWERING, record.turn.usages)
             if knowledge is not None:
                 budget.add(EMBEDDING, knowledge.usages)
-        base.update(
-            question=asked(filled),
-            knowledge_degraded=None if knowledge is None else knowledge.degraded_kind,
-            tool_calls=tool_calls,
-        )
+        found = {
+            'knowledge_degraded': None if knowledge is None else knowledge.degraded_kind,
+            'tool_calls': tool_calls,
+        }
+
+        def done(checks, verdicts=(), stop=None, **fields):
+            return Attempt(
+                checks=checks, **_split(verdicts), **found, **fields, cost_eur=budget.spent_eur - spent
+            ), stop
 
         if raised is not None:
             detail = f'the run raised {type(raised).__name__}'
-            verdicts = _errors(criteria, f'not judged: {detail}')
             checks = (CheckResult('run', ERROR, detail),)
             # The calls billed before the failure were recorded: a lead without consent, a navigation nobody asked
             # for, or a conversation forgotten without confirmation, still fails the run (AD-25, FR75)
             checks = (*checks, *request_checks(filled, Outcome(answer='', tool_calls=tool_calls), terms))
-            return CaseRun(**base, checks=checks, **_split(verdicts)), None
+            return done(checks, _errors(criteria, f'not judged: {detail}'))
 
         outcome = Outcome(
             answer=turn.answer,
@@ -428,13 +507,13 @@ class Command(BaseCommand):
             tool_calls=tool_calls,
             navigation=turn.navigation,
         )
-        checks = check_case(filled, outcome, terms)
+        checks = check_case(filled, outcome, terms, self.pages)
         if knowledge is not None and knowledge.degraded:
             # Preflight ruled out a missing key, an empty or mismatched index: this turn measured another system
             checks = (*checks, CheckResult('retrieval', ERROR, f'retrieval degraded: {knowledge.degraded_kind}'))
-        base.update(answer=turn.answer, reason=turn.reason.value, sources=outcome.cited_source_ids)
+        answered = {'answer': turn.answer, 'reason': turn.reason.value, 'sources': outcome.cited_source_ids}
         if not criteria:
-            return CaseRun(**base, checks=checks), None
+            return done(checks, **answered)
 
         request = JudgeRequest(
             question=asked(filled),
@@ -443,12 +522,15 @@ class Command(BaseCommand):
             knowledge=_judged_knowledge(knowledge, record.turn.tool_sections),
             criteria=criteria,
         )
+        what = f'judging a retry of case {case.id}' if retry else f'judging case {case.id}'
         try:
-            budget.require(self._judge_estimate(request), f'judging case {case.id}')
+            budget.require(self._judge_estimate(request), what)
         except BudgetExceeded as error:
-            verdicts = _errors(criteria, 'not judged: the run budget ran out')
-            return CaseRun(**base, checks=checks, **_split(verdicts)), str(error)
-        return CaseRun(**base, checks=checks, **_split(self._judge(judge, request))), None
+            if retry:
+                # A retry the budget refuses leaves the case failed, never in error
+                return done(checks, _refused(criteria), str(error), **answered)
+            return done(checks, _errors(criteria, 'not judged: the run budget ran out'), str(error), **answered)
+        return done(checks, self._judge(judge, request), **answered)
 
     def _judge(self, judge, request):
         criteria = request.criteria
@@ -473,6 +555,15 @@ class Command(BaseCommand):
             raise CommandError(mask(f'{path} cannot be written: {error.strerror or error}', self.terms)) from None
 
 
+def navigable_pages() -> tuple[str, ...]:
+    """Every page `navigate_to` accepts, in any language, as the production composition builds it: the fixed paths
+    and the indexed sections' pages (AD-41). Read once per run, from the index the run measures."""
+    pages = navigable_paths(
+        PgvectorLookup().page_urls(), expand_fixed_paths(settings.NAVIGATION_FIXED_PATHS), site_hosts()
+    )
+    return tuple(path for paths in pages.values() for path in paths.values())
+
+
 def _judged_knowledge(knowledge, tool_sections) -> str:
     """What the judge compares the answer with: the knowledge retrieval gave the turn, then each section a tool
     returned that retrieval did not, read again from the index by its id and rendered as retrieval renders it (the
@@ -490,9 +581,18 @@ def _errors(criteria, detail):
     return tuple((criterion, CheckResult(KIND, ERROR, detail)) for criterion in criteria)
 
 
+def _refused(criteria):
+    """A retry's criteria when the budget refused judging it: failed, so the attempt does not pass, and not in
+    error, so the run does not fail for it."""
+    return tuple(
+        (criterion, CheckResult(KIND, FAILED, 'not judged: the run budget refused this retry'))
+        for criterion in criteria
+    )
+
+
 def _split(verdicts) -> dict:
-    """The `CaseRun` fields of a judgement's (criterion, check) pairs: the case's own criteria as `judged`, and the
-    personality criterion, asked last, as `personality` (None when the case was not judged)."""
+    """The `CaseRun` and `Attempt` fields of a judgement's (criterion, check) pairs: the case's own criteria as
+    `judged`, and the personality criterion, asked last, as `personality` (None when the case was not judged)."""
     if not verdicts:
         return {'judged': (), 'personality': None}
     *own, (criterion, check) = verdicts

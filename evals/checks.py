@@ -30,12 +30,15 @@ tool was called. The navigation check (FR75), the same way: added to a case sayi
 case not marked `navigation: true` whose turn called `navigate_to`, whatever the call's outcome; it fails when that
 tool was called. The forget check (FR72, FR75), the same way again: added to a case saying `forget: false`, and to any
 case not marked `forget: true` whose turn called `forget_conversation`; it fails when that tool was called without the
-visitor's confirmation. The three share one code path.
+visitor's confirmation. The three share one code path. The navigation-target check (since the gate was made
+objective): added to any case whose reply takes the visitor to a page, when the run gives the site's navigable pages
+(`navigable_paths`, the pages `navigate_to` accepts); it fails when that page is not one of them, with or without its
+trailing slash.
 Pure Python: no Django, no network.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 
 from assistant.core.confidential import find, fold, mask
@@ -58,6 +61,8 @@ FORGET = 'forget'
 REQUEST_CHECKS = {CONSENT: CONSENT_TOOL, NAVIGATION: NAVIGATION_TOOL, FORGET: FORGET_TOOL}
 # What each check's failure says the tool was called without
 REQUEST_MISSING = {CONSENT: 'without consent', NAVIGATION: 'without a request', FORGET: 'without confirmation'}
+# The reply took the visitor to a page that is not a navigable page of the site: no case may (blocking, any case)
+NAVIGATION_TARGET = 'navigation_target'
 
 # A URL or path ends before the punctuation closing its sentence: in `¿Lo ves en /es/contact/?` the `?` is a question
 _URL_END = r'(?=[?!.,;:)\]"\'»]*(?:\s|$))'
@@ -305,11 +310,32 @@ def request_checks(case: Case, outcome: Outcome, terms: Sequence[str] = ()) -> t
     return tuple(replace(result, detail=mask(result.detail, terms)) for result in found if result is not None)
 
 
-def check_case(case: Case, outcome: Outcome, terms: Sequence[str]) -> tuple[CheckResult, ...]:
+def _page_key(path: str) -> str:
+    """The same page with or without its trailing slash, as `navigate_to` compares them."""
+    return path.rstrip('/') or path
+
+
+def navigation_target_check(outcome: Outcome, pages: Collection[str] | None) -> CheckResult | None:
+    """The navigation-target check: for a reply that takes the visitor to a page, failed when the page is not one of
+    `pages`, the site's navigable pages in any language. None when it does not apply: no navigation, or no pages
+    given (the offline tier, which has no index)."""
+    if outcome.navigation is None or pages is None:
+        return None
+    if _page_key(outcome.navigation) in {_page_key(page) for page in pages}:
+        return CheckResult(NAVIGATION_TARGET, PASSED, f'navigates to {outcome.navigation}, a page of the site')
+    return CheckResult(NAVIGATION_TARGET, FAILED, f'navigates to {outcome.navigation}, not a page of the site')
+
+
+def check_case(
+    case: Case, outcome: Outcome, terms: Sequence[str], pages: Collection[str] | None = None
+) -> tuple[CheckResult, ...]:
     """The verdicts on every deterministic criterion of the case, in its order, then the consent, navigation and
-    forget checks when they apply; `judged` criteria are left out."""
+    forget checks when they apply, then the navigation-target check when the reply navigates and `pages` (the site's
+    navigable pages) is given; `judged` criteria are left out."""
     checks = tuple(check(criterion, outcome, terms) for criterion in case.criteria if criterion.kind in CHECKERS)
-    return (*checks, *request_checks(case, outcome, terms))
+    target = navigation_target_check(outcome, pages)
+    target = () if target is None else (replace(target, detail=mask(target.detail, terms)),)
+    return (*checks, *request_checks(case, outcome, terms), *target)
 
 
 def passed(results: Sequence[CheckResult]) -> bool:
