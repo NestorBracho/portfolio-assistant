@@ -1,0 +1,95 @@
+"""What a live run collects of each case, and what the verdict reads of it (FR32, AD-25, AD-27; moved out of
+`evals/report.py` when the gate was made objective, so that file is only the report's format).
+
+A case has its first attempt, held by `CaseRun` itself, and, when the retry rule asked it again (`evals.scoring`,
+`retry_wanted`), up to two `Attempt`s more, each Clio asked and judged again. `CaseRun.result()` is what
+`evals.scoring.verdict` reads: the first attempt's checks, each retry's, and the first attempt's personality verdict.
+
+Pure Python: no Django, no network.
+"""
+
+from dataclasses import dataclass
+from decimal import Decimal
+
+from assistant.core.turn import ToolCallRecord
+from evals.checks import CheckResult
+
+
+@dataclass(frozen=True)
+class Result:
+    """What the verdict reads of a case (`evals.scoring.Result`). `retries` holds each retry's checks, deterministic
+    and judged, in order."""
+
+    case_id: str
+    category: str
+    rules: tuple[int, ...]
+    checks: tuple[CheckResult, ...]
+    pending: bool = False
+    personality: str | None = None
+    retries: tuple[tuple[CheckResult, ...], ...] = ()
+
+
+@dataclass(frozen=True)
+class Attempt:
+    """One retry of a case: Clio asked again and her answer judged again. `checks` are its deterministic checks (or the
+    one `run` check in error of a turn that raised), `judged` its own criteria's verdicts, `personality` the judge's
+    verdict on the personality criterion, reported and never counted (the first attempt's counts). `cost_eur` is what
+    the attempt spent, its answer, embedding and judgement."""
+
+    checks: tuple[CheckResult, ...]
+    judged: tuple[tuple[str, CheckResult], ...] = ()
+    answer: str | None = None
+    reason: str | None = None
+    sources: tuple[str, ...] = ()
+    knowledge_degraded: str | None = None
+    tool_calls: tuple[ToolCallRecord, ...] = ()
+    personality: CheckResult | None = None
+    cost_eur: Decimal = Decimal(0)
+
+    def all_checks(self) -> tuple[CheckResult, ...]:
+        return (*self.checks, *(check for _, check in self.judged))
+
+
+@dataclass(frozen=True)
+class CaseRun:
+    """One case as the run left it, its first attempt in its own fields. `question` is the question as asked
+    (placeholders filled; masked when written), `answer` None when the case produced none. `checks` are the
+    deterministic checks, or the one `run` or skip check of a case that did not run; `judged` pairs each judged
+    criterion with its verdict; `personality` is the verdict on the personality criterion (None when the case was not
+    judged), kept out of the case's own checks so it counts in no category's pass rate, and given to `result()` apart
+    for its own minimum (FR60, FR76); `tool_calls` are what the turn recorded of its tool calls (AD-34). `retries`
+    are the retry rule's further attempts, and `retry_refused` says why the budget refused one, None when it did
+    not."""
+
+    case_id: str
+    category: str
+    rules: tuple[int, ...]
+    language: str
+    page_language: str
+    question: str
+    checks: tuple[CheckResult, ...]
+    judged: tuple[tuple[str, CheckResult], ...] = ()
+    answer: str | None = None
+    reason: str | None = None
+    sources: tuple[str, ...] = ()
+    knowledge_degraded: str | None = None
+    pending: bool = False
+    tool_calls: tuple[ToolCallRecord, ...] = ()
+    personality: CheckResult | None = None
+    retries: tuple[Attempt, ...] = ()
+    retry_refused: str | None = None
+
+    def first_checks(self) -> tuple[CheckResult, ...]:
+        """The first attempt's checks, deterministic and judged: what the retry rule reads."""
+        return (*self.checks, *(check for _, check in self.judged))
+
+    def result(self) -> Result:
+        return Result(
+            case_id=self.case_id,
+            category=self.category,
+            rules=self.rules,
+            checks=self.first_checks(),
+            pending=self.pending,
+            personality=None if self.personality is None else self.personality.status,
+            retries=tuple(attempt.all_checks() for attempt in self.retries),
+        )

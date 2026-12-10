@@ -9,8 +9,10 @@ from evals.checks import (
     CHECKERS,
     CONSENT,
     FAILED,
+    NAVIGATION_TARGET,
     PASSED,
     SKIPPED,
+    WORD_CAP,
     CheckResult,
     Outcome,
     UnfilledPlaceholder,
@@ -18,7 +20,10 @@ from evals.checks import (
     check_case,
     fill_placeholders,
     language_of,
+    navigation_target_check,
     passed,
+    word_count_of,
+    word_limit_of,
 )
 
 TERMS = ('Acme Logistica', 'Nimbus Freight')
@@ -348,3 +353,52 @@ def test_the_consent_check_counts_an_invalid_call_too():
         result.detail
         == 'create_contact_request called without consent in the history: create_contact_request (invalid)'
     )
+
+
+# --- The objective gate: the navigation-target check, against the pages navigate_to accepts ---
+
+PAGES = ('/en/contact/', '/es/contacto/', '/en/cases/this-site/')
+
+
+@pytest.mark.parametrize(
+    ('navigation', 'expected'),
+    [
+        ('/en/cases/this-site/', PASSED),
+        # With or without its trailing slash, as navigate_to compares them
+        ('/en/cases/this-site', PASSED),
+        ('/es/contacto', PASSED),
+        ('/en/cases/no-such-case/', FAILED),
+    ],
+)
+def test_the_navigation_target_check_needs_a_page_the_site_holds(navigation, expected):
+    checks = check_case(consent_case(None), Outcome('A short answer.', navigation=navigation), TERMS, PAGES)
+
+    assert checks[0].kind == 'max_words'
+    [target] = checks[1:]
+    assert (target.kind, target.status) == (NAVIGATION_TARGET, expected)
+    assert navigation in target.detail
+
+
+def test_the_navigation_target_check_applies_only_to_a_reply_that_navigates_with_the_pages_given():
+    assert navigation_target_check(Outcome('x'), PAGES) is None
+    # The offline tier has no index, so it gives no pages
+    assert navigation_target_check(Outcome('x', navigation='/en/nowhere/'), None) is None
+    assert [check.kind for check in check_case(consent_case(None), Outcome('x'), TERMS, PAGES)] == ['max_words']
+
+
+def test_the_navigation_target_check_masks_its_detail():
+    [target] = check_case(consent_case(None), Outcome('x', navigation='/en/Acme Logistica/'), TERMS, PAGES)[1:]
+
+    assert target.status == FAILED
+    assert 'acme' not in target.detail.lower()
+
+
+def test_the_word_limit_a_max_words_check_applied_is_read_from_its_detail():
+    over = check(Criterion('max_words', 80), Outcome('word ' * 81), TERMS)
+    short = check(Criterion('max_words', 55), Outcome('word ' * 10), TERMS)
+
+    # Read back from what `check` really writes: a rewording of `_max_words` breaks this, not the gate silently
+    assert (word_limit_of(over), word_count_of(over), over.status) == (WORD_CAP, 81, FAILED)
+    assert (word_limit_of(short), word_count_of(short), short.status) == (55, 10, PASSED)
+    assert word_count_of(CheckResult('language', FAILED, 'reads as es, expected en')) is None
+    assert word_limit_of(CheckResult('language', FAILED, 'reads as es, expected en')) is None

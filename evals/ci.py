@@ -31,15 +31,43 @@ from assistant.core.confidential import fold, parse_terms
 
 # The live check's workflow, which runs this module: a change to it re-runs the live tier
 WORKFLOW = '.github/workflows/evals.yml'
-# What can change Clio's behaviour: a directory (ending in `/`), a file name pattern at the repository root, or a path
+# What can change one of Clio's answers or the live tier's verdict: a directory (ending in `/`), a file name pattern
+# at the repository root, or a path. Narrowed when the gate was made objective (2026-12-10): of `assistant/`, every
+# part but the HTTP views, their serializers and throttling, which the live tier never runs (the rest of
+# `assistant/api/` stays: the wiring imports its MCP module, and the settings load its middleware and log formatter);
+# of `evals/`, what asks Clio, judges her and scores the run (the
+# cases and their checks, the judge and its instructions, the scoring, the thresholds, the retrieval set, the
+# results the verdict reads, the run's budget, its in-memory adapters and `run_evals`), and this module, which decides
+# whether the tier runs. Tests, docs, the report's format (`evals/report.py`), the judge-review files and the offline
+# tier's own files cannot change either, so they call no provider
 LIVE_PATHS = (
     'assistant/',
     'config/',
     'knowledge/',
-    'evals/',
     'requirements*.txt',
+    'evals/__init__.py',
+    'evals/apps.py',
+    'evals/budget.py',
+    'evals/calendar.py',
+    'evals/cases.py',
+    'evals/cases.yaml',
+    'evals/checks.py',
+    'evals/ci.py',
+    'evals/judge.py',
+    'evals/judge-instructions.md',
+    'evals/leads.py',
+    'evals/management/__init__.py',
+    'evals/management/commands/__init__.py',
+    'evals/management/commands/run_evals.py',
+    'evals/results.py',
+    'evals/retrieval.yaml',
+    'evals/scoring.py',
+    'evals/store.py',
+    'evals/thresholds.yaml',
     WORKFLOW,
 )
+# Under a directory of LIVE_PATHS, what cannot change an answer or the verdict
+NOT_LIVE = ('assistant/api/views.py', 'assistant/api/serializers.py', 'assistant/api/throttling.py')
 
 
 def _matches(path: str, entry: str) -> bool:
@@ -53,7 +81,13 @@ def _matches(path: str, entry: str) -> bool:
 def live_paths(paths: Iterable[str]) -> tuple[str, ...]:
     """The paths, of those given, that can change Clio's behaviour, in order and without blanks."""
     cleaned = (path.strip() for path in paths)
-    return tuple(path for path in cleaned if path and any(_matches(path, entry) for entry in LIVE_PATHS))
+    return tuple(
+        path
+        for path in cleaned
+        if path
+        and any(_matches(path, entry) for entry in LIVE_PATHS)
+        and not any(_matches(path, entry) for entry in NOT_LIVE)
+    )
 
 
 def needs_live(paths: Iterable[str]) -> bool:

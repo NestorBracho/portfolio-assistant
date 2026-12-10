@@ -37,7 +37,25 @@ def _run(command, stdin):
         'assistant/prompts/clio.md',
         'config/settings.py',
         'knowledge/log.md',
+        'assistant/adapters/anthropic_model.py',
+        # The wiring imports the MCP module, and the settings load the middleware and the log formatter
+        'assistant/api/mcp.py',
+        'assistant/api/middleware.py',
+        'assistant/api/json_log.py',
+        'assistant/api/__init__.py',
+        'assistant/persistence/retrieval_set.py',
         'evals/cases.yaml',
+        'evals/cases.py',
+        'evals/checks.py',
+        'evals/scoring.py',
+        'evals/results.py',
+        'evals/judge.py',
+        'evals/judge-instructions.md',
+        'evals/retrieval.yaml',
+        'evals/budget.py',
+        'evals/store.py',
+        'evals/management/commands/run_evals.py',
+        'evals/ci.py',
         'evals/thresholds.yaml',
         'requirements.txt',
         'requirements-dev.txt',
@@ -61,11 +79,52 @@ def test_a_change_to_a_behaviour_path_runs_live(path):
         'myassistant/x.py',
         'knowledge',
         '.env.example',
+        # Since the gate was made objective: what can change neither an answer nor the verdict
+        'tests/test_run_evals.py',
+        'docs/results-clio-character.md',
+        'evals/report.py',
+        'evals/agreement.py',
+        'evals/offline_run.py',
+        'evals/scripted.py',
+        'evals/offline-questions.yaml',
+        'evals/judge-review-281b85c.yaml',
+        'evals/management/commands/export_judge_review.py',
+        'evals/management/commands/compare_judge_review.py',
+        'assistant/api/views.py',
+        'assistant/api/serializers.py',
+        'assistant/api/throttling.py',
+        'scripts/derive_thresholds.py',
     ],
 )
 def test_a_change_elsewhere_calls_no_provider(path):
     assert not ci.needs_live([path])
     assert _run('gate', f'{path}\0') == (0, 'false\n', '')
+
+
+def test_a_pull_request_touching_only_tests_docs_or_the_report_s_format_prints_false():
+    changed = ['tests/test_scoring.py', 'docs/runbook.md', 'evals/report.py']
+    assert _run('gate', '\0'.join(changed) + '\0') == (0, 'false\n', '')
+
+
+def test_every_evals_file_is_either_live_or_named_as_not_live():
+    """A new file under evals/ must be placed on purpose: what can change an answer or the verdict, or not."""
+    not_live = {
+        'evals/report.py',
+        'evals/agreement.py',
+        'evals/offline_run.py',
+        'evals/scripted.py',
+        'evals/offline-questions.yaml',
+        'evals/management/commands/export_judge_review.py',
+        'evals/management/commands/compare_judge_review.py',
+    }
+    tracked = subprocess.run(
+        ['git', 'ls-files', 'evals'], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.split()
+    for path in tracked:
+        if path.startswith('evals/judge-review-') or path in not_live:
+            assert not ci.needs_live([path]), path
+        else:
+            assert ci.needs_live([path]), path
 
 
 def test_no_change_and_blank_entries_are_not_live():

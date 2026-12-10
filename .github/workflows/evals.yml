@@ -5,7 +5,7 @@ name: Evaluations
 # request is ready for review (a draft never pays: marking it ready runs it) and changes a path of evals/ci.py's
 # LIVE_PATHS. Pull requests and the weekly run (on main) ask the gating cases; by hand it always runs live, on the
 # branch chosen in Run workflow (main by default), with the gating cases or the pending ones (AD-27: each run fits
-# EVAL_RUN_BUDGET_EUR, 1.5 EUR here; since story 15.9 no case is pending, so a pending run finds none). Never
+# EVAL_RUN_BUDGET_EUR, 2.0 EUR here; since story 15.9 no case is pending, so a pending run finds none). Never
 # pull_request_target: a pull request's code never runs with secrets it was not meant to reach, and a fork's pull
 # request gets no secrets, so it fails when it would run live. No `paths:` filter either: a check that does not run
 # never reports, and a required check that never reports blocks the merge forever
@@ -63,9 +63,10 @@ jobs:
       DATABASE_URL: postgres://assistant:ci-only-not-a-secret@localhost:5432/assistant
       # The most one run may spend (AD-27). Since story 15.9 the gating cases are all 79, about 1.06 EUR a run (0.65
       # for the 49 earlier ones and 0.40 for the 30 that were pending, Epic 15's baseline); the budget's estimate of
-      # the next call errs high, so 1 EUR would stop such a run before its last cases. 1.5 EUR, as story 14.1's
-      # branch set it for 64 cases (Nestor's call, 2026-12-09)
-      EVAL_RUN_BUDGET_EUR: '1.5'
+      # the next call errs high. Since the gate was made objective a case failing only on its own judged criteria is
+      # asked again, Clio and the judge, at most twice: on Epic 15's runs 6, 9 and 7 cases and 10, 15 and 10 attempts
+      # more, about 0.13, 0.20 and 0.13 EUR. 2.0 EUR (Nestor's call, 2026-12-10); a retry the budget refuses leaves its case failed
+      EVAL_RUN_BUDGET_EUR: '2.0'
     steps:
       # On a pull request, its head commit, not GitHub's merge commit: the report names a real commit with a clean
       # worktree, and with up-to-date branches required its tree is the one that merges

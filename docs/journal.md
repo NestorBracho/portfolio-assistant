@@ -651,6 +651,27 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 - **Production can say less than the PRD hopes.** Memory's consent lives in the visitor's browser by design (AD-39),
   so "visitors who opted in" cannot be read from the server at all; and the first day after the deploy held three turns
   in one conversation. The results file says so rather than turning one conversation into a rate. Source: story 15.9.
+- **A gate that fails one clean run in three is a gate nobody believes.** The fix was not a looser number but a
+  split: a short, fixed list of deterministic checks blocks on any failure (a lead without consent, a confidential
+  name, a navigation the tool should not have accepted, an answer over the 80-word cap in a case that checks length
+  and was not already over it), and the judge's
+  verdicts block only through the minimums. A case that fails on the judge alone is asked again, Clio and the judge,
+  at most twice, and passes on two of three; the rule is declared before any run it gates, so it cannot be bent to
+  let one pull request through, though its values were chosen in-sample, on the same three runs they are checked
+  against. Asking Clio again, not only the judge, measures both sources of noise, which a
+  real regression would move. Source: spec-eval-gate-objective.
+- **The re-derivation cost nothing because the data was kept.** Story 15.9 stored every case of its three runs; the
+  new minimums came from that file, each run's retries taken from the same case's other two runs, with n the cases
+  of one run instead of the three pooled. A script derives every value and checks the thresholds file holds them, so
+  the derivation is reproducible rather than quoted, and `--simulate` reproduces the false-failure estimates: on those
+  runs the per-case model goes from 14.0 % to 0.6 % for some breach, all of it the personality minimum, the pooled
+  one from 44.2 % to 14.9 %. The price is that a category must lose three to five cases under its mean before its
+  minimum breaks. Source: spec-eval-gate-objective,
+  docs/results-clio-character.md section 3.7.
+- **Paying only for what can change the answer is a list, not a folder.** `evals/` was one entry in the gate's
+  paths, so editing the report's format or a test paid for a live run. The list now names the files that ask, judge
+  and score, and a test fails when a new file under `evals/` is not placed on one side or the other. Source:
+  spec-eval-gate-objective.
 
 ## Open questions for the post
 

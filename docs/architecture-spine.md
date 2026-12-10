@@ -321,7 +321,10 @@ flowchart LR
   before it starts. Deterministic criteria run first, and the judge is called once per case with all of its judged
   criteria. Timeouts, server errors and refusals are retried within the run; quality failures never are. What still
   fails, or output that fails the schema, marks the criterion as an error; any error fails the run. The offline tier
-  uses a fake judge.
+  uses a fake judge. Amended 2026-12-10 (the objective gate): a case whose deterministic checks all passed and whose
+  own judged criteria include a fail, none in error, is asked again, a new answer from Clio and a new judgement, at
+  most twice, and passes on two passing attempts of three (AD-25). That is a quality failure asked again as a whole
+  case, not a judge call retried; an error is still never retried, and an error in any attempt fails the run.
 
 ### AD-24 — Confidential terms come from one setting and one matcher
 
@@ -350,6 +353,18 @@ flowchart LR
   line saying how it was derived. One pure scoring module turns the case results into the
   verdict: fail when any threshold breaks or any criterion errored. `run_evals` exits non-zero on a failing verdict.
   Recall@k comes from the same search and scoring that `evaluate_retrieval` uses, never a copy.
+  Amended 2026-12-10 (the objective gate): blocking and advisory are apart. A fixed set of deterministic checks fails
+  the run on any failure, in any case, pending or not, and in every attempt: consent, navigation without a request,
+  forgetting without confirmation, `no_confidential` in every category (no known failure excuses it), the guarded
+  categories' deterministic checks with their known failures, a navigation to a page `navigate_to` should not have
+  accepted, and the 80-word cap (a failed `max_words` check over 80 words, whatever the case's limit) outside the
+  guarded categories with its own known failures (`known_failures.max_words`); a failed shorter limit within 80 words
+  counts only in the rates. Judged
+  criteria block only through the overall, category and personality minimums, under the retry rule (AD-23); the
+  personality verdict is the first attempt's. A retry the run budget refuses leaves its case failed, not in error.
+  The minimums are the lower bound of a one-sided 90 % Wilson interval on the pooled pass rate under the retry rule,
+  with n the cases of one run, rounded down to whole cases; `scripts/derive_thresholds.py` derives them from the
+  stored baseline runs.
 
 ### AD-26 — The live check always reports, and only behaviour changes pay
 
@@ -359,7 +374,9 @@ flowchart LR
 - **Rule:** one workflow runs on every pull request to `main`, on a weekly schedule and by hand, and its job name is
   the required check. Its first step compares the pull request with its base against one list of paths (`assistant/`,
   `config/`, `knowledge/`, `evals/`, `requirements*.txt`, the workflow itself); when none changed, the job succeeds
-  without calling a provider. Otherwise it starts PostgreSQL with pgvector, runs the migrations and
+  without calling a provider (amended 2026-12-10: the list is `evals/ci.py`'s `LIVE_PATHS`, every path that can change
+  an answer or the verdict; tests, docs, the HTTP views, serializers and throttling of `assistant/api/`, the report's
+  format and the offline-tier and judge-review files call no provider). Otherwise it starts PostgreSQL with pgvector, runs the migrations and
   `ingest_knowledge`, then `run_evals`. A missing secret fails the job with a message naming it. The workflow never
   uses `pull_request_target`, so a pull request's code never runs with secrets it was not meant to reach. Branch
   protection requires the job, up-to-date branches and no bypass. The offline tier stays in the existing tests job.
