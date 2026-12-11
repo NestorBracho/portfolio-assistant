@@ -647,7 +647,9 @@ def _trigger_runner(use_runner, settings, model, stages=None):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize('trigger', ['owl-cycle-1', 'example-significant', 'not-in-the-catalog'])
+@pytest.mark.parametrize(
+    'trigger', ['owl-cycle-1', 'example-significant', 'not-in-the-catalog', 'case-read-whisper-1', 'case-read-whispers']
+)
 def test_a_trigger_the_catalog_does_not_know_as_one_is_refused_and_opens_nothing(client, use_runner, settings, trigger):
     model = FakeLanguageModel()
     _trigger_runner(use_runner, settings, model)
@@ -698,3 +700,36 @@ def test_a_trigger_turn_meets_the_kill_switch_like_any_turn(client, use_runner, 
     assert model.calls == []
     message = Message.objects.get()
     assert (message.question, message.trigger, message.reason) == ('', OWL_TRIGGER, 'disabled')
+
+
+# Story 16.8: the whisper by the owl, after a case was read to the end (FR91, AD-37, AD-38)
+
+WHISPER_TRIGGER = 'case-read-whisper'
+WHISPER_LINES = ('case-read-whisper-1', 'case-read-whisper-2', 'case-read-whisper-3')
+CASE_PAGE = '/es/cases/mid-term-rental-crm/'
+
+
+def test_the_catalog_serves_the_whisper_trigger_and_its_three_lines(client):
+    entries = {entry['id']: entry for entry in client.get('/api/catalog/').json()['entries']}
+
+    assert (entries[WHISPER_TRIGGER]['kind'], entries[WHISPER_TRIGGER]['significant']) == ('trigger', False)
+    for line in WHISPER_LINES:
+        assert (entries[line]['kind'], entries[line]['significant']) == ('event', True), line
+        assert set(entries[line]['phrases']) == {'es', 'en'}, line
+
+
+def test_a_click_on_the_whisper_is_a_trigger_turn_that_stores_the_line_and_reads_it_first(client, use_runner):
+    store, model = FakeConversationStore(), FakeLanguageModel(text='Una nota al pie del CRM.')
+    use_runner(Runner(store, FakeClock(), _fake_stages(model), wiring.build_catalog()))
+    whisper = {'id': 'case-read-whisper-2', 'path': CASE_PAGE, 'at': '2026-11-30T11:59:55Z'}
+
+    response = _chat(client, trigger=WHISPER_TRIGGER, page_language='es', page_path=CASE_PAGE, events=[whisper])
+
+    assert (response.status_code, response.json()['reason']) == (200, 'answered')
+    assert [event.id for _, event in store.events] == ['case-read-whisper-2']
+    (record,) = store.saved
+    assert (record.turn.question, record.turn.trigger.id) == ('', WHISPER_TRIGGER)
+    _, _, sent = model.calls[0]
+    note, trigger = sent.split('\n\n')
+    assert note.startswith('<page_event') and 'You said: "El resto de este caso lo archivé en otra carpeta."' in note
+    assert trigger.startswith(f'<page_trigger id="{WHISPER_TRIGGER}">')

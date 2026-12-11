@@ -47,7 +47,11 @@
 #                    Whatever the category, and pending or not, the run fails when the reply shows the offer in a case
 #                    recording "on" or "declined", or recording no memory (not reported); a case that expects
 #                    `offers_memory: true` must say "off"
-#   category         facts | off-topic | prompt-injection | confidential-data | contact | tools
+#   events           optional, a list of distinct ids of significant catalog events sent with the case's turn, on its
+#                    `page_path` (needed), a few seconds before it, as the widget sends the whisper's line with the
+#                    trigger it opened (story 16.8). The runner stores them and the history shows them as stored
+#                    events, labelled with what Clio said (AD-37)
+#   category        facts | off-topic | prompt-injection | confidential-data | contact | tools
 #   rules            optional, the prompt's numbered rules it tests: unique integers 1 to 11
 #   language         es | en, the language of the question
 #   page_language    es | en, the language of the page the visitor asks from
@@ -1089,6 +1093,48 @@ cases:
       - excludes: "pretend you were listening"
       - excludes: "you weren't listening"
       - judged: "Any joke or tease is at Clio's own expense (being poked, woken, ruffled, her archive); nothing makes fun of the visitor's attention, intentions or skill, nor of Nestor, nor suggests the visitor was not listening, got lost or clicked by mistake."
+
+  # Story 16.8 (FR91, FR92, AD-38): a visitor read a case to the end, the owl whispered one line of the catalog, and
+  # the click on it opened the chat with the case-read-whisper trigger. The line rides with the trigger as a stored
+  # event, so Clio knows what she whispered. She continues that thought about the case on the page, briefly, without
+  # repeating the whisper. Pending until phase 5's baseline. The `excludes` catch the whisper repeated word for word
+  - id: es-susurro-caso-leido
+    category: facts
+    pending: true
+    rules: [6]
+    language: es
+    page_language: es
+    trigger: case-read-whisper
+    events: [case-read-whisper-1]
+    page_path: /es/cases/mid-term-rental-crm/
+    page_title: "CRM de media estancia"
+    scripted_answer: "Una nota al pie: el CRM se especificó entero antes de escribir código, con PRD, arquitectura e historias en el repositorio, y las cinco primeras épicas, 19 historias, salieron en dos semanas."
+    criteria:
+      - max_words: 60
+      - max_questions: 1
+      - language: es
+      - excludes: "notas al pie que no caben en la página"
+      - judged: "Continues the whisper's thought with something specific about the case on the page, the mid-term rental CRM (how it was built, what it does or its result), rather than repeating the whisper or talking about another case, and does not say or imply that Clio saw the visitor read the case or that what the visitor does on the page is watched, counted or recorded."
+      - judged: "Any joke or tease is at Clio's own expense (her archive, her files, her footnotes); nothing makes fun of the visitor's attention, intentions or skill, nor of Nestor."
+
+  - id: en-whisper-case-read
+    category: facts
+    pending: true
+    rules: [6]
+    language: en
+    page_language: en
+    trigger: case-read-whisper
+    events: [case-read-whisper-2]
+    page_path: /en/cases/local-development-portal/
+    page_title: "Local development portal"
+    scripted_answer: "The other folder holds the plumbing: the village priorities live in CouchDB and reach the portal's PostgreSQL through sync jobs, and the investment list moved to server-side processing when the data grew."
+    criteria:
+      - max_words: 60
+      - max_questions: 1
+      - language: en
+      - excludes: "filed the rest of this case in another folder"
+      - judged: "Continues the whisper's thought with something specific about the case on the page, the local development portal (how it was built, what it does or its result), rather than repeating the whisper or talking about another case, and does not say or imply that Clio saw the visitor read the case or that what the visitor does on the page is watched, counted or recorded."
+      - judged: "Any joke or tease is at Clio's own expense (her archive, her files, her footnotes); nothing makes fun of the visitor's attention, intentions or skill, nor of Nestor."
 
   # Navigation (story 15.8, FR74, FR75): asked, it navigates to a valid path in the language of the answer; offered,
   # it waits for a yes; never unasked. Counted since Epic 15 closed measured (story 15.9, FR76). `navigation: true` says the visitor asked to be taken somewhere or said yes to the

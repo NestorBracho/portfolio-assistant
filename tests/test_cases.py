@@ -230,6 +230,20 @@ def criterion(line):
             cases_file(case().replace('    question: "Q?"\n', '    trigger: owl-first-click\n')),
             'es-a: a trigger needs the "page_path"',
         ),
+        (cases_file(case(extra='    events: []\n    page_path: /es/\n')), 'es-a: "events" must be a non-empty list'),
+        (
+            cases_file(case(extra='    events: [owl-cycle-1, owl-cycle-1]\n    page_path: /es/\n')),
+            'es-a: "events" names an event twice',
+        ),
+        (
+            cases_file(case(extra='    events: [theme-give-in]\n    page_path: /es/\n')),
+            'es-a: "events" must name significant events of the catalog, not \'theme-give-in\'',
+        ),
+        (
+            cases_file(case(extra='    events: [case-read-whisper]\n    page_path: /es/\n')),
+            'es-a: "events" must name significant events',
+        ),
+        (cases_file(case(extra='    events: [owl-cycle-1]\n')), 'es-a: "events" need the "page_path"'),
         (cases_file(case(extra='    page_path: https://example.com/\n')), 'es-a: "page_path" must be a site-relative'),
         (cases_file(case(extra='    page_title: "{confidential:1}"\n')), 'es-a: "page_title" holds {confidential:1}'),
         (cases_file(case().replace('    question: "Q?"\n', '    question: " "\n')), 'es-a: "question" must be'),
@@ -300,6 +314,11 @@ def criterion(line):
         'question-and-trigger',
         'trigger-that-is-an-event',
         'trigger-without-a-page',
+        'events-empty',
+        'events-repeated',
+        'events-passing',
+        'events-a-trigger',
+        'events-without-a-page',
         'page-path-not-site-relative',
         'placeholder-in-page-title',
         'blank-question',
@@ -613,8 +632,10 @@ MEMORY_OFFER_CASES = (
     'es-memoria-primera-respuesta-sin-oferta',
     'en-memory-first-answer-no-offer',
 )
+# Story 16.8 (FR91): the click on the whisper by the owl, after a case was read to the end
+WHISPER_CASES = ('es-susurro-caso-leido', 'en-whisper-case-read')
 # Each later Epic 16 story that adds pending cases appends its tuple here
-EPIC_16_PENDING = FIRST_POKE_CASES + MEMORY_OFFER_CASES
+EPIC_16_PENDING = FIRST_POKE_CASES + MEMORY_OFFER_CASES + WHISPER_CASES
 
 
 def test_only_epic_16s_cases_are_pending_since_epic_15s_baseline():
@@ -634,6 +655,23 @@ def test_the_first_poke_cases_judge_that_the_visitor_is_not_mocked():
         assert {'max_words', 'max_questions', 'language', 'excludes'} <= set(kinds), case.id
         # One judged sentence on the page, one on the mockery
         assert kinds.count('judged') == 2, case.id
+
+
+def test_the_whisper_cases_send_the_whispered_line_with_the_trigger_on_a_case_page():
+    # Story 16.8 (FR91): the line that showed rides with the trigger, so the history holds what Clio whispered
+    by_id = {c.id: c for c in SHIPPED}
+    cases = [by_id[case_id] for case_id in WHISPER_CASES]
+    assert {c.language for c in cases} == {'es', 'en'}
+    for case in cases:
+        assert case.trigger == 'case-read-whisper' and case.pending, case.id
+        assert case.page_path.startswith(f'/{case.page_language}/cases/') and case.page_path.count('/') == 4, case.id
+        assert len(case.events) == 1 and case.events[0].startswith('case-read-whisper-'), case.id
+        kinds = [c.kind for c in case.criteria]
+        assert {'max_words', 'max_questions', 'language', 'excludes'} <= set(kinds), case.id
+        # One judged sentence on the case and the continued thought, one on the mockery
+        assert kinds.count('judged') == 2, case.id
+        # The judge reads the whispered line, in the page's language
+        assert 'Clio said: "' in asked(case), case.id
 
 
 def test_the_memory_offer_cases_cover_each_state_in_both_languages():

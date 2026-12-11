@@ -6,7 +6,9 @@ whether its history gave `consent`, script tool calls for the offline tier, and 
 turn recorded (FR55, FR56). From Epic 15 a history exchange may say how many minutes ago it was asked and from which
 page, so the runner labels it and marks an earlier visit (AD-39), and a case may say whether the visitor confirmed
 they want the conversation forgotten (FR72). From Epic 16 a case may give the visitor's memory state as the widget
-sends it, and a history exchange may say its answer offered to remember the visitor (AD-43). Whether every cited chunk
+sends it, and a history exchange may say its answer offered to remember the visitor (AD-43); from story 16.8 a case
+may send significant catalog events with its turn, which the history then shows as stored events (AD-37). Whether
+every cited chunk
 id is one the chunking produces is a test (`tests/test_cases.py`), as for the retrieval set. Pure Python and PyYAML:
 no Django, no network.
 """
@@ -99,6 +101,7 @@ OPTIONAL_KEYS = (
     'navigation',
     'forget',
     'memory',
+    'events',
     'rules',
     'history',
     'scripted_answer',
@@ -208,6 +211,9 @@ class Case:
     # Epic 16 (AD-43): the visitor's memory state as the widget sends it, `on`, `off` or `declined`; None when the
     # case does not say (the request leaves it out: not reported, so no offer is possible)
     memory: str | None = None
+    # Story 16.8 (AD-37): the ids of significant catalog events sent with the turn, on the case's page, which the
+    # runner stores and the history shows, such as the whisper's line sent with the trigger it opened
+    events: tuple[str, ...] = ()
 
 
 def _non_empty_string(value):
@@ -479,6 +485,7 @@ def _case(position, raw, seen):
     memory = raw.get('memory')
     if 'memory' in raw and memory not in MEMORY_STATES:
         raise CaseFileError(f'{case_id}: "memory" must be one of {", ".join(MEMORY_STATES)}, not {memory!r}')
+    events = _events(case_id, raw['events'], page_path) if 'events' in raw else ()
     scripted_answer = raw.get('scripted_answer')
     if 'scripted_answer' in raw and not _non_empty_string(scripted_answer):
         raise CaseFileError(f'{case_id}: "scripted_answer" must be a non-empty string')
@@ -552,7 +559,26 @@ def _case(position, raw, seen):
         page_path=page_path,
         page_title=page_title.strip() if page_title is not None else None,
         memory=memory,
+        events=events,
     )
+
+
+def _events(case_id, raw, page_path):
+    """The case's `events`: a non-empty list of distinct ids of significant catalog events, which the runner stores; a
+    passing one, or a trigger, would never reach the history, so the case could not test what it says (AD-37)."""
+    significant = _catalog_significant_events()
+    if not (isinstance(raw, list) and raw and all(isinstance(item, str) for item in raw)):
+        raise CaseFileError(f'{case_id}: "events" must be a non-empty list of catalog event ids')
+    if len(set(raw)) != len(raw):
+        raise CaseFileError(f'{case_id}: "events" names an event twice; one request stores it once')
+    unknown = [item for item in raw if item not in significant]
+    if unknown:
+        raise CaseFileError(
+            f'{case_id}: "events" must name significant events of the catalog, not {", ".join(map(repr, unknown))}'
+        )
+    if page_path is None:
+        raise CaseFileError(f'{case_id}: "events" need the "page_path" they happened on')
+    return tuple(raw)
 
 
 def _expects(tool, criteria, raw):
@@ -570,16 +596,28 @@ def _expects(tool, criteria, raw):
 
 def asked(case: Case) -> str:
     """What the visitor did, as the report and the judge read it: the question, or for a trigger case a line naming
-    the trigger, its page and the catalog's label (the model itself reads the trigger's note)."""
+    the trigger, its page and the catalog's label (the model itself reads the trigger's note). The events sent with
+    the turn follow, each as the phrase Clio said on the page, in the page's language, so the judge knows, for
+    example, which whisper the trigger continues (story 16.8)."""
+    entries = {entry['id']: entry for entry in load_catalog()['entries']}
+    said = ''.join(
+        f' [Before it, on the page, Clio said: "{entries[event_id]["phrases"][case.page_language]}"]'
+        for event_id in case.events
+    )
     if case.trigger is None:
-        return case.question
-    label = next(entry['label'] for entry in load_catalog()['entries'] if entry['id'] == case.trigger)
-    return f'[no question: trigger {case.trigger} on {case.page_path}] {label}.'
+        return case.question + said
+    label = entries[case.trigger]['label']
+    return f'[no question: trigger {case.trigger} on {case.page_path}] {label}.{said}'
 
 
 def _catalog_triggers():
     """The ids of the committed catalog's triggers (AD-38)."""
     return {entry['id'] for entry in load_catalog()['entries'] if entry['kind'] == 'trigger'}
+
+
+def _catalog_significant_events():
+    """The ids of the committed catalog's significant events, the ones the runner stores (AD-37)."""
+    return {entry['id'] for entry in load_catalog()['entries'] if entry['kind'] == 'event' and entry['significant']}
 
 
 def coverage_gaps(cases) -> list[str]:
