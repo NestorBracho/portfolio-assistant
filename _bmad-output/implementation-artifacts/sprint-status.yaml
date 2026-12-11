@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-30-2026 15:45
-last_updated: 12-11-2026 14:30
+last_updated: 12-11-2026 15:30
 project: portfolio-assistant
 project_key: NOKEY
 tracking_system: file-system
@@ -326,10 +326,10 @@ development_status:
   epic-16: in-progress
   16-1-the-owl-s-first-poke-never-mocks-the-visitor: done  # PR #97: clio-v23, two pending cases (both passed in 16.3's pending runs). Deployed with main at 77d7c92 (clio-v25), 12-11-2026
   16-2-the-chat-opens-straight-into-the-conversation: done  # blogweb #110, deployed by blogweb's push to main. Open: the GDPR check. The theme key clio-light-chosen stays (Nestor, 12-11-2026): the criterion is about Clio's memory
-  16-3-clio-offers-to-remember-in-character: in-progress  # backend PR #100 (memory field, clio-v25), deployed 12-11-2026; offers stay off until blogweb sends memory. PR #102, third pass (sprint-change-proposal-2026-12-11-memory-offer): the server decides the offer (offer_memory_now, on the second answered question or an explicit ask), the line is the catalog's memory-offer-line (catalog-v7) in memory_offer_line, offer_memory withdrawn (six tools), Message.memory_offer (migration 0012), clio-v27, then clio-v28 and clio-v29 (a short answer to an ask, by token); merged 12-11-2026, not yet deployed; the memory ask's open points are in deferred-work.md. Still to do: the blogweb part (show memory_offer_line and the confirm button, send memory, dismiss stores declined)
+  16-3-clio-offers-to-remember-in-character: done  # backend PR #100 (memory field, clio-v25) and PR #102 (sprint-change-proposal-2026-12-11-memory-offer: the server decides the offer with offer_memory_now, the catalog's memory-offer-line in memory_offer_line, catalog-v7, offer_memory withdrawn, Message.memory_offer in migration 0012, clio-v29), deployed 12-11-2026; blogweb #114 and #116 (sends memory, shows the line with a confirm button and a ×, forget turns memory off, /privacy), merged and deployed 12-11-2026, reviewed: no bugs. Offers are live. Open points (the memory ask, the token in answers, the tab-long no, the privacy wording) in deferred-work.md; the GDPR check asked before deploying is still Nestor's
   16-4-the-owl-s-behaviour-is-designed-before-it-is-built: done  # blogweb #109, docs/design/clio-owl-experience.md; Nestor answered section 14's 7 questions on 12-11-2026 (recorded there by 16.5)
   16-5-the-owl-and-the-chat-are-one-character: done  # blogweb #111 and #112 (review fixes), deployed by blogweb's push to main; backend #99 (owl-cycle-5 label, catalog-v6). Review follow-ups: Escape closes the chat from any field on the page; a chat restored open on a new visit drops the welcome and memory-expired; aria-keyshortcuts lacks ?; a held / types extra slashes. WCAG 2.1.4: / and ? cannot be turned off until 16.6's off switch
-  16-6-the-owl-reacts-to-the-visitor: backlog
+  16-6-the-owl-reacts-to-the-visitor: done  # blogweb #115, merged 12-11-2026 (state machine in clio-owl.js, rail with stops, ducking, looks, tilts, sleep, thinking and writing, Send Clio to sleep in the ⋯ menu, which settles §7.2's WCAG 2.1.4 debt); its own three-layer review fixed 17 of 22 findings. Deviation recorded in the owl doc §14: the 35 % reading line slides to the view's bottom over the last screen. Stand-in frames until Nestor's new sprites (§11.3); not reviewed from this side
   16-7-clio-knows-what-the-visitor-is-reading: backlog
   16-8-one-earned-intervention-per-visit: backlog
   epic-16-retrospective: optional
