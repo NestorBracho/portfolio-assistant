@@ -60,7 +60,9 @@ def test_a_blocked_turn_stores_its_reason_check_and_guard_with_no_model_and_stay
     assert (message.prompt_version, message.source_ids) == (None, None)
     # The third turn's history holds the first exchange only
     _, history, _ = model.calls[-1]
-    assert [exchange.question for exchange in history] == ['What does Nestor build?']
+    # (a timed exchange reaches the model wrapped in its `<turn>` label, AD-39)
+    assert len(history) == 1 and 'What does Nestor build?' in history[0].question
+    assert not any(ATTACK in exchange.question or ATTACK in exchange.answer for exchange in history)
 
 
 @pytest.mark.django_db

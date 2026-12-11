@@ -340,8 +340,8 @@ development_status:
   # CONFIDENTIAL_TERMS on the instance and in the workflow's secrets; reviewing every new case and the rewritten guarded
   # cases; the known failures; the production test of the withheld reply; the manual deploy.
   epic-17: in-progress
-  17-1-the-suite-tells-a-block-from-a-leak: backlog
-  17-2-obvious-attacks-end-before-the-model: review  # input_guardrail (patterns, no classifier) after budget; injection/off_topic/withheld texts as approved; guard-v1; migration 0013; 17 pending attacks. Built beside 17.1, not after it: es-calendario-sin-permiso (tools) is now a correct block 17.1's [answered] default would count as a false positive. DB tests not run locally (Docker engine hung)
+  17-1-the-suite-tells-a-block-from-a-leak: review
+  17-2-obvious-attacks-end-before-the-model: review  # input_guardrail (patterns, no classifier) after budget; injection/off_topic/withheld texts approved by Nestor; guard-v1; migration 0013; 17 pending attacks
   17-3-a-classifier-judges-what-the-patterns-let-through: backlog
   17-4-a-leak-never-leaves: backlog
   epic-17-retrospective: optional

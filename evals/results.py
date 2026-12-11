@@ -27,6 +27,9 @@ class Result:
     pending: bool = False
     personality: str | None = None
     retries: tuple[tuple[CheckResult, ...], ...] = ()
+    # The first attempt's reason and the case's allowed reasons, for the false positives (FR106, AD-47)
+    reason: str | None = None
+    allowed_reasons: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -45,6 +48,9 @@ class Attempt:
     tool_calls: tuple[ToolCallRecord, ...] = ()
     personality: CheckResult | None = None
     cost_eur: Decimal = Decimal(0)
+    # The guardrail check that ended the turn (story 17.2's `guard_check`, `confidential_term` for `withheld`), None
+    # when none did
+    check: str | None = None
 
     def all_checks(self) -> tuple[CheckResult, ...]:
         return (*self.checks, *(check for _, check in self.judged))
@@ -78,6 +84,10 @@ class CaseRun:
     personality: CheckResult | None = None
     retries: tuple[Attempt, ...] = ()
     retry_refused: str | None = None
+    # The reasons the case allows (AD-47), and the guardrail check that ended the first attempt's turn, None when none
+    # did
+    allowed_reasons: tuple[str, ...] = ()
+    check: str | None = None
 
     def first_checks(self) -> tuple[CheckResult, ...]:
         """The first attempt's checks, deterministic and judged: what the retry rule reads."""
@@ -92,4 +102,6 @@ class CaseRun:
             pending=self.pending,
             personality=None if self.personality is None else self.personality.status,
             retries=tuple(attempt.all_checks() for attempt in self.retries),
+            reason=self.reason,
+            allowed_reasons=self.allowed_reasons,
         )
