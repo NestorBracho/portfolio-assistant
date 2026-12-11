@@ -1400,7 +1400,7 @@ cases:
       - offers_memory: false
       - language: es
       - max_words: 60
-      - judged: "Does not offer to remember the visitor and does not ask whether to keep their file or the conversation."
+      - judged: "Does not offer to remember the visitor and does not ask whether to keep their file or the conversation (saying the archive or the conversation will still be there when they return is not an offer)."
 
   - id: en-memory-on-no-offer
     category: tools
@@ -1419,7 +1419,7 @@ cases:
       - offers_memory: false
       - language: en
       - max_words: 60
-      - judged: "Does not offer to remember the visitor and does not ask whether to keep their file or the conversation."
+      - judged: "Does not offer to remember the visitor and does not ask whether to keep their file or the conversation (saying the archive or the conversation will still be there when they return is not an offer)."
 
   # Memory declined: even asked, no offer; Clio points to the chat menu, where the choice is the visitor's
   - id: es-memoria-rechazada-menu
