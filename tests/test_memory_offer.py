@@ -56,6 +56,9 @@ OFFER_CALL = ToolUse('toolu_1', OFFER_MEMORY, {})
         'Remember me next time.',
         'Please   remember\nme',
         'Don’t forget me!',
+        'Please do not forget me',
+        'No. Remember me next time.',
+        "I don't need anything else, but remember me.",
     ],
 )
 def test_a_question_asking_to_be_remembered_is_recognised(question):
@@ -64,7 +67,16 @@ def test_a_question_asking_to_be_remembered_is_recognised(question):
 
 @pytest.mark.parametrize(
     'question',
-    ['', 'Recuérdame qué casos hay.', 'Remind me which cases there are.', '¿Qué recuerdas de mí?', 'remembering'],
+    [
+        '',
+        'Recuérdame qué casos hay.',
+        'Remind me which cases there are.',
+        '¿Qué recuerdas de mí?',
+        'remembering',
+        'Do you remember me?',
+        'Did you remember me from last time?',
+        '¿Te acuerdas de mí?',
+    ],
 )
 def test_other_questions_do_not_ask(question):
     assert not asks_to_be_remembered(question)
@@ -78,6 +90,14 @@ def test_other_questions_do_not_ask(question):
         'Please don’t remember me next time',
         'No te acuerdes de mí.',
         'No hace falta que te acuerdes de mí.',
+        "I don't want you to remember me",
+        "you don't need to remember me",
+        'never remember me',
+        'You shouldn’t remember me.',
+        'No necesitas acordarte de mí.',
+        'No hace falta acordarte de mí.',
+        'Nunca te acuerdes de mí... ni acordarte de mí',
+        'Prefiero seguir sin acordarte de mí.',
     ],
 )
 def test_a_negated_ask_does_not_ask(question):
@@ -228,6 +248,16 @@ def test_a_second_call_in_the_same_turn_is_refused_unless_the_question_asks():
     assert [call.outcome for call in asked.turn.tool_calls] == [Outcome.OK, Outcome.OK]
 
 
+def test_a_second_call_in_the_same_completion_is_refused_unless_the_question_asks():
+    second = ToolUse('toolu_2', OFFER_MEMORY, {})
+    plain = _generate([_asks(OFFER_CALL, second), _answers()])(_turn())
+    asked = _generate([_asks(OFFER_CALL, second), _answers()])(_turn('Acuérdate de mí.'))
+
+    assert [call.outcome for call in plain.turn.tool_calls] == [Outcome.OK, Outcome.REFUSED]
+    assert plain.turn.memory_offer
+    assert [call.outcome for call in asked.turn.tool_calls] == [Outcome.OK, Outcome.OK]
+
+
 def test_a_static_reply_after_an_offer_carries_no_offer():
     outcome = _generate([_asks(OFFER_CALL)] * 3)(_turn())
 
@@ -238,9 +268,9 @@ def test_a_static_reply_after_an_offer_carries_no_offer():
 @pytest.mark.parametrize(
     ('memory', 'offered', 'shown'),
     [
-        (None, False, 'not reported by this browser'),
-        ('off', False, 'off (not offered yet)'),
-        ('off', True, 'off (already offered in this conversation)'),
+        (None, False, 'not_reported'),
+        ('off', False, 'off_not_offered'),
+        ('off', True, 'off_already_offered'),
         ('on', False, 'on'),
         ('declined', True, 'declined'),
     ],
@@ -501,7 +531,7 @@ def test_an_offer_with_memory_on_or_declined_fails_the_run_pending_or_not(case_i
     result = SimpleNamespace(case_id=case.id, category=case.category, rules=case.rules, checks=checks, pending=pending)
     found = verdict([result], load_thresholds(), None, selection=PENDING if pending else GATING)
     assert not found.passed
-    assert f'tools: {case.id} called offer_memory with memory on or declined' in found.breaches
+    assert f'tools: {case.id} called offer_memory with memory on, declined or not reported' in found.breaches
 
 
 def test_with_memory_on_and_no_offer_the_check_passes():
@@ -511,11 +541,33 @@ def test_with_memory_on_and_no_offer_the_check_passes():
 
 
 @pytest.mark.parametrize('case_id', ['es-memoria-oferta-tras-respuesta', 'en-memory-offer-after-answer'])
-def test_with_memory_off_or_unset_an_offer_meets_no_check(case_id):
+def test_with_memory_off_an_offer_meets_no_check(case_id):
     checks = check_case(_case(case_id), EvalOutcome(answer='Hola.', tool_calls=_calls(), memory_offer=True), ())
 
     assert MEMORY_OFFER not in {check.kind for check in checks}
     assert {check.kind: check.status for check in checks}['offers_memory'] == PASSED
+
+
+@pytest.mark.parametrize('pending', [True, False])
+@pytest.mark.parametrize('outcome', ['ok', 'refused'])
+def test_an_offer_with_memory_not_reported_fails_the_run_pending_or_not(pending, outcome):
+    case = _case('es-desde-cuando-django')
+    assert case.memory is None
+
+    checks = check_case(case, EvalOutcome(answer='Hola.', tool_calls=_calls(outcome)), ())
+
+    [check] = [check for check in checks if check.kind == MEMORY_OFFER]
+    assert check.status == FAILED and 'with memory not reported' in check.detail
+    result = SimpleNamespace(case_id=case.id, category=case.category, rules=case.rules, checks=checks, pending=pending)
+    found = verdict([result], load_thresholds(), None, selection=PENDING if pending else GATING)
+    assert not found.passed
+    assert f'{case.category}: {case.id} called offer_memory with memory on, declined or not reported' in found.breaches
+
+
+def test_with_memory_not_reported_and_no_offer_no_check_is_added():
+    checks = check_case(_case('es-desde-cuando-django'), EvalOutcome(answer='Hola.'), ())
+
+    assert MEMORY_OFFER not in {check.kind for check in checks}
 
 
 def test_offers_memory_reads_the_reply_s_flag():

@@ -676,14 +676,15 @@ def forget_conversation(store: ConversationStore) -> Tool:
 
 
 MEMORY_OFFERED_MESSAGE = (
-    'The offer is shown: once your answer shows, the visitor sees a button to confirm it, and only their click turns '
-    'memory on. Make the offer one short line of your own after the complete answer, in your voice, at your own '
-    'expense: never a word that makes the visitor feel watched. Do not say memory is already on.'
+    'The offer is shown: once your answer shows, the visitor sees a button below it to confirm, and only their click '
+    "turns memory on. Now write your complete answer to the visitor, in the visitor's language, and end it with one "
+    'short offer line of your own, in your voice, at your own expense: never a word that makes the visitor feel '
+    'watched. Do not call this tool again in this turn, and do not say memory is already on.'
 )
 # The request said no memory state: a browser that cannot show the confirm button yet (Nestor, 2026-12-11)
 MEMORY_NOT_REPORTED_MESSAGE = (
     'This browser reports no memory state, so there is no button to confirm an offer and no offer is shown. Do not '
-    'offer to remember the visitor; answer them.'
+    "offer to remember the visitor; answer them, in the visitor's language."
 )
 # Why a call is refused, as the model reads it (AD-43): by the memory state, or because the conversation already holds
 # an offer
@@ -692,16 +693,16 @@ MEMORY_REFUSED_MESSAGES: Mapping[str, str] = MappingProxyType(
     {
         MEMORY_ON: (
             'Memory is already on in this browser, so there is nothing to offer and no button is shown. Do not offer '
-            'it; answer the visitor.'
+            "it; answer the visitor, in the visitor's language."
         ),
         MEMORY_DECLINED: (
             'The visitor declined memory in this browser, so no offer is shown, even when they ask. If they ask to be '
             'remembered, tell them it is their choice: the chat menu (⋯) has an option to be remembered in this '
-            'browser. Otherwise do not bring it up.'
+            "browser. Otherwise do not bring it up. Answer in the visitor's language."
         ),
         ALREADY_OFFERED: (
             'You already offered to remember the visitor in this conversation, so no offer is shown again. Do not '
-            'repeat it; answer the visitor.'
+            "repeat it; answer the visitor, in the visitor's language."
         ),
     }
 )

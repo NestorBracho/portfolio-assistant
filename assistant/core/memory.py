@@ -15,8 +15,9 @@ wrapped: they are Clio's own.
 From Epic 16 (AD-43) the request may say the visitor's memory state, as the widget keeps it: `on`, `off` or
 `declined` (`MEMORY_STATES`; absent means not reported, and then no offer is possible). It is a hint for the prompt
 and for `offer_memory`, never consent: nothing on the server turns memory on or stores it. `asks_to_be_remembered`
-says whether the current question asks to be remembered, from a short folded phrase list in both languages, a negated
-ask excluded; a false positive only lifts the once-per-conversation limit of the offer, never memory itself.
+says whether the current question asks to be remembered, from a short folded phrase list in both languages; a phrase
+with a negation among the few words before it, or right after "do you", does not count. A false positive only lifts
+the once-per-conversation limit of the offer, never memory itself.
 """
 
 import re
@@ -75,25 +76,34 @@ REMEMBER_PHRASES = (
     'remember me',
     'remember who i am',
     "don't forget me",
+    'do not forget me',
     'keep a file on me',
     'open a file on me',
 )
-# A question holding one of these, folded, never asks, even when it also holds a phrase above
-NEGATED_PHRASES = (
-    "don't remember me",
-    'dont remember me',
-    'do not remember me',
-    'no need to remember me',
-    'no te acuerdes de mi',
-    'no hace falta que te acuerdes de mi',
-    'no me recuerdes',
-)
-_NEGATED = re.compile(r'\b(?:' + '|'.join(re.escape(phrase) for phrase in NEGATED_PHRASES) + r')\b')
+# A phrase with one of these among the words just before it, in the same sentence, is negated ("I don't want you to
+# remember me", "No necesitas acordarte de mí"); so is any word ending in "n't"
+NEGATION_WORDS = frozenset({'no', 'not', 'dont', 'never', 'nunca', 'ni', 'sin'})
+NEGATION_WINDOW = 4
+# A phrase right after one of these asks a question, not a favour ("Do you remember me?")
+QUESTION_OPENERS = ('do you', 'did you', 'does you')
 _REMEMBER = re.compile(r'\b(?:' + '|'.join(re.escape(phrase) for phrase in REMEMBER_PHRASES) + r')\b')
+_WORD = re.compile(r"[a-z0-9']+")
+_SENTENCE_END = re.compile(r'[.!?\u00a1\u00bf]')
+
+
+def _negated_or_asked(before: str) -> bool:
+    """Whether the folded text before a phrase, from the start of its sentence, negates it or makes it a question."""
+    words = _WORD.findall(_SENTENCE_END.split(before)[-1])
+    window = words[-NEGATION_WINDOW:]
+    if any(word in NEGATION_WORDS or word.endswith("n't") for word in window):
+        return True
+    return ' '.join(words[-2:]) in QUESTION_OPENERS
 
 
 def asks_to_be_remembered(question: str) -> bool:
-    """Whether `question` asks Clio to remember the visitor, by the folded phrase list (AD-43). Pure; an empty
-    question (a trigger turn) never asks."""
+    """Whether `question` asks Clio to remember the visitor, by the folded phrase list (AD-43). A phrase does not
+    count when one of the `NEGATION_WINDOW` words before it, in its sentence, is a negation (`NEGATION_WORDS` or a
+    word ending in "n't"), or when "do/did/does you" comes right before it. Pure; an empty question (a trigger turn)
+    never asks."""
     folded = ' '.join(fold(question.replace('\u2019', "'")).split())
-    return bool(_REMEMBER.search(folded)) and not _NEGATED.search(folded)
+    return any(not _negated_or_asked(folded[: match.start()]) for match in _REMEMBER.finditer(folded))

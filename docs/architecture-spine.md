@@ -606,6 +606,14 @@ flowchart LR
   (None when not reported) and `memory_offered` on the turn, the prompt sees both as `${memory}`, and
   `generate` writes `memory_offer` only on an answered turn, as it does `navigation`; every static reply, the 429
   included, says `false`. The memory state is never stored. Clio's tools are seven.
+  *Amended in story 16.3, second pass (2026-12-11, clio-v26):* a phrase counts as an ask only when none of the four
+  folded words before it in its sentence is a negation (`no`, `not`, `dont`, `never`, `nunca`, `ni`, `sin`, any
+  `*n't`) and "do/did/does you" does not come right before it; this replaces the list of negated phrases. A second
+  `offer_memory` call in the same completion is refused like one in a later completion. The prompt shows the state as
+  a token it never quotes (`on`, `off_not_offered`, `off_already_offered`, `declined`, `not_reported`), and the order
+  is the same in the prompt and the tool description: call `offer_memory` first, then write the complete answer ending
+  in one offer line; an offer without the call is an error. A case recording no memory (not reported) whose turn calls
+  `offer_memory` fails the blocking check too.
 
 ### AD-44 — Reading context is visitor data, capped and labelled [ADOPTED]
 

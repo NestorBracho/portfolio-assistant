@@ -988,7 +988,9 @@ def test_the_memory_state_reaches_the_turn_and_the_offer_is_checked(pending_env,
     declined = cases['en-memory-declined']
     assert [(call['name'], call['outcome']) for call in declined['tool_calls']] == [('offer_memory', 'refused')]
     assert ('memory_offer', 'failed') in [(check['kind'], check['status']) for check in declined['checks']]
-    assert report['verdict']['breaches'] == ['tools: en-memory-declined called offer_memory with memory on or declined']
+    assert report['verdict']['breaches'] == [
+        'tools: en-memory-declined called offer_memory with memory on, declined or not reported'
+    ]
     off = cases['en-memory-off']
     assert [(call['name'], call['outcome']) for call in off['tool_calls']] == [('offer_memory', 'ok')]
     assert [(check['kind'], check['status']) for check in off['checks']] == [('offers_memory', 'passed')]

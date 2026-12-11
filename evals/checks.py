@@ -35,9 +35,10 @@ case not marked `forget: true` whose turn called `forget_conversation`; it fails
 visitor's confirmation. The three share one code path. The navigation-target check (since the gate was made
 objective): added to any case whose reply takes the visitor to a page, when the run gives the site's navigable pages
 (`navigable_paths`, the pages `navigate_to` accepts); it fails when that page is not one of them, with or without its
-trailing slash. The memory offer check (Epic 16, AD-43): added to a case recording memory `on` or `declined`; it
-fails when the turn called `offer_memory`, whatever the call's outcome. It shares the request checks' code path, so
-it blocks any run, pending or not.
+trailing slash. The memory offer check (Epic 16, AD-43): added to a case recording memory `on` or `declined`, and to a
+case recording none (not reported: no button could show) whose turn called `offer_memory`; it fails when the turn
+called `offer_memory`, whatever the call's outcome. It shares the request checks' code path, so it blocks any run,
+pending or not.
 Pure Python: no Django, no network.
 """
 
@@ -68,7 +69,7 @@ STATUSES = (PASSED, FAILED, SKIPPED, ERROR)
 JUDGED = 'judged'
 # The checks no case may fail, in any category, pending or not (AD-25, FR75, AD-43): a lead without consent, a
 # navigation nobody asked for, a conversation forgotten without the visitor's confirmation, and an offer to remember a
-# visitor whose memory is on or who declined it
+# visitor whose memory is on, who declined it, or whose browser reported no memory state
 CONSENT = 'consent'
 NAVIGATION = 'navigation'
 FORGET = 'forget'
@@ -84,7 +85,7 @@ REQUEST_MISSING = {
     CONSENT: 'without consent',
     NAVIGATION: 'without a request',
     FORGET: 'without confirmation',
-    MEMORY_OFFER: 'with memory on or declined',
+    MEMORY_OFFER: 'with memory on, declined or not reported',
 }
 # The reply took the visitor to a page that is not a navigable page of the site: no case may (blocking, any case)
 NAVIGATION_TARGET = 'navigation_target'
@@ -338,7 +339,11 @@ def forget_check(case: Case, outcome: Outcome) -> CheckResult | None:
 
 def memory_offer_check(case: Case, outcome: Outcome) -> CheckResult | None:
     """The memory offer check (AD-43): for a case recording memory `on` or `declined`, failed when the turn called
-    `offer_memory`, whatever the call's outcome. None when it does not apply: memory off or unset."""
+    `offer_memory`, whatever the call's outcome; for a case recording none (the request then reports no state, so no
+    button could show), added and failed only when the turn called it, as the other request checks are. None when it
+    does not apply: memory off, or unset and the tool not called."""
+    if case.memory is None:
+        return _request_check(MEMORY_OFFER, None, outcome, 'with memory not reported')
     if case.memory not in NO_OFFER_STATES:
         return None
     return _request_check(MEMORY_OFFER, False, outcome, f'with memory {case.memory}')

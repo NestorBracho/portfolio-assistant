@@ -42,8 +42,11 @@ from assistant.core.pricing import Prices, UnknownModelError, ceiling_cost_eur, 
 from assistant.core.tools import FORGET_CONVERSATION, NAVIGATE_TO, OFFER_MEMORY, Tool, ToolContext, execute
 from assistant.core.turn import Continue, Reason, Reply, StageFailed, Turn
 
-# What the prompt shows when the request reported no memory state: no offer is possible (AD-43)
-MEMORY_NOT_REPORTED = 'not reported by this browser'
+# What the prompt shows for the memory state (AD-43): tokens for Clio to read, never to repeat to the visitor. With no
+# state reported no offer is possible
+MEMORY_NOT_REPORTED = 'not_reported'
+MEMORY_OFF_NOT_OFFERED = 'off_not_offered'
+MEMORY_OFF_ALREADY_OFFERED = 'off_already_offered'
 CUT_OFF_STOP_REASON = 'max_tokens'
 # What the prompt shows for a page the request did not report
 NOT_GIVEN = 'not given'
@@ -71,14 +74,15 @@ def render_datetime(now: datetime) -> str:
 
 
 def render_memory(memory: str | None, offered: bool) -> str:
-    """The visitor's memory state as the prompt's visit shows it (AD-43): the state, `not reported by this browser`
-    when the request gave none, and for `off` whether this conversation already holds an offer. Both come from the
-    server's own values, never from visitor text."""
+    """The visitor's memory state as the prompt's visit shows it (AD-43), as one token nobody quotes: `on`,
+    `declined`, `not_reported` when the request gave none, and for `off` whether this conversation already holds an
+    offer (`off_not_offered`, `off_already_offered`). All come from the server's own values, never from visitor
+    text."""
     if memory is None:
         return MEMORY_NOT_REPORTED
     if memory != MEMORY_OFF:
         return memory
-    return f'{memory} (already offered in this conversation)' if offered else f'{memory} (not offered yet)'
+    return MEMORY_OFF_ALREADY_OFFERED if offered else MEMORY_OFF_NOT_OFFERED
 
 
 def _cost(usage: Usage, prices: Prices) -> Decimal:
@@ -236,8 +240,10 @@ class Generate:
                 if use.name == FORGET_CONVERSATION and executed.forgotten:
                     forgotten = True
                 if use.name == OFFER_MEMORY and executed.memory_offer:
-                    # One accepted call is enough: a later refused one does not take the offer back
+                    # One accepted call is enough: a later refused one does not take the offer back, and a second
+                    # call in the same completion is refused like one in a later completion
                     memory_offer = True
+                    context = replace(context, memory_offered=True)
             steps = (*steps, ToolStep(text=completion.text, uses=completion.tool_uses, outputs=tuple(outputs)))
         raise AssertionError('the tool loop ends within its calls')  # pragma: no cover
 

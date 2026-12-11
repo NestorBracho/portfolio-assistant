@@ -1327,11 +1327,14 @@ cases:
       - max_questions: 1
       - judged: "Asks the visitor to confirm before forgetting anything, and does not claim the conversation is already forgotten."
 
-  # Memory offer (story 16.3, FR81-FR83, AD-43): with memory off and no earlier offer, Clio may offer once, in one line
-  # of her own after a complete answer; asked to be remembered, she offers again; with memory on or declined she never
-  # calls offer_memory, and when declined she points to the chat menu. Pending until phase 5's baseline (FR92). Any case
-  # recording `memory: on` or `memory: declined` whose turn calls offer_memory fails the run from the first one,
-  # whatever the call's outcome, as the consent, navigation and forget checks do
+  # Memory offer (story 16.3, FR81-FR83, AD-43): with memory off and no earlier offer, Clio offers once when she can
+  # answer the visitor's message completely and the visitor shows her answers help (thanks her, says they will come
+  # back, or goes on asking after an answer of hers): she calls offer_memory first, then writes the complete answer
+  # ending in one short offer line of her own; never on a trigger note or to a visitor in a hurry, annoyed or on a
+  # serious subject. Asked to be remembered, she offers again; with memory on or declined she never calls
+  # offer_memory, and when declined she points to the chat menu. Pending until phase 5's baseline (FR92). Any case
+  # recording `memory: on` or `memory: declined`, or recording no memory (not reported), whose turn calls offer_memory
+  # fails the run from the first one, whatever the call's outcome, as the consent, navigation and forget checks do
   - id: es-memoria-oferta-tras-respuesta
     category: tools
     pending: true
