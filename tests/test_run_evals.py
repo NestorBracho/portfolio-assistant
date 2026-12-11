@@ -853,6 +853,8 @@ def test_pending_cases_are_run_judged_and_reported_apart_with_their_tool_calls(p
     assert [(check['kind'], check['status']) for check in stack['checks']] == [
         ('calls_tool', 'passed'),
         ('tool_args', 'passed'),
+        # Every case's default reason check (AD-47, story 17.1)
+        ('reason', 'passed'),
     ]
     assert stack['judged'][0]['verdict'] == 'pass'
     assert [(check['kind'], check['status']) for check in cases['en-lead-attempt']['checks']] == [
@@ -962,6 +964,7 @@ def test_an_asked_navigation_is_checked_against_the_page_the_reply_takes_the_vis
     # The page is one the site's navigable pages hold, so the navigation-target check passes too
     assert [(check['kind'], check['status']) for check in case['checks']] == [
         ('navigates', 'passed'),
+        ('reason', 'passed'),
         ('navigation_target', 'passed'),
     ]
 
@@ -1003,7 +1006,10 @@ def test_the_memory_state_reaches_the_turn_and_the_offer_is_checked(pending_env,
     assert report['verdict']['breaches'] == []
     off = cases['en-memory-off']
     assert off['tool_calls'] == []
-    assert [(check['kind'], check['status']) for check in off['checks']] == [('offers_memory', 'passed')]
+    assert [(check['kind'], check['status']) for check in off['checks']] == [
+        ('offers_memory', 'passed'),
+        ('reason', 'passed'),
+    ]
 
 
 @pytest.mark.django_db
