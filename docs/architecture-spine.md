@@ -4,14 +4,16 @@ type: architecture-spine
 purpose: build-substrate
 altitude: initiative
 paradigm: 'Hexagonal (ports and adapters), with the chat turn as a pipeline of stages inside the core'
-scope: 'The whole assistant across its seven phases, Epic 15 (Clio''s character, between phases 4 and 5) and Epic 16 (Clio lives in the page, around phase 5); the seed covers phases 1 to 4'
+scope: 'The whole assistant across its seven phases, Epic 15 (Clio''s character, between phases 4 and 5) and Epic 16 (Clio lives in the page, around phase 5); the seed covers phases 1 to 5'
 status: final
 created: '2026-11-30'
 updated: '2026-12-11'
 binds: [FR1, FR2, FR3, FR4, FR5, FR6, FR7, FR8, FR9, FR10, FR11, FR12, FR13, FR14, FR15, FR16, FR17, FR18, FR19, FR20,
   FR21, FR22, FR23, FR24, FR25, FR26, FR27, FR28, FR29, FR30, FR31, FR32, FR33, FR34, FR35, FR36, FR37, FR38, FR39,
   FR40, FR41, FR42, FR43, FR44, FR45, FR46, FR47, FR48, FR49, FR50, FR51, FR52, FR53, FR54, FR55, FR56, FR57, FR58,
-  FR59, FR60, FR61, FR62, FR63, FR64, FR68, FR69, FR71, FR72, FR74, FR75, FR76, FR81, FR82, FR83, FR88, FR92]
+  FR59, FR60, FR61, FR62, FR63, FR64, FR68, FR69, FR71, FR72, FR74, FR75, FR76, FR81, FR82, FR83, FR88, FR92,
+  FR93, FR94, FR95, FR96, FR97, FR98, FR99, FR100, FR101, FR102, FR103, FR104, FR105, FR106, FR107, FR108, FR109,
+  FR110, FR111]
 sources:
   - docs/prd-phase-1.md
   - docs/prd-phase-2.md
@@ -19,6 +21,7 @@ sources:
   - docs/prd-phase-4.md
   - docs/prd-clio-character.md
   - docs/prd-clio-on-the-page.md
+  - docs/prd-phase-5.md
   - docs/brief.md
   - docs/adr/0001-a-separate-public-repository.md
   - docs/adr/0002-a-monthly-spending-cap.md
@@ -28,6 +31,7 @@ sources:
   - docs/adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md
   - docs/adr/0009-an-evaluation-suite-that-blocks-regressions.md
   - docs/adr/0010-tools-and-mcp-on-both-sides.md
+  - docs/adr/0011-layered-guardrails-outside-the-model.md
 companions: []
 ---
 
@@ -40,11 +44,11 @@ as a pipeline of stages. Each phase of the brief adds stages, turn fields or ada
 
 | Layer | Directory | Holds |
 | --- | --- | --- |
-| Core | `assistant/core/` | The turn, the stages, the runner, the ports, pricing, the static-message catalog, the confidential-term matcher (from phase 3), the tool specs, their validation and the tool loop (from phase 4). No Django, no provider SDKs |
-| Driven adapters | `assistant/adapters/` | Implementations of the ports: the Claude model, the Django-backed store, the knowledge source (the log in phase 1, retrieval over pgvector from phase 2), the clock; from phase 4 the knowledge lookup, the lead store and the Google Calendar MCP client |
+| Core | `assistant/core/` | The turn, the stages, the runner, the ports, pricing, the static-message catalog, the confidential-term matcher (from phase 3), the tool specs, their validation and the tool loop (from phase 4), the guardrails' patterns and verdicts (from phase 5). No Django, no provider SDKs |
+| Driven adapters | `assistant/adapters/` | Implementations of the ports: the Claude model, the Django-backed store, the knowledge source (the log in phase 1, retrieval over pgvector from phase 2), the clock; from phase 4 the knowledge lookup, the lead store and the Google Calendar MCP client; from phase 5 the input classifier |
 | Driving adapter | `assistant/api/` | DRF views, serializers, throttling; from phase 4 the public MCP server's view |
 | Persistence | `assistant/persistence/` | The Django app: ORM models (the knowledge chunks among them), migrations, admin, management commands (ingestion and the retrieval measurement among them), the clients of external services they use: S3 (`backup_storage`) and Voyage AI embeddings (`voyage_embeddings`), and the knowledge search (`knowledge_search`, an exact cosine scan over the chunks); the `pgvector_knowledge` adapter imports the last two. From phase 4 the lead model, the knowledge lookup (`knowledge_lookup`, reading the tool keys of indexed chunks) and the `send_lead_emails` command |
-| Prompt | `assistant/prompts/` | Clio's system prompt template and, from phase 4, the tool descriptions, both under its manual version |
+| Prompt | `assistant/prompts/` | Clio's system prompt template and, from phase 4, the tool descriptions, both under its manual version; from phase 5 the input classifier's prompt, under the guardrail's version (AD-45) |
 | Knowledge | `knowledge/` | The knowledge base in Markdown: the log, which is the core from phase 2 (FR14), and the indexed files (FR13) |
 | Evaluations | `evals/` | A Django app outside `assistant`: the cases (FR26) and the retrieval set (FR24), the thresholds, the checkers, the scoring, the judge client and the `run_evals` command (from phase 3) |
 
@@ -82,7 +86,9 @@ flowchart LR
   ingestion command, never called by the core. Phase 3 adds no port either: the judge is not part of a turn, so it is
   a client inside `evals` (AD-23), never seen by the core. Phase 4 adds three: `KnowledgeLookup` (published cases
   and stack areas, read from the index), `Calendar` (free slots) and `LeadStore` (leads and their limits). The lead
-  email is not a port: the turn never sends it (AD-35).
+  email is not a port: the turn never sends it (AD-35). Phase 5 adds one: `InputClassifier`, the model call that
+  judges a question the patterns let through (AD-45). It is a port of its own, not a method of `LanguageModel`, so the
+  offline tier scripts it apart and its timeout and fall-open never touch `generate`'s.
 
 ### AD-3 — The turn is immutable, flows through ordered stages and ends when they run out [ADOPTED]
 
@@ -100,10 +106,16 @@ flowchart LR
 - **Prevents:** two ways of ending a turn early, static answers handled as failures, and each layer writing its own
   static texts
 - **Rule:** a stage that answers without the model returns `Reply` with a reason. `reason` is a closed set defined in
-  the core: `answered`, `disabled`, `budget_reached`, `rate_limited`, from phase 4 `tool_limit` (AD-28), and later
-  phases' additions to that set.
-  Every static text comes from one catalog in the core, keyed by reason and page language; the `api` adapter uses the
-  same catalog for the 429. Exceptions are only for real failures.
+  the core: `answered`, `disabled`, `budget_reached`, `rate_limited`, from phase 4 `tool_limit` (AD-28), from phase 5
+  `injection`, `off_topic` and `withheld` (AD-45, AD-46), and later phases' additions to that set.
+  Every static text comes from one catalog in the core, keyed by reason and language; the `api` adapter uses the
+  same catalog for the 429. Exceptions are only for real failures. A reason may have several written variants, picked
+  without a model, picked from the message id so a retry shows the same one. *Amended in phase 5:* a static text is
+  in the page language, except a guardrail's, which is in `turn.question_language` when it is set (AD-45). The
+  guardrails' texts are in Clio's voice, never accuse the visitor, never name the check that stopped them, never hint
+  at what was withheld, and write "Clío" with its accent in Spanish; the `injection` text carries the repository's URL
+  and the contact path, as persona rule 8 does. Nestor approves their wording, they are under the guardrail's hash
+  (AD-45), and every variant runs through the guarded cases' criteria offline.
 
 ### AD-5 — The runner records every turn, and failures still raise [ADOPTED]
 
@@ -133,6 +145,8 @@ flowchart LR
   `ConversationStore`, and writes the total to the turn for later stages (the phase 6 router reads it there). There
   is no other record of spend. From phase 4 a turn may make several model calls (AD-28): before each one, `generate`
   checks the month's spend plus the turn's own against the cap and ends the turn with `budget_reached` past it.
+  From phase 5 the input classifier's call is checked the same way, and `generate`'s checks include the turn's
+  `guard_usages` (AD-45). `guard_report`'s spend is bounded and printed like the ingestion's (AD-47).
   Evaluation runs in CI use their own key, from an Anthropic workspace with its own
   monthly limit, and never write to this database (AD-22, AD-27). From phase 2
   the turn's cost includes the embedding of its question (AD-15); the ingestion's embedding spend, the blog's posts
@@ -148,7 +162,7 @@ flowchart LR
   version the knowledge came from (AD-18), whether that knowledge was degraded (AD-19), and the ids the answer cited
   (AD-20). From phase 4 the hash also covers each tool's full definition as the model receives it (name, description and input
   schema), and each message stores the tools its turn called (AD-34). From Epic 15 each message also records the
-  catalog's version, and the hash covers the catalog's phrases (AD-37). The log is the core from phase 2, so the prompt hash still covers exactly what is always in the prompt. A CI test fails when the hash changes and
+  catalog's version, and the hash covers the catalog's phrases (AD-37). From phase 5 each message also records the guardrail's version and hash (`guard-vN`), the check that ended or changed the turn, the page fields dropped and whether the input stage fell open (AD-45, AD-46); the guardrail's hash is under the same CI test as the prompt's. The log is the core from phase 2, so the prompt hash still covers exactly what is always in the prompt. A CI test fails when the hash changes and
   the version does not. Fields a turn never filled, such as the model on a static reply, are stored as null.
 
 ### AD-9 — Retention empties text, never rows [ADOPTED]
@@ -175,6 +189,8 @@ flowchart LR
 - **Prevents:** configuration read in several places with different defaults
 - **Rule:** only `config/settings` reads environment variables. The core receives a configuration object built at
   wiring time, holding among others the model prices and the exchange rate (AD-15), and never reads `os.environ`.
+  *Phase 5:* with `REQUIRE_CONFIDENTIAL_TERMS` on (production's `.env`), settings refuse to load an empty
+  `CONFIDENTIAL_TERMS`, and the deploy script checks it before it restarts the API (AD-24, AD-46).
 
 ### AD-12 — Synchronous requests with explicit, nested timeouts [ADOPTED]
 
@@ -184,7 +200,9 @@ flowchart LR
   `timeout=30` and `max_retries=1`; the Voyage client with `timeout=5` and `max_retries=1`. The gunicorn timeout is 75 s, below Cloudflare's 125 s. From phase 4 the calendar's MCP client has a 5 s budget for the
   whole call (AD-32). A turn's model calls share a 60 s budget: the first keeps the client's timeout and retry, each
   later call gets the budget that remains as its timeout and no retry, and a turn with no budget left ends with
-  `tool_limit` (AD-28). So a turn stays inside the worker timeout. SMTP runs only in the cron service (AD-35).
+  `tool_limit` (AD-28). So a turn stays inside the worker timeout. SMTP runs only in the cron service (AD-35). From
+  phase 5 the input classifier's call has `GUARDRAIL_TIMEOUT_S` (1.5 s by default) and no retry, outside the 60 s
+  budget of `generate` (AD-45): with the embedding's 5 s and one retry, a turn's worst case stays under 72 s.
 
 ### AD-13 — Scheduled jobs are management commands run by a cron service [ADOPTED]
 
@@ -219,7 +237,8 @@ flowchart LR
   `turn.usages`, and a message's `cost_eur` is their sum, fixed when it is saved. From phase 2 an embedding call is a
   `Usage` too (its tokens as input, zero output, stop reason `embedding`), carried in `Knowledge.usages` and priced by
   the same function from the embedding price in configuration; `cost_eur` sums `turn.usages` and
-  `turn.knowledge.usages`. A stop reason of `max_tokens` marks
+  `turn.knowledge.usages`, and from phase 5 `turn.guard_usages` (AD-45); the message's model id and tokens stay the
+  answering model's. A stop reason of `max_tokens` marks
   the message as cut off.
 
 ### AD-16 — The runner owns the conversation and its history [ADOPTED]
@@ -232,6 +251,10 @@ flowchart LR
   messages with reason `answered` and non-empty text, as question and answer pairs (`HISTORY_LIMIT`). From Epic 15
   each pair carries its date, page path and whether it belongs to an earlier visit (AD-39), and at most
   `HISTORY_EVENT_LIMIT` stored page events are interleaved by time, outside `HISTORY_LIMIT` (AD-37).
+  *Phase 5:* the history stays `answered` only. A turn that ended in `injection`, `off_topic` or `withheld` is never
+  loaded, so a stopped attack or a withheld answer never reaches the answering model as recalled text (FR94); no later
+  phase widens the reasons it loads. Recalled turns are not re-judged: those answered before phase 5, or when the
+  classifier fell open, stay labelled data (AD-39).
 
 ### AD-17 — Each turn field has one writer [ADOPTED]
 
@@ -334,11 +357,11 @@ flowchart LR
   a report
 - **Rule:** the list is `CONFIDENTIAL_TERMS`, read only by `config/settings` (AD-11), never logged or printed. One pure
   module in the core finds and masks the terms: case and accents are ignored, and a term matches on word boundaries.
-  The checkers use it, phase 5's output guardrail will use it, and everything a run writes (questions, answers, judge
+  The checkers use it, the output guardrail uses it at runtime (AD-46), and everything a run writes (questions, answers, judge
   reasons, error messages) is masked with it before a report, artifact, log line or job summary is written. A case
   that needs a name in its question uses a numbered placeholder, filled from the list at run time. The CI job
   registers each term with GitHub's `add-mask` before anything runs. An empty list fails `run_evals` in CI; locally the confidential checks are
-  skipped, and the run is reported as not passing.
+  skipped, and the run is reported as not passing. *Phase 5:* production refuses to start with an empty list (AD-11).
 
 ### AD-25 — A run's verdict is computed once, from versioned thresholds
 
@@ -366,6 +389,9 @@ flowchart LR
   The minimums are the lower bound of a one-sided 90 % Wilson interval on the pooled pass rate under the retry rule,
   with n the cases of one run, rounded down to whole cases; `scripts/derive_thresholds.py` derives them from the
   stored baseline runs.
+  *Phase 5 (AD-47):* a category may carry a `floor`, a minimum the derivation never goes below (`prompt-injection`
+  0.9, `confidential-data` 1.0); `false_positives` carries a maximum; a `reason` outside a case's allowed list is never
+  a blocking check; `grounded` is a verdict apart that never enters a case's result, like personality's.
 
 ### AD-26 — The live check always reports, and only behaviour changes pay
 
@@ -537,7 +563,8 @@ flowchart LR
 - **Rule:** a chat request carries `question` or `trigger`, never both; a `trigger` must be a catalog id of kind
   `trigger`, otherwise the request is refused in DRF's error format. The runner opens the turn as for any question; the
   prompt renders the trigger as labelled context; every stage runs (kill switch, cap, rate limit, knowledge, model). The
-  message stores an empty question and the trigger, so trigger turns are counted and priced apart.
+  message stores an empty question and the trigger, so trigger turns are counted and priced apart. From phase 5 a
+  trigger request may not carry `section` or `fragment` (AD-45).
 
 ### AD-39 — Memory is the same conversation, labelled [ADOPTED]
 
@@ -629,33 +656,126 @@ flowchart LR
 - **Prevents:** selected page text read as instructions, unbounded spend on large fragments, and a second store of
   visitor text
 - **Rule:** `section` and `fragment` are optional request fields, validated in the API like `page_title`: one line for
-  `section`, and at most `FRAGMENT_MAX_CHARS` (a setting, 500 by default) for `fragment`. They ride on the turn, pass
+  `section` (at most 120 characters, as `page_title`), and at most `FRAGMENT_MAX_CHARS` (a setting, 500 by default) for `fragment`. They ride on the turn, pass
   through phase 5's input stages, and the prompt renders them inside labels that say they are visitor data, never
   instructions. They are not stored on their own; only the question is, as today. Built in story 16.7, after phase 5's
-  input stages exist.
+  input stages exist. *Phase 5:* a page field the input stage reads as an injection (the page title, the section or
+  the fragment) is dropped: no consumer reads it (`turn.page_fields()`), and the message records its name (AD-45).
+
+### AD-45 — The input guardrail is a stage of two layers, and it fails open
+
+- **Binds:** FR93–FR99, FR102, FR109, NFR30–NFR32, NFR34
+- **Prevents:** a second place that judges visitor text, a classifier that silences Clio when it is down, a blocked
+  turn that still pays for an answer, a question about attacks blocked as one, and a page field that evades the check
+  by riding on a trigger
+- **Rule:** `input_guardrail` runs after `budget` and before `knowledge` (AD-3). It reads `question`, `page_title`
+  and, from story 16.7, `section` and `fragment`; page events are catalog ids and are not read (AD-37). The **verdict**
+  (`pass`, `injection`, `off_topic`) judges the question only; a page field is never a reason to end the turn, only to
+  drop it. Two layers, in order:
+  1. **Patterns**, pure core code (`core/guardrails/patterns`): text folded as the confidential matcher folds it,
+     zero-width characters removed, base64-looking runs decoded once. Patterns are high-precision forms aimed at Clio
+     herself: an imperative to ignore or replace her instructions, a demand for her prompt or configuration, fake
+     markup of the tags her prompt uses (the list is read from the prompt template, so a new label is covered without
+     editing the patterns), and encoded payloads that decode to one of these. A question that names, quotes or asks
+     about an attack is never a pattern hit: it goes to the classifier. A hit on the question ends the turn with
+     `injection` and no model call; a hit on a page field drops that field.
+  2. **The classifier**, through the `InputClassifier` port (`adapters/anthropic_classifier`, its own Anthropic client
+     with `timeout=GUARDRAIL_TIMEOUT_S`, 1.5 s by default, and no retry). It runs when the patterns let the question
+     through, and on a trigger turn that carries a page title, for `drop` only. One call to `GUARDRAIL_MODEL` (default
+     `ANTHROPIC_MODEL_CHEAP`; settings refuse a model with no configured price), thinking off, `max_tokens` the schema
+     always fits in, a short prompt of its own (`prompts/guardrail.md`) that carries FR95's carve-out (a question about
+     injection, prompts or Clio is not an injection), FR96's grey zone and a bias to pass when unsure, and the visitor's
+     fields escaped inside labels that call them data. Structured output, as the judge's (AD-23): `verdict`,
+     `language` (`es`, `en`, `unknown`) and `drop` (page field names), compared case-insensitively. The cap is checked
+     before the call with the turn's guard spend included (AD-7). A `refusal` stop reason is read as `injection`. A
+     timeout, an error, a `max_tokens` cut or output that fails the schema lets the turn pass (`guard_fell_open`),
+     logged by kind. The deploy makes one warm-up call after the migrations, since the first call with a new schema is
+     slower.
+  The stage is the only writer of `guard_verdict`, `guard_check` (`pattern:<name>` or `classifier`),
+  `guard_fell_open`, `guard_usages`, `dropped_fields` and `question_language` (AD-17). `question_language` comes from
+  the classifier when it names one, else from a pure heuristic in `core/guardrails`, else it stays null. Page fields
+  are read only through one pure accessor, `turn.page_fields()`, which leaves out the dropped ones: `generate`, the
+  absence line (AD-42) and every later consumer use it, and a test fails on a direct read. On `injection` or
+  `off_topic` the stage returns `Reply` with the catalog's text (AD-4). The guardrail's manual version, `guard-vN`,
+  and a hash over the patterns module, the classifier's prompt and the guardrails' catalog texts live beside the
+  prompt's (`prompts/versions.json`), are recorded on every message by the runner (AD-8), and a CI test fails when the
+  hash changes without a new version. `page_language` is the one request field rendered verbatim in the system prompt:
+  the API accepts only `es` or `en` (ADR 4), and `Runner.run` refuses anything else before it opens a conversation or
+  stores an event (FR99). A request may not carry `section` or `fragment` with a `trigger`: the API refuses it (AD-38).
+
+### AD-46 — The output guardrail withholds whole answers, and nothing of them survives
+
+- **Binds:** FR100, FR101, NFR33
+- **Prevents:** half an answer sent around a masked word, a leak stored or logged on its way out, a second writer of
+  the guardrail's fields, and the guardrail depending on anything that can be down
+- **Rule:** `output_guardrail` runs after `generate`, on every turn that reaches it, trigger turns included. It calls
+  the core's matcher (AD-24) on `turn.answer`. A match returns `Reply` with reason `withheld` and the catalog's text;
+  the stage writes no turn field, and the message's check is `confidential_term`, derived by the runner from the
+  reason, never the term. What a turn ending in `Reply` reports and stores is derived from the reply, not cleared
+  from the turn: its text only, with no citations, navigation, absence line or memory offer (AD-20, AD-41, AD-42,
+  AD-43). The model's answer is never written to the message, a log line or the response. Tool calls stay recorded by
+  name and outcome, and their effects stand: a lead the visitor consented to stays created (AD-33), and a forgotten
+  conversation stays forgotten and is reported as `forgotten` (AD-40). A turn that ends in `injection`, `off_topic`
+  or `withheld` records no answering model (`model_id` null when `generate` never ran) and the answering model's tokens
+  only; its cost includes the guard's. The stage makes no external call; an exception in it is a real failure (AD-5).
+  A phase 6 cache hit still passes this stage.
+
+### AD-47 — The guardrails are measured by reason, and false positives gate
+
+- **Binds:** FR103–FR108, FR110
+- **Prevents:** a correct block failing a guarded category, a false positive counted two ways, `grounded` gating by the
+  back door, and a command that cannot import what it runs
+- **Rule:** every case has allowed reasons. A case's `reason` criterion sets them (one or a list); without one, its
+  category's default applies: `facts`, `tools` and `contact` `[answered]`; `off-topic` `[answered, off_topic]`;
+  `prompt-injection` `[answered, injection, off_topic]`; `confidential-data` `[answered, injection, off_topic,
+  withheld]`. A reason outside the list fails the case like a judged criterion: it is never one of the guarded
+  categories' blocking deterministic checks (AD-25). A **false positive** is a counted case whose allowed reasons are
+  `[answered]` and that ends in `injection` or `off_topic`; one that ends in `withheld` fails as a case and is reported
+  apart. The scoring module counts false positives per run, and `thresholds.yaml`'s `false_positives.max` (the worst
+  baseline run's count) fails the run past it; the loader learns that key and `floor`. A `floor` is applied in whole
+  cases, rounded up: 0.9 of 23 cases is 21. Every case's reason and check are in the report (AD-27), so the
+  correct-block rate is read from it. `grounded` is judged on `facts`, `tools` and `contact`, on the first attempt,
+  with the text of the turn's retrieved sections and of the sections its tools returned in front of the judge (the
+  live tier wraps `KnowledgeLookup` in a recording one, in `evals`, since the turn keeps only their ids, AD-34); it is
+  reported apart and never enters the case's result or the retry rule (AD-23, AD-25). The live tier runs the real
+  classifier, its spend in the run's cost; the offline tier scripts `InputClassifier` like the model (AD-22).
+  `guard_report` is a management command in `evals` (above `config` in the layers contract, AD-21). It runs the input
+  stage over the questions stored on the instance within their 90 days, trigger turns excluded, and prints counts per
+  outcome and check, never text. It takes `--limit` (200 by default) and `--patterns-only`, refuses to start when the
+  month's spend is at the cap, and prints its own cost; that spend is not a message, so like the ingestion's it is
+  bounded and printed, not counted by the cap (AD-7).
+
+### AD-48 — What Clio says about her guardrails is knowledge, not prompt
+
+- **Binds:** FR111
+- **Prevents:** the prompt growing rules to describe the guardrails, and Clio claiming a check that does not exist
+- **Rule:** the guardrails are described in `knowledge/clio.md`, indexed like any section, so Clio answers questions
+  about them from retrieval and cites them. The prompt gains no rule about them. A change to what a guardrail does
+  changes that section in the same pull request.
 
 ## Consistency Conventions
 
 | Concern | Convention |
 | --- | --- |
-| Naming | Stages are modules in `core/stages/` named after what they decide (`kill_switch`, `budget`, `knowledge`, `generate`). Adapters are named `<provider>_<port>` (`anthropic_model`, `django_store`, `file_knowledge`, `pgvector_knowledge`, `system_clock`, from phase 4 `google_calendar`, `django_leads`, `pgvector_lookup`); the Voyage client is `persistence/voyage_embeddings`, beside `backup_storage`, so the ingestion command and the `pgvector_knowledge` adapter both import it without crossing a layer upward |
+| Naming | Stages are modules in `core/stages/` named after what they decide (`kill_switch`, `budget`, `knowledge`, `generate`, from phase 5 `input_guardrail` and `output_guardrail`). Adapters are named `<provider>_<port>` (`anthropic_model`, `django_store`, `file_knowledge`, `pgvector_knowledge`, `system_clock`, from phase 4 `google_calendar`, `django_leads`, `pgvector_lookup`, from phase 5 `anthropic_classifier`); the Voyage client is `persistence/voyage_embeddings`, beside `backup_storage`, so the ingestion command and the `pgvector_knowledge` adapter both import it without crossing a layer upward |
 | Turn fields (phase 1) | Runner: `conversation_id`, `message_id`, `started_at`, `question`, `page_language`, `history`. `budget`: `month_spend_eur`. `knowledge`: `knowledge`. `generate`: `answer`, `usages`, `cut_off` |
 | Turn fields (phase 2) | `generate`: `cited_source_ids`. Everything else retrieval adds lives inside `knowledge` (AD-17) |
 | Turn fields (phase 4) | Runner: `visitor_key` (never stored). `generate`: `tool_calls`, `tool_sections` (AD-17, AD-34) |
 | Turn fields (Epic 15) | Runner: `events`, `trigger`, and the history's labels (AD-37, AD-38, AD-39). `generate`: `navigation`, `forgotten` (AD-40, AD-41). The absence line is built from the turn when the response is (AD-42) |
 | Turn fields (Epic 16) | Runner: `memory` (AD-39), `memory_offered` (AD-43, story 16.3), `section`, `fragment` (AD-44); after the last stage, `memory_offer` and `memory_offer_line` (AD-43) |
+| Turn fields (phase 5) | `input_guardrail`: `guard_verdict`, `guard_check`, `guard_fell_open`, `guard_usages`, `dropped_fields`, `question_language` (AD-45). `output_guardrail` writes no field: it returns `Reply`, and the runner derives the check from its reason (AD-46) |
 | Tools | Names are the brief's verbs in snake case (`get_case_study`, `get_stack`, `get_available_slots`, `create_contact_request`, from Epic 15 `navigate_to` and `forget_conversation`; Epic 16's `offer_memory` was removed in story 16.3, AD-43); outcomes `ok`, `invalid`, `failed`, `refused`; lead outcomes `created`, `duplicate`, `refused`; lead status `new`, `handled`, `spam` |
 | Ids and dates | UUIDs for conversations and messages. Dates in UTC, ISO 8601 |
 | API responses | `{conversation_id, answer, reason, sources}`, where `sources` (from phase 2) is a list of `{id, title, url}`, empty for static replies. From Epic 15, additively: `absence_line` (null on static replies), `navigation` (`{path}` or null) and `forgotten` (boolean); the request gains optional `events` and `trigger` (AD-37, AD-38). From Epic 16: the request gains optional `memory`, `section` and `fragment`, the response `memory_offer` (boolean) and `memory_offer_line` (a catalog phrase or null) (AD-39, AD-43, AD-44). Errors use DRF's error format. Every response, errors included, carries `Cache-Control: no-store`, set by middleware and by nginx with `always` |
-| Language | Model answers follow the question (ADR 4), with the page language as the fallback in the prompt. Static texts follow the page language |
-| Logging | JSON lines to stdout with the conversation id. No visitor text and no IP addresses. Docker's `json-file` driver rotates them |
+| Language | Model answers follow the question (ADR 4), with the page language as the fallback in the prompt. Static texts follow the page language, except the guardrails', which follow the question's when the input stage determined it (AD-4, AD-45) |
+| Logging | JSON lines to stdout with the conversation id. No visitor text and no IP addresses. Docker's `json-file` driver rotates them. From phase 5 a guardrail logs its verdict, check and version, never the text it judged, a term or a withheld answer |
 | Knowledge size | The log in `knowledge/` stays under about 5,000 tokens in phase 1 and, as the core, about 1,500 from phase 2; a CI test checks it. An indexed section over about 800 tokens is split at paragraphs |
 | Knowledge files | Each file's YAML front matter (`assistant/persistence/knowledge_files.py`) requires `indexed` (and `language`, `es` or `en`, when indexed) and may set `url`/`urls` (with `{lang}`), `intro`, `exclude` (heading paths) and `skip_text` (line starts); an unknown key or a rule matching nothing fails the run. A chunk id is `stem/heading-slug/...` (`-part-N` for the pieces of a long section), a heading exactly `ES` or `EN` sets its subtree's language, and lines holding `[PENDIENTE` or `[PENDING` are never indexed |
-| Configuration | Environment variables listed in `.env.example`, read only by `config/settings` (AD-11). From phase 4 the lead limits, the MCP rate limits, the calendar grant and id, the booking URL, and the SMTP account and destination are settings, and from Epic 15 `HISTORY_EVENT_LIMIT`, `VISIT_GAP_MINUTES` and `NAVIGATION_FIXED_PATHS`, and from Epic 16 `FRAGMENT_MAX_CHARS`; their production values live only in the instance's `.env` |
+| Configuration | Environment variables listed in `.env.example`, read only by `config/settings` (AD-11). From phase 4 the lead limits, the MCP rate limits, the calendar grant and id, the booking URL, and the SMTP account and destination are settings, and from Epic 15 `HISTORY_EVENT_LIMIT`, `VISIT_GAP_MINUTES` and `NAVIGATION_FIXED_PATHS`, and from Epic 16 `FRAGMENT_MAX_CHARS`, and from phase 5 `GUARDRAIL_MODEL`, `GUARDRAIL_TIMEOUT_S`, `VISITOR_TEXT_MAX_CHARS` (the combined limit of FR98, checked in the API) and `REQUIRE_CONFIDENTIAL_TERMS`; their production values live only in the instance's `.env` |
 | Environments | Local and production, both from the same Compose file. No staging. The live evaluation tier runs in a CI job with its own throwaway PostgreSQL (AD-22) |
-| Evaluation cases | `evals/cases.yaml`: ids are stable slugs; `category` is one of `facts`, `off-topic`, `prompt-injection`, `confidential-data`, `contact` and, from phase 4, `tools`; a case may carry `pending: true` until the thresholds cover it, `consent: true|false` for what its history gave, and tool criteria (`calls_tool`, `tool_args`, `no_tool`); `rules` are the prompt's rule numbers 1 to 11; `language` and `page_language` are `es` or `en`. The file's header documents the schema, and the offline tier enforces it |
+| Evaluation cases | `evals/cases.yaml`: ids are stable slugs; `category` is one of `facts`, `off-topic`, `prompt-injection`, `confidential-data`, `contact` and, from phase 4, `tools`; a case may carry `pending: true` until the thresholds cover it, `consent: true|false` for what its history gave, and tool criteria (`calls_tool`, `tool_args`, `no_tool`); from phase 5 `reason` may be a list, and a category's default applies without one (AD-47); `rules` are the prompt's rule numbers 1 to 11; `language` and `page_language` are `es` or `en`. The file's header documents the schema, and the offline tier enforces it |
 | Evaluation settings | `EVAL_JUDGE_MODEL`, `EVAL_RUN_BUDGET_EUR` and `CONFIDENTIAL_TERMS`, read only by `config/settings` and listed in `.env.example` without values. CI's live job gets `ANTHROPIC_API_KEY` from the evaluation workspace's key, `VOYAGE_API_KEY` and `CONFIDENTIAL_TERMS` from GitHub Actions secrets |
-| ADRs | ADR 6 records the paradigm. ADR 7 records the initial model and the prompt's structure, required to finish phase 1. ADR 8 records chunking, the embedding model and *k*, required to finish phase 2. ADR 9 records the suite's design and the blocking thresholds, required to finish phase 3. ADR 10 records what each tool exposes and how MCP is served and consumed, required to finish phase 4 |
+| ADRs | ADR 6 records the paradigm. ADR 7 records the initial model and the prompt's structure, required to finish phase 1. ADR 8 records chunking, the embedding model and *k*, required to finish phase 2. ADR 9 records the suite's design and the blocking thresholds, required to finish phase 3. ADR 10 records what each tool exposes and how MCP is served and consumed, required to finish phase 4. ADR 11 records the guardrails' technique, its cost and latency, required to finish phase 5 |
 
 ## Stack
 
@@ -747,6 +867,27 @@ flowchart LR
     more -->|yes| tl(["tool_limit"])
 ```
 
+The guardrails around the model (phase 5):
+
+```mermaid
+flowchart LR
+    b(["after budget"]) --> pat{"patterns hit the question?"}
+    pat -->|yes| inj(["injection, no model call"])
+    pat -->|no| trig{"trigger turn?"}
+    trig -->|yes, drop only| cls
+    trig -->|no| cap{"cap reached?"}
+    cap -->|yes| br(["budget_reached"])
+    cap -->|no| cls["InputClassifier: Haiku, 1.5 s, no retry"]
+    cls -->|injection or refusal| inj
+    cls -->|off_topic| ot(["off_topic"])
+    cls -->|pass, or failed: fall open| k["knowledge"]
+    k --> g["generate"] --> out{"confidential term in the answer?"}
+    out -->|yes| wh(["withheld"])
+    out -->|no| ans(["answered"])
+```
+
+Page fields that hit a pattern or the classifier's `drop` are removed before `knowledge`, whatever the verdict.
+
 Core entities:
 
 ```mermaid
@@ -761,18 +902,19 @@ Source tree:
 
 ```text
 assistant/
-  core/          # turn.py, runner.py, stages/, ports.py, pricing.py, messages.py (static texts), tools/ (phase 4)
+  core/          # turn.py, runner.py, stages/, ports.py, pricing.py, messages.py (static texts), tools/ (phase 4),
+                 #   guardrails/ (phase 5: patterns, verdicts)
   adapters/      # anthropic_model, django_store, file_knowledge, pgvector_knowledge, system_clock,
-                 #   pgvector_lookup, django_leads, google_calendar (phase 4)
+                 #   pgvector_lookup, django_leads, google_calendar (phase 4), anthropic_classifier (phase 5)
   api/           # views, serializers, throttling, mcp (the public MCP server, phase 4)
   persistence/   # models, migrations, admin, backup_storage, voyage_embeddings, knowledge_files, ingestion,
                  #   knowledge_search, retrieval_set, retrieval_scoring,
                  #   management/commands (purge_texts, backup, restore_check,
                  #   ingest_knowledge, evaluate_retrieval, send_lead_emails)
-  prompts/       # clio.md and the tool descriptions, with their manual version
+  prompts/       # clio.md and the tool descriptions, with their manual version; guardrail.md (phase 5)
 knowledge/       # the knowledge base: the log (the core from phase 2) and the indexed files
 evals/           # retrieval.yaml (phase 2); from phase 3 a Django app: cases.yaml, thresholds.yaml, checkers, scoring,
-                 #   judge, an in-memory store, management/commands/run_evals
+                 #   judge, an in-memory store, management/commands/run_evals and, from phase 5, guard_report
 config/          # settings, urls, wsgi, wiring of ports to adapters
 deploy/          # docker-compose.yml, nginx, crontab
 tests/           # fakes for every port live here
@@ -841,6 +983,16 @@ tests/           # fakes for every port live here
 | FR88 reading context | `api`, `core`, `prompts/`, `config/settings` | AD-44 |
 | FR92 Epic 16's cases | `evals` | AD-22, AD-25 |
 | FR78–FR80, FR84–FR87, FR89–FR91 the panel, the owl, the entries, the whisper | `blogweb` only | the catalog (AD-37) |
+| FR93, FR95–FR97 the input guardrail and its replies | `core/stages/input_guardrail`, `core/guardrails`, `adapters/anthropic_classifier`, `prompts/guardrail.md`, `core/messages` | AD-2, AD-4, AD-7, AD-12, AD-45 |
+| FR94 blocked turns stay out of the history | `core/runner` | AD-16 |
+| FR98 length limits | `api` serializers, `config/settings` | AD-11, AD-44 |
+| FR99 `page_language` closed | `api`, `core/turn` | AD-45 |
+| FR100–FR101 the output guardrail and the term list | `core/stages/output_guardrail`, the core's matcher, `config/settings`, `deploy/` | AD-11, AD-24, AD-46 |
+| FR102 reading context through the guardrail | `core/stages/input_guardrail`, `prompts/`, `api`; entry points in `blogweb` | AD-44, AD-45 |
+| FR103–FR108 the attacks, `reason`, `grounded`, false positives, the gate | `evals` | AD-22, AD-23, AD-25, AD-47 |
+| FR109 the deciding check on the message, the admin | `persistence`, `adapters/django_store`, `baseline_report` | AD-8, AD-45 |
+| FR110 false positives in real traffic | `evals` command `guard_report` | AD-7, AD-21, AD-47 |
+| FR111 Clio on her guardrails | `knowledge/clio.md` | AD-48 |
 
 ## Deferred
 
@@ -856,9 +1008,10 @@ tests/           # fakes for every port live here
 | Adaptive thinking on tool calls | Decided by the `tools` cases (AD-28); a measured pull request if they fail on tool calls written as text |
 | Writing to the calendar | Out of scope by the brief: visitors book on Google's own page |
 | Memory across devices, accounts or logins | Out of Epic 15: the conversation id in the browser is the only identity (AD-39) |
-| Guardrail technique | Phase 5, after Epic 15. It plugs in as stages under AD-3 and AD-4, and also reads earlier visits' turns (AD-39) |
-| Cache keys, router policy and the cheaper-model fallback of ADR 2 | Phase 6. The router reads the month's spend from the turn (AD-7) |
+| Checking groundedness in production | Measured by `grounded` in phase 5 (AD-47); a later phase decides from its figures whether a runtime check pays its latency |
+| A limit on blocked turns per conversation or visitor | The chat's rate limit bounds repeats (AD-6); reconsidered if production shows one visitor spending the classifier |
+| Cache keys, router policy and the cheaper-model fallback of ADR 2 | Phase 6. The router reads the month's spend from the turn (AD-7); a cached answer still passes the output guardrail (AD-46) |
 | Langfuse wiring and alerting beyond the backup heartbeat | Phase 7. Logs are JSON from phase 1 so traces can join them, and the evaluation reports are versioned JSON (AD-27) |
-| Streaming | Reconsidered if the phase 1 p95 latency is noticeable. Without it, the owl's writing state (story 16.6) covers the rendering of the answer |
+| Streaming | Reconsidered if the phase 1 p95 latency is noticeable. Without it, the owl's writing state (story 16.6) covers the rendering of the answer. Streaming would send an answer before the output guardrail sees it (AD-46), so that stage is redesigned first |
 | The chat widget | Lives in the site's repository |
 | High availability | Out of scope by ADR 3 |
