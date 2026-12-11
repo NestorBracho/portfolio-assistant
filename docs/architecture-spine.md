@@ -613,7 +613,9 @@ flowchart LR
     without the call, so no button, and more rules made it narrate them.
   - *Third pass (sprint change proposal of 2026-12-11, approved by Nestor; clio-v27, catalog-v7):* the tool is
     withdrawn and the server decides, as it builds `absence_line` (AD-42). Migration `0012` adds `Message.memory_offer`;
-    production held no offer before it, since every request was not reported.
+    production held no offer before it, since every request was not reported. clio-v28 bounds the answer to an ask
+    to one or two short sentences: in clio-v27's first pending run, the declined case explained memory at length and
+    named the visitor's earlier choice.
 
 ### AD-44 — Reading context is visitor data, capped and labelled [ADOPTED]
 

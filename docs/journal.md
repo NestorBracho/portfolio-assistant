@@ -756,6 +756,10 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   shrank the prompt to one rule: never offer yourself. The model keeps what only it can do: answering an ask in her
   voice. The cost is that the server cannot tell a hurried or annoyed visitor apart, so the offer is one quiet line,
   once. Source: story 16.3, third pass (sprint change proposal of 2026-12-11).
+- **A bound beats a ban list.** clio-v27 told Clio never to put the memory state into words; asked to remember a
+  visitor who had declined, she still explained how memory works, how long text is kept and that they had said no,
+  73 words where 60 were allowed. clio-v28 bounds the answer instead (one or two short sentences, nothing else about
+  memory). Source: story 16.3, third pass.
 
 ## Open questions for the post
 
