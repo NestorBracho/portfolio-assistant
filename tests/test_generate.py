@@ -27,11 +27,10 @@ def _turn(knowledge=KNOWLEDGE, history=HISTORY, usages=(), **page):
         message_id=uuid.uuid4(),
         started_at=datetime(2026, 11, 30, 12, 0, tzinfo=UTC),
         question=QUESTION,
-        page_language='es',
         history=history,
         knowledge=knowledge,
         usages=usages,
-        **page,
+        **{'page_language': 'es', **page},
     )
 
 

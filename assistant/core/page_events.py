@@ -8,7 +8,9 @@ whose time is unknown counts as earlier. The note says it is not the visitor's w
 as a question. With no events, the history and the question are returned unchanged.
 
 A trigger (AD-38) becomes a `<page_trigger>` note with the catalog's label, which the model reads in place of the
-question the visitor never typed, in this turn and in the history of later ones.
+question the visitor never typed, in this turn and in the history of later ones. The current turn's note also names
+the language to answer in, the page's: the note and the label are in English, and a conversation held in the other
+language pulled the answer into it.
 """
 
 from dataclasses import replace
@@ -32,13 +34,21 @@ def render_note(event: HistoryEvent) -> str:
     )
 
 
-def render_trigger(entry: CatalogEntry) -> str:
+# The page languages a trigger note can name, as the prompt calls them
+LANGUAGE_NAMES = {'es': 'Spanish', 'en': 'English'}
+
+
+def render_trigger(entry: CatalogEntry, page_language: str | None = None) -> str:
     """A trigger as the model reads it in place of a question (AD-38): a labelled note with the catalog's label, never
-    text the browser sent (NFR25). The same note stands for an earlier trigger turn in the history."""
+    text the browser sent (NFR25). For the current turn, `page_language` adds the language to answer in, the page's,
+    whatever language the conversation so far is in; an earlier trigger turn in the history shows without it."""
+    language = LANGUAGE_NAMES.get(page_language) if page_language else None
+    answer_in = f'Answer in {language}, the language of the page.\n' if language else ''
     return (
         f'<page_trigger id="{escape(entry.id)}">\n'
         f'{escape(entry.label)}.\n'
         'A note of what happened on the page: the visitor typed nothing.\n'
+        f'{answer_in}'
         '</page_trigger>'
     )
 

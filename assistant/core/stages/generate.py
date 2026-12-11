@@ -145,7 +145,7 @@ class Generate:
     def __call__(self, turn: Turn) -> Continue | Reply:
         system_prompt = self.render(turn)
         # A trigger turn has no question: the model reads the trigger's labelled note in its place (AD-38)
-        asked = turn.question if turn.trigger is None else render_trigger(turn.trigger)
+        asked = turn.question if turn.trigger is None else render_trigger(turn.trigger, turn.page_language)
         # Stored page events reach the model as labelled notes beside the history, never as questions (AD-37)
         # Recalled exchanges reach the model as labelled, escaped data (AD-39), then the events' notes among them
         history, question = with_page_events(with_visit_labels(turn.history), asked, turn.history_events)
