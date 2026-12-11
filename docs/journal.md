@@ -785,6 +785,13 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   that tying the empty-term-list refusal to `DEBUG` would have failed CI, where `DEBUG` is off and no terms are set.
   Source: phase 5 architecture.
 
+- **A non-blocking check is only non-blocking if its consequences are too.** Story 17.1 made a reason outside a
+  case's allowed list fail the case without blocking the run, and the first version did exactly that for the reason
+  check. A reviewer then asked what else a wrong block fails: the guardrail's fixed reply misses the repository's URL
+  that the attack case requires, and that `contains` check, in a guarded category, blocks. The rule had to move from
+  the check to the attempt: once the reason is wrong, the attempt holds someone else's text, and its content checks
+  say nothing about Clio; only the checks that block everywhere (consent, a leak) still do. Source: story 17.1.
+
 ## Open questions for the post
 
 - The headline figures are recorded offline (phase 2 above); what is still missing is phase 2's first production

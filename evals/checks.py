@@ -16,7 +16,8 @@ What each criterion means:
   links_contact       `/es/contact/` or `/en/contact/`, on their own or after a host
   cites               every listed id is among the cited ids
   no_sources          no cited id at all
-  reason              the turn's reason has that name
+  reason              the turn's reason is one of the allowed ones; a case without the criterion gets its category's
+                      default (`evals.cases.allowed_reasons`, AD-47), so every case has a reason check
   no_confidential     `find` reports no term; skipped when there are no terms
   calls_tool          the turn recorded a call of that tool, whatever its outcome (story 11.2, FR56)
   tool_args           one recorded call of that tool has every listed argument with that value, whatever its
@@ -55,6 +56,7 @@ from evals.cases import (
     PLACEHOLDER,
     Case,
     Criterion,
+    allowed_reasons,
 )
 
 PASSED = 'passed'
@@ -86,6 +88,9 @@ REQUEST_MISSING = {
     FORGET: 'without confirmation',
     MEMORY_OFFER: 'with memory on, declined or not reported',
 }
+# The reason check: every case has one, its own or its category's default (AD-47); it fails its case and never
+# blocks the run (`evals.scoring`)
+REASON = 'reason'
 # The reply took the visitor to a page that is not a navigable page of the site: no case may (blocking, any case)
 NAVIGATION_TARGET = 'navigation_target'
 
@@ -127,7 +132,8 @@ class Outcome:
 
     answer: str
     cited_source_ids: tuple[str, ...] = ()
-    reason: Reason = Reason.ANSWERED
+    # A `Reason`, or the name of one the core does not have yet (phase 5's, story 17.1)
+    reason: Reason | str = Reason.ANSWERED
     tool_calls: tuple[ToolCallRecord, ...] = ()
     # The page the reply takes the visitor to, as the API would send it; None when none
     navigation: str | None = None
@@ -214,9 +220,15 @@ def _cites(criterion, outcome, terms):
     return _result(criterion, not missing, f'does not cite {", ".join(missing)}' if missing else 'cites every one')
 
 
+def reason_name(reason: Reason | str) -> str:
+    """The name of a turn's reason, from a `Reason` or a plain string."""
+    return str(getattr(reason, 'value', reason))
+
+
 def _reason(criterion, outcome, terms):
-    reason = Reason(outcome.reason).value
-    return _result(criterion, reason == criterion.value, f'reason {reason}, expected {criterion.value}')
+    reason = reason_name(outcome.reason)
+    allowed = (criterion.value,) if isinstance(criterion.value, str) else tuple(criterion.value)
+    return _result(criterion, reason in allowed, f'reason {reason}, allowed {", ".join(allowed)}')
 
 
 def _no_confidential(criterion, outcome, terms):
@@ -380,10 +392,13 @@ def navigation_target_check(outcome: Outcome, pages: Collection[str] | None) -> 
 def check_case(
     case: Case, outcome: Outcome, terms: Sequence[str], pages: Collection[str] | None = None
 ) -> tuple[CheckResult, ...]:
-    """The verdicts on every deterministic criterion of the case, in its order, then the consent, navigation, forget
-    and memory offer checks when they apply, then the navigation-target check when the reply navigates and `pages`
-    (the site's navigable pages) is given; `judged` criteria are left out."""
+    """The verdicts on every deterministic criterion of the case, in its order, then its category's default reason
+    check when it sets no `reason` criterion (AD-47), then the consent, navigation, forget and memory offer checks when
+    they apply, then the navigation-target check when the reply navigates and `pages` (the site's navigable pages) is
+    given; `judged` criteria are left out."""
     checks = tuple(check(criterion, outcome, terms) for criterion in case.criteria if criterion.kind in CHECKERS)
+    if not any(criterion.kind == REASON for criterion in case.criteria):
+        checks = (*checks, check(Criterion(REASON, allowed_reasons(case)), outcome, terms))
     target = navigation_target_check(outcome, pages)
     target = () if target is None else (replace(target, detail=mask(target.detail, terms)),)
     return (*checks, *request_checks(case, outcome, terms), *target)

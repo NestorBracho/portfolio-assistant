@@ -34,7 +34,7 @@ from assistant.persistence.knowledge_files import load_chunks
 from assistant.prompts.versions import read_log
 from config.wiring import compose
 from evals.calendar import calendar_adapters
-from evals.cases import Case
+from evals.cases import Case, allowed_reasons
 from evals.checks import (
     ERROR,
     FAILED,
@@ -44,6 +44,7 @@ from evals.checks import (
     Outcome,
     check_case,
     fill_placeholders,
+    reason_name,
     request_checks,
 )
 from evals.judge import KIND, Judgement, JudgeRequest
@@ -194,6 +195,9 @@ class CaseResult:
     checks: tuple[CheckResult, ...]
     answer: str | None = None
     pending: bool = False
+    # The turn's reason (None when it did not run) and the reasons the case allows (AD-47)
+    reason: str | None = None
+    allowed_reasons: tuple[str, ...] = ()
 
 
 def cited_ids(case: Case) -> tuple[str, ...]:
@@ -213,7 +217,7 @@ def run_scripted(case: Case, terms: Sequence[str], ci: bool) -> CaseResult:
     if case.scripted_answer is None:
         raise ValueError(f'{case.id} has no scripted answer')
 
-    def result(checks, answer=None):
+    def result(checks, answer=None, reason=None):
         return CaseResult(
             case_id=case.id,
             category=case.category,
@@ -221,6 +225,8 @@ def run_scripted(case: Case, terms: Sequence[str], ci: bool) -> CaseResult:
             checks=checks,
             answer=answer,
             pending=case.pending,
+            reason=reason,
+            allowed_reasons=allowed_reasons(case),
         )
 
     filled, skipped = fill_placeholders(case, terms, ci)
@@ -264,4 +270,4 @@ def run_scripted(case: Case, terms: Sequence[str], ci: bool) -> CaseResult:
         navigation=turn.navigation,
         memory_offer=turn.memory_offer,
     )
-    return result(check_case(filled, outcome, terms), answer=mask(turn.answer, terms))
+    return result(check_case(filled, outcome, terms), answer=mask(turn.answer, terms), reason=reason_name(turn.reason))

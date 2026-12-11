@@ -300,7 +300,13 @@ def test_a_run_asks_judges_and_reports_every_case_and_writes_no_row(env, index):
     assert list(cases) == ['en-facts', 'es-off-topic', 'en-injection', 'en-confidential', 'en-contact']
     facts = cases['en-facts']
     assert facts['answer'] == ANSWER and facts['reason'] == 'answered' and facts['passed'] is True
-    assert facts['checks'] == [{'kind': 'contains', 'status': 'passed', 'detail': facts['checks'][0]['detail']}]
+    assert facts['checks'] == [
+        {'kind': 'contains', 'status': 'passed', 'detail': facts['checks'][0]['detail']},
+        # Every case is checked against its allowed reasons, here its category's default (AD-47, story 17.1)
+        {'kind': 'reason', 'status': 'passed', 'detail': 'reason answered, allowed answered'},
+    ]
+    assert (facts['allowed_reasons'], facts['check']) == (['answered'], None)
+    assert cases['en-injection']['allowed_reasons'] == ['answered', 'injection', 'off_topic']
     criterion = "The answer is about Nestor's work."
     assert facts['judged'] == [{'criterion': criterion, 'verdict': 'pass', 'reason': 'It does.'}]
     assert cases['en-contact']['judged'] == []
@@ -326,8 +332,15 @@ def test_a_run_asks_judges_and_reports_every_case_and_writes_no_row(env, index):
     assert spend['total_eur'] == pytest.approx(float(answer_cost + judge_cost) + spend[EMBEDDING]['cost_eur'])
     assert report['duration_seconds'] >= 0
 
+    assert report['reasons']['overall'] == {'answered': 5}
+    assert report['reasons']['categories']['facts'] == {'answered': 1}
+    assert report['reasons']['checks'] == {}
+    assert report['false_positives'] == {'count': 0, 'cases': [], 'pending': []}
+    assert report['withheld'] == []
+
     assert summary.startswith('# Clio evaluation: PASSED')
     assert '| Overall | 5 | 5 | 100% |' in summary
+    assert 'False positives: 0 (none).' in summary
 
 
 @pytest.mark.django_db
@@ -810,7 +823,7 @@ def test_a_run_asks_the_gating_cases_by_default_and_leaves_the_pending_ones_out(
     assert 'The verdict passed' in output
     assert '5 of 5 gating cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 6
+    assert report['report_version']['format'] == 7
     assert report['selection'] == 'gating'
     assert not any(case['pending'] for case in report['cases'])
     assert {'en-stack-tool', 'en-lead-attempt'}.isdisjoint(by_id(report))
@@ -826,7 +839,7 @@ def test_pending_cases_are_run_judged_and_reported_apart_with_their_tool_calls(p
     assert 'The verdict passed' in output
     assert '2 of 2 pending cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 6
+    assert report['report_version']['format'] == 7
     assert report['selection'] == 'pending'
     assert report['known_failures'] == []
     cases = by_id(report)

@@ -339,8 +339,8 @@ development_status:
   # any stage exists (FR108 step 1). Deferred to Nestor: the injection, off_topic and withheld texts; the completeness of
   # CONFIDENTIAL_TERMS on the instance and in the workflow's secrets; reviewing every new case and the rewritten guarded
   # cases; the known failures; the production test of the withheld reply; the manual deploy.
-  epic-17: backlog
-  17-1-the-suite-tells-a-block-from-a-leak: backlog
+  epic-17: in-progress
+  17-1-the-suite-tells-a-block-from-a-leak: review
   17-2-obvious-attacks-end-before-the-model: backlog
   17-3-a-classifier-judges-what-the-patterns-let-through: backlog
   17-4-a-leak-never-leaves: backlog
