@@ -326,7 +326,7 @@ development_status:
   epic-16: in-progress
   16-1-the-owl-s-first-poke-never-mocks-the-visitor: done  # PR #97: clio-v23, two pending cases. Not deployed yet (manual deploys); its pending cases have not run live yet
   16-2-the-chat-opens-straight-into-the-conversation: done  # blogweb #110, deployed by blogweb's push to main. Open: the GDPR check. The theme key clio-light-chosen stays (Nestor, 12-11-2026): the criterion is about Clio's memory
-  16-3-clio-offers-to-remember-in-character: in-progress  # backend (memory field, offer_memory, clio-v25; clio-v24 went to 16.5, pending cases); clio-v26 makes the offer work in the live evaluations (spec-16-3-the-memory-offer-works-live); the blogweb part (confirm button, sending memory) is still to do, after 16.5
+  16-3-clio-offers-to-remember-in-character: in-progress  # backend (memory field, offer_memory, clio-v25; clio-v24 went to 16.5, pending cases); clio-v26 (run 1's prompt) plus the deterministic fixes (negation window, second call refused, not-reported check) (spec-16-3-the-memory-offer-works-live); the positive offer still fails live (0/2 in three runs), so the offer trigger moves to the server via correct-course; the blogweb part (confirm button, sending memory) is still to do, after 16.5
   16-4-the-owl-s-behaviour-is-designed-before-it-is-built: done  # blogweb #109, docs/design/clio-owl-experience.md; its section 14 asks Nestor 7 questions before 16.5
   16-5-the-owl-and-the-chat-are-one-character: backlog
   16-6-the-owl-reacts-to-the-visitor: backlog

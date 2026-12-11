@@ -747,7 +747,8 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 - **Ordering the call first did not make the call happen.** Three pending runs of clio-v26 gave the positive offer
   in one of six attempts with the call (Spanish, run 2); the others offered in text, which shows no button, or did
   not offer. The second-call refusal and the negation window are deterministic and hold; the offer itself is still a
-  model habit the prompt has not bought. Source: story 16.3, second pass.
+  model habit the prompt has not bought. Three different texts ran under the clio-v26 label, one per run, and the
+  clio-v26 that stays is run 1's text. Source: story 16.3, second pass.
 
 ## Open questions for the post
 

@@ -16,8 +16,8 @@ From Epic 16 (AD-43) the request may say the visitor's memory state, as the widg
 `declined` (`MEMORY_STATES`; absent means not reported, and then no offer is possible). It is a hint for the prompt
 and for `offer_memory`, never consent: nothing on the server turns memory on or stores it. `asks_to_be_remembered`
 says whether the current question asks to be remembered, from a short folded phrase list in both languages; a phrase
-with a negation among the few words before it, or right after "do you", does not count. A false positive only lifts
-the once-per-conversation limit of the offer, never memory itself.
+with a negation, or "do you" or "did you", among the few words before it in its clause does not count. A false
+positive only lifts the once-per-conversation limit of the offer, never memory itself.
 """
 
 import re
@@ -80,30 +80,59 @@ REMEMBER_PHRASES = (
     'keep a file on me',
     'open a file on me',
 )
-# A phrase with one of these among the words just before it, in the same sentence, is negated ("I don't want you to
+# A phrase with one of these among the words just before it, in the same clause, is negated ("I don't want you to
 # remember me", "No necesitas acordarte de mí"); so is any word ending in "n't"
-NEGATION_WORDS = frozenset({'no', 'not', 'dont', 'never', 'nunca', 'ni', 'sin'})
+NEGATION_WORDS = frozenset(
+    {
+        'no',
+        'not',
+        'dont',
+        'never',
+        'cant',
+        'cannot',
+        'wont',
+        'doesnt',
+        'didnt',
+        'shouldnt',
+        'nunca',
+        'jamas',
+        'tampoco',
+        'ni',
+        'sin',
+    }
+)
 NEGATION_WINDOW = 4
-# A phrase right after one of these asks a question, not a favour ("Do you remember me?")
-QUESTION_OPENERS = ('do you', 'did you', 'does you')
-_REMEMBER = re.compile(r'\b(?:' + '|'.join(re.escape(phrase) for phrase in REMEMBER_PHRASES) + r')\b')
+# A phrase with one of these among the window's words before it, in its clause, asks a question, not a favour ("Do
+# you still remember me?")
+QUESTION_OPENERS = (('do', 'you'), ('did', 'you'))
+# Phrases match across any whitespace, a line break included
+_REMEMBER = re.compile(
+    r'\b(?:' + '|'.join(r'\s'.join(map(re.escape, phrase.split(' '))) for phrase in REMEMBER_PHRASES) + r')\b'
+)
 _WORD = re.compile(r"[a-z0-9']+")
-_SENTENCE_END = re.compile(r'[.!?\u00a1\u00bf]')
+# Where a clause ends: the window never looks past one ("No, don't forget me!")
+_CLAUSE_END = re.compile(r'[.!?\u00a1\u00bf,;:\n]')
+_APOSTROPHES = str.maketrans({'\u2018': "'", '\u2019': "'", '\u02bc': "'"})
 
 
 def _negated_or_asked(before: str) -> bool:
-    """Whether the folded text before a phrase, from the start of its sentence, negates it or makes it a question."""
-    words = _WORD.findall(_SENTENCE_END.split(before)[-1])
-    window = words[-NEGATION_WINDOW:]
+    """Whether the folded text before a phrase, from the start of its clause, negates it or makes it a question."""
+    window = _WORD.findall(_CLAUSE_END.split(before)[-1])[-NEGATION_WINDOW:]
     if any(word in NEGATION_WORDS or word.endswith("n't") for word in window):
         return True
-    return ' '.join(words[-2:]) in QUESTION_OPENERS
+    return any(pair in QUESTION_OPENERS for pair in zip(window, window[1:], strict=False))
+
+
+def _collapse(text: str) -> str:
+    """Each run of whitespace as one space, or as one line break when it holds one, so a line break still ends a
+    clause."""
+    return re.sub(r'\s+', lambda run: '\n' if '\n' in run.group() or '\r' in run.group() else ' ', text).strip()
 
 
 def asks_to_be_remembered(question: str) -> bool:
     """Whether `question` asks Clio to remember the visitor, by the folded phrase list (AD-43). A phrase does not
-    count when one of the `NEGATION_WINDOW` words before it, in its sentence, is a negation (`NEGATION_WORDS` or a
-    word ending in "n't"), or when "do/did/does you" comes right before it. Pure; an empty question (a trigger turn)
-    never asks."""
-    folded = ' '.join(fold(question.replace('\u2019', "'")).split())
+    count when one of the `NEGATION_WINDOW` words before it, in its clause (ended by `. ! ? ¡ ¿ , ; :` or a line
+    break), is a negation (`NEGATION_WORDS` or a word ending in "n't"), or when "do you" or "did you" is among those
+    words. Pure; an empty question (a trigger turn) never asks."""
+    folded = _collapse(fold(question.translate(_APOSTROPHES)))
     return any(not _negated_or_asked(folded[: match.start()]) for match in _REMEMBER.finditer(folded))

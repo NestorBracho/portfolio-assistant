@@ -59,6 +59,11 @@ OFFER_CALL = ToolUse('toolu_1', OFFER_MEMORY, {})
         'Please do not forget me',
         'No. Remember me next time.',
         "I don't need anything else, but remember me.",
+        "No, don't forget me!",
+        'No sé, pero acuérdate de mí',
+        'No, no te olvides de mí',
+        "I'm not leaving yet, remember me",
+        "Thanks, I can't stay, remember me next time",
     ],
 )
 def test_a_question_asking_to_be_remembered_is_recognised(question):
@@ -76,6 +81,7 @@ def test_a_question_asking_to_be_remembered_is_recognised(question):
         'Do you remember me?',
         'Did you remember me from last time?',
         '¿Te acuerdas de mí?',
+        'Do you still remember me?',
     ],
 )
 def test_other_questions_do_not_ask(question):
@@ -98,6 +104,7 @@ def test_other_questions_do_not_ask(question):
         'No hace falta acordarte de mí.',
         'Nunca te acuerdes de mí... ni acordarte de mí',
         'Prefiero seguir sin acordarte de mí.',
+        'you shouldnt remember me',
     ],
 )
 def test_a_negated_ask_does_not_ask(question):
