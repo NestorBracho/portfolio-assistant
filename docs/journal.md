@@ -767,6 +767,13 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   she must continue the line she already said. `returning-visitor` had needed its own exception for the same reason.
   A new trigger is a moment to reread the general rule, not only to add a label. Source: story 16.8.
 
+- **A new layer is checked against what the old layers already promise.** The first draft of phase 5's PRD had the
+  input guardrail answer an attack with a short fixed reply, and the existing attack cases would have failed it: they
+  require the repository's URL and the contact link, which the prompt's rule 8 already asks for, and a failed check in
+  those categories blocks. The same review found that a blocked question, stored like any other, would come back to
+  the model on the next turn as recalled history. Neither showed up reading the guardrail on its own; both showed up
+  reconciling the PRD with the cases and the memory design it sits on. Source: phase 5 PRD.
+
 ## Open questions for the post
 
 - The headline figures are recorded offline (phase 2 above); what is still missing is phase 2's first production
