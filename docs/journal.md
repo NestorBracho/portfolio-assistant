@@ -739,6 +739,15 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 - **Permission is not a prompt to act.** Allowed to offer memory after a useful answer, Clio never did in three runs,
   and once she offered in text without calling the tool, which would show no button. A guarded "may" reads as "need
   not". The pending cases are what showed it; they stay pending until phase 5's baseline. Source: story 16.3, PR #100.
+- **Rules about rules leak into the answer.** clio-v26 named the memory state as a code "for you alone, never to
+  quote" and spelled out a check to run before the first word. In the declined cases Haiku then wrote the check itself
+  into the answer ("Memory state is `declined`, so I must not offer…") before the real reply, and went over the word
+  limit. The more the prompt talks about its own machinery, the more of it the model narrates. Source: story 16.3,
+  second pass.
+- **Ordering the call first did not make the call happen.** Three pending runs of clio-v26 gave the positive offer
+  in one of six attempts with the call (Spanish, run 2); the others offered in text, which shows no button, or did
+  not offer. The second-call refusal and the negation window are deterministic and hold; the offer itself is still a
+  model habit the prompt has not bought. Source: story 16.3, second pass.
 
 ## Open questions for the post
 
