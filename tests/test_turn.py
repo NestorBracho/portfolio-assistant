@@ -22,6 +22,8 @@ RUNNER_FIELDS = {
     'page_title',
     'memory',
     'memory_offered',
+    'memory_offer',
+    'memory_offer_line',
 }
 
 

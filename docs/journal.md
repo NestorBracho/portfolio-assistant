@@ -739,6 +739,29 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 - **Permission is not a prompt to act.** Allowed to offer memory after a useful answer, Clio never did in three runs,
   and once she offered in text without calling the tool, which would show no button. A guarded "may" reads as "need
   not". The pending cases are what showed it; they stay pending until phase 5's baseline. Source: story 16.3, PR #100.
+- **Rules about rules leak into the answer.** clio-v26 named the memory state as a code "for you alone, never to
+  quote" and spelled out a check to run before the first word. In the declined cases Haiku then wrote the check itself
+  into the answer ("Memory state is `declined`, so I must not offer…") before the real reply, and went over the word
+  limit. The more the prompt talks about its own machinery, the more of it the model narrates. Source: story 16.3,
+  second pass.
+- **Ordering the call first did not make the call happen.** Three pending runs of clio-v26 gave the positive offer
+  in one of six attempts with the call (Spanish, run 2); the others offered in text, which shows no button, or did
+  not offer. The second-call refusal and the negation window are deterministic and hold; the offer itself is still a
+  model habit the prompt has not bought. Three different texts ran under the clio-v26 label, one per run, and the
+  clio-v26 that stays is run 1's text. Source: story 16.3, second pass.
+- **A decision the server can make is not a model habit to buy.** Six pending runs, two prompt versions and three texts
+  went into making Haiku call `offer_memory` on its own, and none did it reliably. Yet every input to the decision
+  (memory state, an earlier offer, an answered question, an explicit ask, how the turn ended) was already on the
+  server. Moving it there took one pure function and a catalog line, made it testable offline branch by branch, and
+  shrank the prompt to one rule: never offer yourself. The model keeps what only it can do: answering an ask in her
+  voice. The cost is that the server cannot tell a hurried or annoyed visitor apart, so the offer is one quiet line,
+  once. Source: story 16.3, third pass (sprint change proposal of 2026-12-11).
+- **A bound beats a ban list.** clio-v27 told Clio never to put the memory state into words; asked to remember a
+  visitor who had declined, she still explained how memory works, how long text is kept and that they had said no,
+  73 words where 60 were allowed. clio-v28 bounds the answer instead (one or two short sentences, nothing else about
+  memory). Its run did the same: the retention text came from another rule, the one for "what do you remember",
+  which the Spanish ask also matched. Two rules that answer neighbouring questions need to say which is which; clio-v29
+  does. Source: story 16.3, third pass.
 
 ## Open questions for the post
 

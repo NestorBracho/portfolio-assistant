@@ -80,10 +80,15 @@ class Turn:
     # a typed question
     trigger: CatalogEntry | None = _written_by(RUNNER, default=None)
     # Epic 16 (AD-43): the visitor's memory state as the request said it (`on`, `off` or `declined`; None when the
-    # request did not report it, and then no offer is possible), a hint for the prompt and `offer_memory`, never
-    # consent and never stored; and whether the conversation already holds an `offer_memory` call that succeeded
+    # request did not report it, and then no offer is possible), a hint for the prompt and the offer, never consent
+    # and never stored; and whether the conversation already holds an answer that showed the offer
     memory: str | None = _written_by(RUNNER, default=None)
     memory_offered: bool = _written_by(RUNNER, default=False)
+    # Epic 16 (AD-43), written by the runner after the last stage: whether this answered turn shows the offer to
+    # remember the visitor, as the server decides it, so the widget shows the line and its confirm button; and the
+    # line, the catalog's `memory-offer-line` in the page language. False and None on every static reply
+    memory_offer: bool = _written_by(RUNNER, default=False)
+    memory_offer_line: str | None = _written_by(RUNNER, default=None)
     # Written by the stages, in pipeline order
     month_spend_eur: Decimal | None = _written_by('budget', default=None)
     knowledge: Knowledge | None = _written_by('knowledge', default=None)
@@ -104,9 +109,6 @@ class Turn:
     # Epic 15 (AD-40): whether a `forget_conversation` call of this turn emptied the conversation's text; once true it
     # stays true on every outcome after it, and the store then saves this turn's own message with its text emptied
     forgotten: bool = _written_by('generate', default=False)
-    # Epic 16 (AD-43): whether an `offer_memory` call of this turn succeeded, so the widget shows the offer's confirm
-    # button; set only on a turn that ends answered, as `navigation` is
-    memory_offer: bool = _written_by('generate', default=False)
 
 
 @dataclass(frozen=True)

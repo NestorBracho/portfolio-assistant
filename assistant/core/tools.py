@@ -19,12 +19,6 @@ is logged by its kind only. A tool's own failure never raises (AD-5). Standard l
 own conversation through `ConversationStore.forget`, which `generate` marks on the turn so the API says so and the
 turn's own message is saved emptied. It needs the turn's context, and never touches a lead.
 
-`offer_memory` (Epic 16, AD-43) is a client tool too, with no arguments: it writes nothing and turns nothing on. It lets
-Clio offer, in her voice, to remember the visitor; the widget then shows a confirm button, and the visitor's click is
-the consent. It is refused inside the tool loop, with outcome `refused` and a text the model reads, when the request
-says memory is `on` or `declined`, or when the conversation already holds an offer and the current question does not
-ask to be remembered. `generate` marks an accepted call on an answered turn.
-
 `create_contact_request` is the one tool that writes (AD-29): it saves a lead through `LeadStore`. Its arguments are a
 visitor's personal data, so none of them is ever recorded, logged or quoted in an error; its record keeps the lead's
 id alone (AD-34, NFR16).
@@ -43,7 +37,6 @@ from uuid import UUID
 from assistant.core import slots
 from assistant.core.chunking import CASE_SLUG, CASE_SLUG_MAX_CHARS, LANGUAGES, STACK_AREAS
 from assistant.core.markup import escape
-from assistant.core.memory import MEMORY_DECLINED, MEMORY_ON
 from assistant.core.ports import (
     Calendar,
     Clock,
@@ -71,7 +64,6 @@ GET_AVAILABLE_SLOTS = 'get_available_slots'
 CREATE_CONTACT_REQUEST = 'create_contact_request'
 NAVIGATE_TO = 'navigate_to'
 FORGET_CONVERSATION = 'forget_conversation'
-OFFER_MEMORY = 'offer_memory'
 # What a turn keeps of a recorded argument or an unknown tool's name: never more than this many characters (AD-34)
 RECORDED_CHARS = 64
 SLUG_MAX_CHARS = CASE_SLUG_MAX_CHARS
@@ -127,24 +119,16 @@ class Result:
     navigation: str | None = None
     # Whether the conversation's text was emptied, for `forget_conversation` alone (AD-40)
     forgotten: bool = False
-    # Whether Clio may show the offer to remember the visitor, for `offer_memory` alone (AD-43)
-    memory_offer: bool = False
 
 
 @dataclass(frozen=True)
 class ToolContext:
     """The turn a call belongs to, for a tool that needs it (the lead tool, AD-33): its conversation, its message id
-    and its visitor key (None when the turn has none). From Epic 16 (AD-43), for `offer_memory`: the visitor's memory
-    state as the request said it, whether the conversation already holds an offer, and whether the current question
-    asks to be remembered. The MCP server's calls have no context."""
+    and its visitor key (None when the turn has none). The MCP server's calls have no context."""
 
     conversation_id: UUID
     message_id: UUID
     visitor_key: str | None = None
-    # None when the request did not report it: no offer is possible (AD-43)
-    memory: str | None = None
-    memory_offered: bool = False
-    remember_requested: bool = False
 
     def __repr__(self) -> str:
         # The visitor key is never printed
@@ -177,7 +161,6 @@ class Executed:
     sections: tuple[Section, ...] = ()
     navigation: str | None = None
     forgotten: bool = False
-    memory_offer: bool = False
 
 
 def _object_schema(properties: Mapping, required: tuple[str, ...]) -> Mapping:
@@ -398,13 +381,6 @@ FORGET_SPEC = ToolSpec(
     validate=_validate_no_arguments,
 )
 
-# Offering to remember (FR81-FR83, AD-43): no arguments, so whether the visitor asked is the server's to read
-OFFER_MEMORY_SPEC = ToolSpec(
-    name=OFFER_MEMORY,
-    input_schema=_object_schema({}, ()),
-    validate=_validate_no_arguments,
-)
-
 SPECS: Mapping[str, ToolSpec] = MappingProxyType(
     {
         spec.name: spec
@@ -415,7 +391,6 @@ SPECS: Mapping[str, ToolSpec] = MappingProxyType(
             LEAD_SPEC,
             NAVIGATE_SPEC,
             FORGET_SPEC,
-            OFFER_MEMORY_SPEC,
         )
     }
 )
@@ -675,58 +650,6 @@ def forget_conversation(store: ConversationStore) -> Tool:
     return Tool(FORGET_SPEC, run)
 
 
-MEMORY_OFFERED_MESSAGE = (
-    'The offer is shown: once your answer shows, the visitor sees a button to confirm it, and only their click turns '
-    'memory on. Make the offer one short line of your own after the complete answer, in your voice, at your own '
-    'expense: never a word that makes the visitor feel watched. Do not say memory is already on.'
-)
-# The request said no memory state: a browser that cannot show the confirm button yet (Nestor, 2026-12-11)
-MEMORY_NOT_REPORTED_MESSAGE = (
-    'This browser reports no memory state, so there is no button to confirm an offer and no offer is shown. Do not '
-    'offer to remember the visitor; answer them.'
-)
-# Why a call is refused, as the model reads it (AD-43): by the memory state, or because the conversation already holds
-# an offer
-ALREADY_OFFERED = 'offered'
-MEMORY_REFUSED_MESSAGES: Mapping[str, str] = MappingProxyType(
-    {
-        MEMORY_ON: (
-            'Memory is already on in this browser, so there is nothing to offer and no button is shown. Do not offer '
-            'it; answer the visitor.'
-        ),
-        MEMORY_DECLINED: (
-            'The visitor declined memory in this browser, so no offer is shown, even when they ask. If they ask to be '
-            'remembered, tell them it is their choice: the chat menu (⋯) has an option to be remembered in this '
-            'browser. Otherwise do not bring it up.'
-        ),
-        ALREADY_OFFERED: (
-            'You already offered to remember the visitor in this conversation, so no offer is shown again. Do not '
-            'repeat it; answer the visitor.'
-        ),
-    }
-)
-
-
-def offer_memory() -> Tool:
-    """`offer_memory()`: lets Clio offer to remember the visitor (FR81-FR83, AD-43). Accepted only when the request
-    says memory is `off` and the conversation holds no earlier offer, unless the current question asks to be
-    remembered; `on`, `declined` and a state the request did not report refuse even then. Writes nothing and turns
-    nothing on: the widget's confirm button, clicked by the visitor, is the consent."""
-
-    def run(arguments: Mapping[str, str], context: ToolContext | None = None) -> Result:
-        if context is None:
-            raise NoContext('an offer needs the turn it belongs to')
-        if context.memory is None:
-            return Result(content=MEMORY_NOT_REPORTED_MESSAGE, outcome=Outcome.REFUSED)
-        if context.memory in (MEMORY_ON, MEMORY_DECLINED):
-            return Result(content=MEMORY_REFUSED_MESSAGES[context.memory], outcome=Outcome.REFUSED)
-        if context.memory_offered and not context.remember_requested:
-            return Result(content=MEMORY_REFUSED_MESSAGES[ALREADY_OFFERED], outcome=Outcome.REFUSED)
-        return Result(content=MEMORY_OFFERED_MESSAGE, memory_offer=True)
-
-    return Tool(OFFER_MEMORY_SPEC, run)
-
-
 # What the model reads when a tool's port failed: the lookup's message unless the tool has its own
 NAVIGATION_FAILED_MESSAGE = (
     "The site's pages could not be read, so nothing navigates. Tell the visitor which section to open instead."
@@ -811,5 +734,4 @@ def execute(tools: Mapping[str, Tool], use: ToolUse, context: ToolContext | None
         sections=result.sections,
         navigation=result.navigation,
         forgotten=result.forgotten,
-        memory_offer=result.memory_offer,
     )

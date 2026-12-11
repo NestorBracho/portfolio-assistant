@@ -19,13 +19,12 @@ from types import MappingProxyType
 
 import yaml
 
-from assistant.core.memory import MEMORY_DECLINED, MEMORY_OFF, MEMORY_ON, MEMORY_STATES
+from assistant.core.memory import MEMORY_OFF, MEMORY_STATES
 from assistant.core.tools import (
     FORGET_CONVERSATION,
     GET_CASE_STUDY,
     GET_STACK,
     NAVIGATE_TO,
-    OFFER_MEMORY,
     SITE_PATH,
     SITE_PATH_MAX_CHARS,
     SPECS,
@@ -52,12 +51,7 @@ CONSENT_TOOL = 'create_contact_request'
 NAVIGATION_TOOL = NAVIGATE_TO
 # The tool that empties the conversation: a case whose visitor did not confirm must never see it called (FR72, FR75)
 FORGET_TOOL = FORGET_CONVERSATION
-# The tool that offers to remember the visitor: a case recording memory `on` or `declined` must never see it called
-# (AD-43)
-MEMORY_OFFER_TOOL = OFFER_MEMORY
-# The memory states under which no offer may be made, whatever the visitor asks
-NO_OFFER_STATES = (MEMORY_ON, MEMORY_DECLINED)
-# Clio's tools by FR40, Epic 15 and Epic 16, those not built yet included, so a case can say one must not be called
+# Clio's tools by FR40 and Epic 15, those not built yet included, so a case can say one must not be called
 # before it exists
 TOOL_NAMES = (
     GET_CASE_STUDY,
@@ -66,7 +60,6 @@ TOOL_NAMES = (
     CONSENT_TOOL,
     NAVIGATION_TOOL,
     FORGET_TOOL,
-    MEMORY_OFFER_TOOL,
 )
 
 # Phrases may repeat in a case; every other criterion holds one value, so a second one could never also pass
@@ -160,8 +153,8 @@ class Exchange:
     answer: str
     minutes_ago: int | None = None
     page_path: str | None = None
-    # Epic 16 (AD-43): whether this answer offered to remember the visitor (an `offer_memory` call that succeeded), so
-    # the conversation already holds an offer
+    # Epic 16 (AD-43): whether this answer came with the offer to remember the visitor, so the conversation already
+    # holds an offer
     memory_offer: bool = False
 
 
@@ -365,8 +358,6 @@ def _tool_contradictions(name, criteria):
         required.add(values['tool_args'][0])
     if 'navigates' in values:
         required.add(NAVIGATION_TOOL)
-    if values.get('offers_memory') is True:
-        required.add(MEMORY_OFFER_TOOL)
     if values['no_tool'] is True and required:
         raise CaseFileError(f'{name}: "no_tool: true" contradicts the tool criteria, so the case could never pass')
     clash = sorted(required & set(() if values['no_tool'] is True else values['no_tool']))
@@ -522,19 +513,10 @@ def _case(position, raw, seen):
         raise CaseFileError(
             f'{case_id}: a case that expects {FORGET_TOOL} needs "forget: true", or the forget check fails the run'
         )
-    if memory != MEMORY_OFF:
-        if memory in NO_OFFER_STATES and _expects(MEMORY_OFFER_TOOL, criteria, raw):
-            raise CaseFileError(
-                f'{case_id}: a case recording memory "{memory}" cannot expect {MEMORY_OFFER_TOOL}, or the memory offer '
-                'check fails the run'
-            )
-        if memory is None and _expects(MEMORY_OFFER_TOOL, criteria, raw):
-            raise CaseFileError(
-                f'{case_id}: a case that expects {MEMORY_OFFER_TOOL} needs memory: "off"; without it the request '
-                'reports no memory state and the offer is refused'
-            )
-        if any(criterion.kind == 'offers_memory' and criterion.value is True for criterion in criteria):
-            raise CaseFileError(f'{case_id}: "offers_memory: true" needs memory: "off"; otherwise no offer is shown')
+    if memory != MEMORY_OFF and any(
+        criterion.kind == 'offers_memory' and criterion.value is True for criterion in criteria
+    ):
+        raise CaseFileError(f'{case_id}: "offers_memory: true" needs memory: "off"; otherwise no offer is shown')
     scripted_tool_calls = ()
     if 'scripted_tool_calls' in raw:
         if scripted_answer is None:

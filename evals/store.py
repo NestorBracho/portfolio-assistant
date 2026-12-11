@@ -8,7 +8,7 @@ in memory: nothing reaches a database. A case brings no page events, so the stor
 says `minutes_ago` is stored at that many minutes before the store was built, with its page, so the runner labels it
 and marks an earlier visit as it would a visitor's (AD-39). `forget` empties the history in memory and remembers it
 was called (AD-40). From Epic 16 an exchange marked `memory_offer` says the conversation already holds an offer to
-remember the visitor, which `memory_offered` reports as the real store reads it from the stored tool calls (AD-43).
+remember the visitor, which `memory_offered` reports as the real store reads it from the stored flag (AD-43).
 Pure Python: no Django.
 """
 
@@ -19,7 +19,6 @@ from decimal import Decimal
 from uuid import UUID
 
 from assistant.core.ports import Exchange, PageEvent, TurnRecord
-from assistant.core.tools import OFFER_MEMORY, Outcome
 from assistant.core.turn import Reason
 
 
@@ -78,11 +77,7 @@ class CaseStore:
         self.records.append(record)
         turn = record.turn
         # Only an answered turn showed the offer's button (AD-43)
-        if (
-            record.reason == Reason.ANSWERED
-            and turn.conversation_id == self.conversation_id
-            and any(call.name == OFFER_MEMORY and call.outcome == Outcome.OK for call in turn.tool_calls)
-        ):
+        if record.reason == Reason.ANSWERED and turn.conversation_id == self.conversation_id and turn.memory_offer:
             self._offered = True
 
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:

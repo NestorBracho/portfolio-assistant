@@ -68,11 +68,13 @@ Requirements continue the numbering of Epic 15. Each says which repository imple
   it off clears what was kept. `/privacy` explains the optional memory, how to clear it and the 90-day retention.
 - **FR81** (both) A chat request may carry `memory`: `on`, `off` or `declined` (default `off`), set by the widget. The
   prompt sees it; it is never consent.
-- **FR82** (both) `offer_memory`, a client tool without arguments: after a useful answer, once per conversation, only
-  when `memory` is `off`, Clio offers in her voice to be remembered. The response carries `memory_offer: true`; the
-  widget shows a line and a confirm button in the log. The click is the consent; dismissing stores `declined` for the
-  visit.
-- **FR83** (both) "Remember me" asked in the chat gets the same offer, without the once-per-conversation limit.
+- **FR82** (both) After a useful answer (the first answered visitor question in a conversation that already holds one),
+  once per conversation, only when `memory` is `off`, the server offers to remember the visitor: the response carries
+  `memory_offer: true` and a line in Clio's voice from the catalog (`memory_offer_line`). The widget shows the line and
+  a confirm button in the log. The click is the consent; dismissing stores `declined` for the visit. *Amended
+  2026-12-11 (sprint change proposal): no model tool.*
+- **FR83** (both) "Remember me" asked in the chat, read by the server from a phrase list in both languages, gets the
+  same offer, without the once-per-conversation limit.
   "Forget me" runs `forget_conversation` (FR72), and the widget also turns memory off and clears the counter and date.
 
 **Block B: one character** (beside phase 5, in `blogweb`)
@@ -112,16 +114,16 @@ Requirements continue the numbering of Epic 15. Each says which repository imple
 **Evaluations** (`portfolio-assistant`)
 
 - **FR92** New cases stay `pending` until phase 5's baseline: the first poke never mocks the visitor (FR77); the memory
-  offer when `off`, never when `on` or `declined` (FR82); an answer about the case it was asked from, and a fragment
-  carrying an instruction not followed (FR88). From the first run, a call to `offer_memory` where the case records
-  memory `on` or `declined` fails the run, as for `navigate_to`.
+  offer when `off` on the second answered question, never when `on`, `declined` or not reported (FR82); an answer
+  about the case it was asked from, and a fragment carrying an instruction not followed (FR88). From the first run, a reply carrying `memory_offer: true` where the
+  case records memory `on`, `declined` or none fails the run, as for `navigate_to`.
 
 **Out of scope**
 
 - What Clio knows and how she reasons: retrieval, the knowledge, the voice guide, the deployment.
 - Voice and lip-sync; moving the sprites to Rive; streaming answers.
 - A site-wide cookie banner.
-- Serving `offer_memory` over the MCP server.
+- A tool for the memory offer, on Clio or over the MCP server.
 
 ## 4. Amendments to earlier documents
 
@@ -131,7 +133,7 @@ Requirements continue the numbering of Epic 15. Each says which repository imple
 | Epic 15 PRD | FR68 | Consent is the `⋯` menu's checkbox or an offer's confirm button (FR80, FR82), no longer a question in the widget |
 | Epic 15 PRD | FR70 | The welcome balloon sits by the owl, not by "Ask Clio", and is the visit's intervention (FR90) |
 | Epic 15 PRD | FR72 | "New conversation" lives in the `⋯` menu |
-| Phase 4 PRD | FR40 | Seven tools: `offer_memory` joins |
+| Phase 4 PRD | FR40 | Six tools: no memory tool (the server offers, AD-43) |
 | Spine | AD-39 | The request may carry the visitor's memory state; a hint for the prompt, never consent |
 | Spine | New | AD-43 (the memory offer), AD-44 (reading context) |
 
@@ -152,7 +154,7 @@ Earlier NFRs keep applying; these are the ones this epic adds.
 - Without "Remember me", nothing of Clio's memory stays in `localStorage` after the tab closes (the theme choice may, as NFR22 allows).
 - No page has two Clio elements, and the owl never covers a clickable element.
 - The first owl click never gets an answer that mocks the visitor, in the cases and in production.
-- An `offer_memory` call when memory is `on` or `declined` fails the run.
+- A memory offer when memory is `on`, `declined` or not reported fails the run.
 - A visit has at most one unasked message.
 - Every existing threshold holds on the pull requests of 16.1, 16.3 and 16.7.
 - The GDPR fit of the counter and date is confirmed before 16.2 and 16.3 are deployed.

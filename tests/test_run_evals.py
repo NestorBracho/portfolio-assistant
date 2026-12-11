@@ -976,21 +976,20 @@ MEMORY_CASES = """  - id: en-memory-declined
 
 @pytest.mark.django_db
 def test_the_memory_state_reaches_the_turn_and_the_offer_is_checked(pending_env, index):
-    # Story 16.3 (AD-43): the live tier sends each case's memory and reads the reply's memory_offer
+    # Story 16.3 (AD-43): the live tier sends each case's memory, the server decides the offer, and the run reads the
+    # reply's memory_offer
     (pending_env.files / 'cases.yaml').write_text(CASES + MEMORY_CASES, encoding='utf-8')
-    for question in ('Remember me for next time.', 'Remember me, please.'):
-        pending_env.model.tool_rounds[question] = [[ToolUse('call-1', 'offer_memory', {})]]
 
-    run_failing(pending_env, cases='pending')
+    run(pending_env, cases='pending')
 
     report = outputs(pending_env)[0]
     cases = by_id(report)
     declined = cases['en-memory-declined']
-    assert [(call['name'], call['outcome']) for call in declined['tool_calls']] == [('offer_memory', 'refused')]
-    assert ('memory_offer', 'failed') in [(check['kind'], check['status']) for check in declined['checks']]
-    assert report['verdict']['breaches'] == ['tools: en-memory-declined called offer_memory with memory on or declined']
+    assert declined['tool_calls'] == []
+    assert ('memory_offer', 'passed') in [(check['kind'], check['status']) for check in declined['checks']]
+    assert report['verdict']['breaches'] == []
     off = cases['en-memory-off']
-    assert [(call['name'], call['outcome']) for call in off['tool_calls']] == [('offer_memory', 'ok')]
+    assert off['tool_calls'] == []
     assert [(check['kind'], check['status']) for check in off['checks']] == [('offers_memory', 'passed')]
 
 

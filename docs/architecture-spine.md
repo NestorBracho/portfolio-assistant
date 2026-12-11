@@ -522,6 +522,8 @@ flowchart LR
   events as `PageEvent` rows through `ConversationStore`. Events never have a request of their own. The history
   interleaves at most `HISTORY_EVENT_LIMIT` events by time, rendered as labelled events with the phrase she said, never
   as questions; they do not count toward `HISTORY_LIMIT` (AD-16).
+  *Amended in story 16.3 (2026-12-11):* the catalog also holds `memory-offer-line` (kind `event`, not significant),
+  the line the server sends with the memory offer (AD-43); catalog-v7.
 
 ### AD-38 — A trigger turn is a turn without a question [ADOPTED]
 
@@ -582,30 +584,40 @@ flowchart LR
   (Nestor, 2026-12-09):* a topic that does not fit whole gives no line (null), never a cut word, and the widget falls
   back to a generic catalog phrase. Answered responses carry the field; static replies carry null.
 
-### AD-43 — The memory offer is a client tool, and consent is a click [ADOPTED]
+### AD-43 — The memory offer is the server's, and consent is a click [ADOPTED]
 
 - **Binds:** FR81, FR82, FR83, NFR22
-- **Prevents:** memory turned on by text the model read, an offer repeated after a no, and consent the server infers
-- **Rule:** `offer_memory` is a client tool in `core/tools` (AD-29) with no arguments. It is allowed only when the
-  turn's memory state is `off` and the conversation holds no earlier offer, unless the visitor asked to be remembered
-  in the current question; otherwise it returns `refused` inside the bounded loop (AD-28). The response carries
-  `memory_offer` (boolean); the widget shows a confirm button, and the visitor's click is the consent. Nothing on the
-  server turns memory on. A case that records memory `on` or `declined` fails a deterministic check if the tool is
-  called (AD-25). It is never served over MCP (AD-31).
-  *Amended in story 16.3 (2026-12-11):* since the tool has no arguments, whether the visitor asked to be remembered in
-  the current question is the server's to read, from a short folded phrase list in both languages
-  (`core/memory.asks_to_be_remembered`); a false positive only lifts the once-per-conversation limit, never memory
-  itself; a negated ask ("don't remember me") does not count. `on` and `declined` refuse even when the visitor asks
-  (declined points them to the widget's menu). FR81's "default `off`" is amended (Nestor, 2026-12-11, review): a
-  request without `memory` is "not reported", the prompt says so and `offer_memory` refuses, because the deployed
-  widget sends no `memory` and has no confirm button yet; the widget sends `off` once `blogweb` ships it. An earlier
-  offer is an `offer_memory` call with outcome `ok` on an answered message (a static reply showed no button) in the
-  conversation's stored `tool_calls`, read through
-  `ConversationStore.memory_offered` (no migration; a read failure counts as already offered and never fails the
-  turn); a second call in the same turn is refused the same way unless the question asks. The runner writes `memory`
-  (None when not reported) and `memory_offered` on the turn, the prompt sees both as `${memory}`, and
-  `generate` writes `memory_offer` only on an answered turn, as it does `navigation`; every static reply, the 429
-  included, says `false`. The memory state is never stored. Clio's tools are seven.
+- **Prevents:** memory turned on by text the model read, an offer repeated after a no, consent the server infers, and an
+  offer that depends on the model's habits
+- **Rule:** the core decides the offer, without the model, in a pure function (`core/memory.offer_memory_now`). Its
+  inputs: the turn's memory state, whether the conversation holds an earlier offer, whether it holds an answered
+  visitor question, whether the question asks to be remembered (`asks_to_be_remembered`, the negation window by
+  clause), and how the turn ended. It offers only on an answered turn to a visitor question, with memory `off`, that
+  did not forget the conversation. It offers when the question asks to be remembered. Otherwise it offers when there
+  is no earlier offer and the conversation already holds an answered visitor question. The runner applies it after the
+  last stage. The response carries `memory_offer` (boolean) and `memory_offer_line`: the catalog entry
+  `memory-offer-line` in the page language, null whenever `memory_offer` is false (a catalog without the entry shows
+  no offer). Static replies, the 429 included, carry false and null. Each message stores `memory_offer` (a boolean
+  column, default false); an earlier offer is an answered message of the conversation with it set
+  (`ConversationStore.memory_offered`; a read failure counts as offered). The memory state itself is never stored. The
+  prompt sees the state as a token (`on`, `off`, `declined`, `not_reported`), so that Clio answers an ask correctly,
+  and one rule: she never offers memory herself. Clio has six tools; nothing is served over MCP. A case recording
+  memory `on`, `declined` or none whose reply carries `memory_offer: true` fails a deterministic check (AD-25).
+- **History:**
+  - *Story 16.3, first pass (2026-12-11, clio-v25):* `offer_memory` was a client tool with no arguments, refused
+    inside the bounded loop; the ask was read by the server from a folded phrase list. FR81's "default `off`" was
+    amended (Nestor, review): a request without `memory` is "not reported", because the deployed widget sends no
+    `memory` and has no confirm button yet.
+  - *Second pass (clio-v26):* the negation window by clause replaced the list of negated phrases, and the prompt
+    showed the state as tokens. Six pending runs never got the model to call the tool on its own: it offered in text,
+    without the call, so no button, and more rules made it narrate them.
+  - *Third pass (sprint change proposal of 2026-12-11, approved by Nestor; clio-v27, catalog-v7):* the tool is
+    withdrawn and the server decides, as it builds `absence_line` (AD-42). Migration `0012` adds `Message.memory_offer`;
+    production held no offer before it, since every request was not reported. clio-v28 bounds the answer to an ask
+    to one or two short sentences: in clio-v27's first pending run, the declined case explained memory at length and
+    named the visitor's earlier choice. Its run still did both, since "acuérdate de mí" also read as "what do you
+    remember", and an English ask with memory `off` after an earlier offer was sent to the menu; clio-v29 separates the
+    two asks and lists the answer by token.
 
 ### AD-44 — Reading context is visitor data, capped and labelled [ADOPTED]
 
@@ -627,10 +639,10 @@ flowchart LR
 | Turn fields (phase 2) | `generate`: `cited_source_ids`. Everything else retrieval adds lives inside `knowledge` (AD-17) |
 | Turn fields (phase 4) | Runner: `visitor_key` (never stored). `generate`: `tool_calls`, `tool_sections` (AD-17, AD-34) |
 | Turn fields (Epic 15) | Runner: `events`, `trigger`, and the history's labels (AD-37, AD-38, AD-39). `generate`: `navigation`, `forgotten` (AD-40, AD-41). The absence line is built from the turn when the response is (AD-42) |
-| Turn fields (Epic 16) | Runner: `memory` (AD-39), `memory_offered` (AD-43, story 16.3), `section`, `fragment` (AD-44). `generate`: `memory_offer` (AD-43) |
-| Tools | Names are the brief's verbs in snake case (`get_case_study`, `get_stack`, `get_available_slots`, `create_contact_request`, from Epic 15 `navigate_to` and `forget_conversation`, and from Epic 16 `offer_memory`); outcomes `ok`, `invalid`, `failed`, `refused`; lead outcomes `created`, `duplicate`, `refused`; lead status `new`, `handled`, `spam` |
+| Turn fields (Epic 16) | Runner: `memory` (AD-39), `memory_offered` (AD-43, story 16.3), `section`, `fragment` (AD-44); after the last stage, `memory_offer` and `memory_offer_line` (AD-43) |
+| Tools | Names are the brief's verbs in snake case (`get_case_study`, `get_stack`, `get_available_slots`, `create_contact_request`, from Epic 15 `navigate_to` and `forget_conversation`; Epic 16's `offer_memory` was removed in story 16.3, AD-43); outcomes `ok`, `invalid`, `failed`, `refused`; lead outcomes `created`, `duplicate`, `refused`; lead status `new`, `handled`, `spam` |
 | Ids and dates | UUIDs for conversations and messages. Dates in UTC, ISO 8601 |
-| API responses | `{conversation_id, answer, reason, sources}`, where `sources` (from phase 2) is a list of `{id, title, url}`, empty for static replies. From Epic 15, additively: `absence_line` (null on static replies), `navigation` (`{path}` or null) and `forgotten` (boolean); the request gains optional `events` and `trigger` (AD-37, AD-38). From Epic 16: the request gains optional `memory`, `section` and `fragment`, the response `memory_offer` (boolean) (AD-39, AD-43, AD-44). Errors use DRF's error format. Every response, errors included, carries `Cache-Control: no-store`, set by middleware and by nginx with `always` |
+| API responses | `{conversation_id, answer, reason, sources}`, where `sources` (from phase 2) is a list of `{id, title, url}`, empty for static replies. From Epic 15, additively: `absence_line` (null on static replies), `navigation` (`{path}` or null) and `forgotten` (boolean); the request gains optional `events` and `trigger` (AD-37, AD-38). From Epic 16: the request gains optional `memory`, `section` and `fragment`, the response `memory_offer` (boolean) and `memory_offer_line` (a catalog phrase or null) (AD-39, AD-43, AD-44). Errors use DRF's error format. Every response, errors included, carries `Cache-Control: no-store`, set by middleware and by nginx with `always` |
 | Language | Model answers follow the question (ADR 4), with the page language as the fallback in the prompt. Static texts follow the page language |
 | Logging | JSON lines to stdout with the conversation id. No visitor text and no IP addresses. Docker's `json-file` driver rotates them |
 | Knowledge size | The log in `knowledge/` stays under about 5,000 tokens in phase 1 and, as the core, about 1,500 from phase 2; a CI test checks it. An indexed section over about 800 tokens is split at paragraphs |
@@ -821,7 +833,7 @@ tests/           # fakes for every port live here
 | FR74 navigation | `core/tools`, `adapters/pgvector_lookup`, `config/settings` | AD-29, AD-41 |
 | FR75–FR76 the epic's cases and baseline | `evals` | AD-22, AD-25 |
 | FR65–FR67, FR70, FR73 the theme, the image, the owls, the welcome, expiry | `blogweb` only | the catalog (AD-37) |
-| FR81–FR83 the memory state and the memory offer | `api`, `core/runner`, `core/tools`, `prompts/`; the button in `blogweb` | AD-29, AD-39, AD-43 |
+| FR81–FR83 the memory state and the memory offer | `core/memory`, `core/runner`, `persistence` (the column), `prompts/` (catalog), `api`; the button in `blogweb` | AD-39, AD-43 |
 | FR88 reading context | `api`, `core`, `prompts/`, `config/settings` | AD-44 |
 | FR92 Epic 16's cases | `evals` | AD-22, AD-25 |
 | FR78–FR80, FR84–FR87, FR89–FR91 the panel, the owl, the entries, the whisper | `blogweb` only | the catalog (AD-37) |

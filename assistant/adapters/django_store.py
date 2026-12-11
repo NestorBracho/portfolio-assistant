@@ -14,7 +14,6 @@ from django.db.models import Case, Q, Sum, TextField, Value, When
 
 from assistant.core.ports import Exchange, PageEvent, TurnRecord
 from assistant.core.pricing import UnknownModelError, ceiling_cost_eur, cost_eur
-from assistant.core.tools import OFFER_MEMORY, Outcome
 from assistant.core.turn import Reason
 from assistant.persistence.models import Conversation, Message
 from assistant.persistence.models import PageEvent as PageEventRow
@@ -59,12 +58,10 @@ class DjangoConversationStore:
             PageEventRow.objects.filter(conversation_id=conversation_id).exclude(page_path='').update(page_path='')
 
     def memory_offered(self, conversation_id: UUID) -> bool:
-        # An `offer_memory` call that succeeded on an answered turn, as the message stored it (AD-43): a static reply
-        # showed no button. No migration, and the purge and `forget` keep `tool_calls`, which hold no visitor text
+        # An answered message that showed the offer (AD-43): a static reply shows no button. The purge and `forget`
+        # keep the flag, which holds no visitor text
         return Message.objects.filter(
-            conversation_id=conversation_id,
-            reason=Reason.ANSWERED,
-            tool_calls__contains=[{'name': OFFER_MEMORY, 'outcome': Outcome.OK.value}],
+            conversation_id=conversation_id, reason=Reason.ANSWERED, memory_offer=True
         ).exists()
 
     def save_events(self, conversation_id: UUID, events: tuple[PageEvent, ...]) -> None:
@@ -129,6 +126,8 @@ class DjangoConversationStore:
             catalog_version=turn.catalog_version,
             # A trigger turn stores an empty question and the trigger's id (AD-38)
             trigger=None if turn.trigger is None else turn.trigger.id,
+            # Only an answered turn shows the offer (AD-43)
+            memory_offer=turn.memory_offer and record.reason == Reason.ANSWERED,
         )
 
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:

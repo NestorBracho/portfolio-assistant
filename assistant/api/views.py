@@ -72,6 +72,7 @@ class ChatView(_PublicView):
             'navigation': None,
             'forgotten': False,
             'memory_offer': False,
+            'memory_offer_line': None,
         }
         raise RateLimited(reply, wait)
 
@@ -101,8 +102,8 @@ class ChatView(_PublicView):
                 events=tuple(PageEvent(id=event['id'], path=event['path'], at=event['at']) for event in data['events']),
                 # A catalog id, never text: the runner refuses one that is not a trigger before it opens anything
                 trigger=data['trigger'],
-                # One of the serializer's choices, or None when not reported; a hint for the prompt and
-                # `offer_memory`, never consent (AD-43)
+                # One of the serializer's choices, or None when not reported; a hint for the prompt and the server's
+                # offer, never consent (AD-43)
                 memory=data.get('memory'),
             )
         except UnknownTrigger:
@@ -132,9 +133,11 @@ class ChatView(_PublicView):
                 'navigation': None if result.navigation is None else {'path': result.navigation},
                 # Whether this turn emptied the conversation's text at the visitor's request (AD-40)
                 'forgotten': result.forgotten,
-                # Whether the answer offers to remember the visitor: the widget then shows a confirm button, and the
-                # visitor's click is the consent (AD-43)
+                # Whether the answer offers to remember the visitor, as the server decided it: the widget then shows the
+                # line, from the catalog and never model text, and a confirm button; the visitor's click is the consent
+                # (AD-43)
                 'memory_offer': result.memory_offer,
+                'memory_offer_line': result.memory_offer_line,
             }
         )
 
