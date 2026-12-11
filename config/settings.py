@@ -273,6 +273,11 @@ NAVIGATION_FIXED_PATHS = tuple(
 # and the history labels the exchanges before it as an earlier visit
 VISIT_GAP_MINUTES = _positive_int('VISIT_GAP_MINUTES', '30')
 
+# The guardrails (FR98, AD-45): the most characters a chat request's visitor fields may hold together (the question
+# and the page title, and from story 16.7 the section and the fragment). The API refuses a longer request before any
+# stage, beside each field's own limit
+VISITOR_TEXT_MAX_CHARS = _positive_int('VISITOR_TEXT_MAX_CHARS', '1500')
+
 # The booking calendar (FR43, AD-32), read through Google's Calendar MCP server with a free/busy-only grant. The
 # endpoints, the OAuth client, its refresh token and the calendar's id live only in the instance's .env, never in CI:
 # with any of them empty, `get_available_slots` returns the booking page alone. docs/runbook-calendar.md says how

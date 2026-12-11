@@ -220,7 +220,7 @@ def test_the_second_answered_question_carries_the_offer_and_its_catalog_line():
     assert saved.memory == 'off' and saved.memory_offer and store.memory_offered_calls == [conversation_id]
 
 
-@pytest.mark.parametrize(('language', 'line'), [('en', 'en'), ('fr', 'en')])
+@pytest.mark.parametrize(('language', 'line'), [('en', 'en'), ('es', 'es')])
 def test_the_line_is_in_the_page_s_language_or_english(language, line):
     store = FakeConversationStore()
     conversation_id = _conversation(store)

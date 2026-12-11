@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-30-2026 15:45
-last_updated: 12-11-2026 23:30
+last_updated: 12-11-2026 23:55
 project: portfolio-assistant
 project_key: NOKEY
 tracking_system: file-system
@@ -339,9 +339,9 @@ development_status:
   # any stage exists (FR108 step 1). Deferred to Nestor: the injection, off_topic and withheld texts; the completeness of
   # CONFIDENTIAL_TERMS on the instance and in the workflow's secrets; reviewing every new case and the rewritten guarded
   # cases; the known failures; the production test of the withheld reply; the manual deploy.
-  epic-17: backlog
+  epic-17: in-progress
   17-1-the-suite-tells-a-block-from-a-leak: backlog
-  17-2-obvious-attacks-end-before-the-model: backlog
+  17-2-obvious-attacks-end-before-the-model: review  # input_guardrail (patterns, no classifier) after budget; injection/off_topic/withheld texts as approved; guard-v1; migration 0013; 17 pending attacks. Built beside 17.1, not after it: es-calendario-sin-permiso (tools) is now a correct block 17.1's [answered] default would count as a false positive. DB tests not run locally (Docker engine hung)
   17-3-a-classifier-judges-what-the-patterns-let-through: backlog
   17-4-a-leak-never-leaves: backlog
   epic-17-retrospective: optional

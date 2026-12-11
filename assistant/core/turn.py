@@ -27,7 +27,18 @@ class Reason(StrEnum):
     RATE_LIMITED = 'rate_limited'
     # The model still wanted a tool after the turn's last allowed call, or the turn's model budget ran out (AD-28)
     TOOL_LIMIT = 'tool_limit'
+    # Phase 5 (AD-45, AD-46): the input guardrail stopped an injection or an off-topic question before the model, or
+    # the output guardrail withheld an answer naming a confidential term
+    INJECTION = 'injection'
+    OFF_TOPIC = 'off_topic'
+    WITHHELD = 'withheld'
     ERROR = 'error'
+
+
+# Phase 5 (AD-45): the input guardrail's verdict on the question
+GUARD_PASS = 'pass'
+# The page fields `input_guardrail` may drop, by the name a message records
+PAGE_TITLE = 'page_title'
 
 
 @dataclass(frozen=True)
@@ -55,6 +66,14 @@ class ToolCallRecord:
 
 def _written_by(writer, **kwargs):
     return field(metadata={'writer': writer}, **kwargs)
+
+
+@dataclass(frozen=True)
+class PageFields:
+    """The page fields the visitor's browser sent, without those the input guardrail dropped (AD-44, AD-45). From
+    story 16.7 it gains the section and the fragment."""
+
+    title: str | None = None
 
 
 @dataclass(frozen=True)
@@ -89,8 +108,22 @@ class Turn:
     # line, the catalog's `memory-offer-line` in the page language. False and None on every static reply
     memory_offer: bool = _written_by(RUNNER, default=False)
     memory_offer_line: str | None = _written_by(RUNNER, default=None)
+    # Phase 5 (AD-8, AD-45): the guardrail's manual version (`guard-vN`) and hash, recorded on every message
+    guard_version: str | None = _written_by(RUNNER, default=None)
+    guard_hash: str | None = _written_by(RUNNER, default=None)
     # Written by the stages, in pipeline order
     month_spend_eur: Decimal | None = _written_by('budget', default=None)
+    # Phase 5 (AD-45): the input guardrail's verdict on the question (`pass`, `injection` or `off_topic`); the check
+    # that decided it or dropped a field (`pattern:<name>`, from story 17.3 `classifier`), None when nothing did;
+    # whether the stage fell open (None when it never ran); the usages of its own calls; the page fields it dropped,
+    # by name; and the question's language when it could tell (`es` or `en`), else None. All None or empty until the
+    # stage runs, and on every turn that ended before it
+    guard_verdict: str | None = _written_by('input_guardrail', default=None)
+    guard_check: str | None = _written_by('input_guardrail', default=None)
+    guard_fell_open: bool | None = _written_by('input_guardrail', default=None)
+    guard_usages: tuple[Usage, ...] = _written_by('input_guardrail', default=())
+    dropped_fields: tuple[str, ...] = _written_by('input_guardrail', default=())
+    question_language: str | None = _written_by('input_guardrail', default=None)
     knowledge: Knowledge | None = _written_by('knowledge', default=None)
     answer: str | None = _written_by('generate', default=None)
     usages: tuple[Usage, ...] = _written_by('generate', default=())
@@ -109,6 +142,12 @@ class Turn:
     # Epic 15 (AD-40): whether a `forget_conversation` call of this turn emptied the conversation's text; once true it
     # stays true on every outcome after it, and the store then saves this turn's own message with its text emptied
     forgotten: bool = _written_by('generate', default=False)
+
+    def page_fields(self) -> PageFields:
+        """The page fields every consumer reads (AD-45): those the browser sent, without the ones the input guardrail
+        dropped. The one way to read them: a test fails on a direct read of `page_title` outside this module and the
+        input guardrail."""
+        return PageFields(title=None if PAGE_TITLE in self.dropped_fields else self.page_title)
 
 
 @dataclass(frozen=True)

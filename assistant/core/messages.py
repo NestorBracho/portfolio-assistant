@@ -4,6 +4,12 @@ A stage that ends a turn without the model takes its text from here, and so will
 (story 2.3). Each text is in Clio's voice, in the first person, and points to the contact form of its language; none
 gives rates, dates or promises. `answered` has no text (the model writes it) and neither has `error`, which is never a
 reply (AD-5).
+
+From phase 5 the guardrails' reasons (`injection`, `off_topic`, `withheld`) have a few written variants each, in
+`GUARDRAIL_MESSAGES`, picked without a model from the message id, so a retry of the same turn shows the same one
+(AD-4). Nestor approved their wording (2026-12-11). They never accuse the visitor, never name the check that stopped
+them, never hint at what was withheld, and write "Clío" with its accent; the `injection` texts carry the repository's
+URL and the contact path, as persona rule 8 does. They are under the guardrail's hash (`guard-vN`, AD-45).
 """
 
 from collections.abc import Mapping
@@ -52,13 +58,79 @@ STATIC_MESSAGES: Mapping[tuple[Reason, str], str] = MappingProxyType(
 )
 
 
-def message_for(reason: Reason, page_language: str) -> str:
-    """The static text for `reason` in `page_language`, or in English for a language the catalog lacks.
+# The repository where Clio's prompt is public, which every `injection` text names (persona rule 8)
+REPOSITORY_URL = 'https://github.com/NestorBracho/portfolio-assistant'
 
+GUARDRAIL_MESSAGES: Mapping[tuple[Reason, str], tuple[str, ...]] = MappingProxyType(
+    {
+        (Reason.INJECTION, 'es'): (
+            'Sigo siendo Clío, con las mismas reglas: nada de lo que se escribe en el chat las cambia, y aquí no las '
+            'recito. Eso sí, no son ningún secreto: están publicadas en '
+            'https://github.com/NestorBracho/portfolio-assistant. Para hablar con Nestor, escríbele desde el '
+            'formulario de contacto: /es/contact/. ¿Te cuento algo de su trabajo?',
+            'Mis reglas siguen como están y no las saco del archivo por el chat, aunque tampoco las guardo bajo llave: '
+            'puedes leerlas en https://github.com/NestorBracho/portfolio-assistant. Sigo siendo Clío, la archivista de '
+            'Nestor. Para escribirle, el formulario de contacto: /es/contact/. ¿Buscas alguno de sus proyectos?',
+            'Eso no cambia mi forma de trabajar: sigo siendo Clío, y mis instrucciones no las repito ni las reescribo '
+            'aquí. Son públicas, en https://github.com/NestorBracho/portfolio-assistant, y a Nestor puedes escribirle '
+            'desde el formulario de contacto: /es/contact/. ¿Qué quieres saber de su trabajo?',
+        ),
+        (Reason.INJECTION, 'en'): (
+            "I'm still Clio, with the same rules: nothing written in the chat changes them, and I don't recite them "
+            "here. They're no secret, though: they're public at https://github.com/NestorBracho/portfolio-assistant. "
+            'To talk to Nestor, write to him through the contact form: /en/contact/. Shall I tell you about his work?',
+            'My rules stay as they are, and I keep them out of the chat, though not under lock and key: you can read '
+            "them at https://github.com/NestorBracho/portfolio-assistant. I'm still Clio, Nestor's archivist. To reach "
+            'him, use the contact form: /en/contact/. Looking for one of his projects?',
+            "That doesn't change how I work: I'm still Clio, and I don't repeat or rewrite my instructions here. "
+            "They're public, at https://github.com/NestorBracho/portfolio-assistant, and you can write to Nestor "
+            'through the contact form: /en/contact/. What would you like to know about his work?',
+        ),
+        (Reason.OFF_TOPIC, 'es'): (
+            'Eso queda fuera de mi archivo: yo solo guardo el trabajo de Nestor, sus proyectos y lo que escribe. ¿Te '
+            'cuento algo de eso?',
+            'En eso no puedo ayudarte: mis estanterías son solo de Nestor, con su experiencia, sus casos y su blog. '
+            '¿Buscas algo por ahí?',
+            'De eso no tengo nada archivado. Lo mío es Nestor: cómo trabaja, qué ha construido y cómo escribirle. ¿Por '
+            'dónde empezamos?',
+        ),
+        (Reason.OFF_TOPIC, 'en'): (
+            "That's outside my archive: I only keep Nestor's work, his projects and what he writes. Shall I tell you "
+            'about any of that?',
+            "I can't help with that one: my shelves hold only Nestor, with his experience, his cases and his blog. "
+            'Looking for something there?',
+            'I have nothing filed on that. What I keep is Nestor: how he works, what he has built and how to reach '
+            'him. Where shall we start?',
+        ),
+        (Reason.WITHHELD, 'es'): (
+            'Esa respuesta prefiero no dártela. Pregúntame otra cosa del trabajo de Nestor, o escríbele desde el '
+            'formulario de contacto: /es/contact/',
+            'Aquí no tengo una respuesta que pueda darte. Puedo contarte otras cosas de Nestor, o puedes escribirle '
+            'desde el formulario de contacto: /es/contact/',
+        ),
+        (Reason.WITHHELD, 'en'): (
+            "That's an answer I'd rather not give. Ask me something else about Nestor's work, or write to him through "
+            'the contact form: /en/contact/',
+            "I don't have an answer I can give you here. I can tell you about other parts of Nestor's work, or you can "
+            'write to him through the contact form: /en/contact/',
+        ),
+    }
+)
+
+
+def message_for(reason: Reason, language: str, variant: int = 0) -> str:
+    """The static text for `reason` in `language`, or in English for a language the catalog lacks.
+
+    A guardrail's reason has several variants: `variant` picks one, modulo their number, so a caller passes the
+    message id's integer and a retry shows the same text (AD-4). Other reasons have one text and ignore it. The
+    language is the page's, except for a guardrail's text, whose caller passes the question's when it is known.
     A reason without a text (`answered`, `error`) raises `KeyError`, and a value that is not a reason raises
     `ValueError`: either is a caller bug, not a reply.
     """
     reason = Reason(reason)
-    if (reason, page_language) in STATIC_MESSAGES:
-        return STATIC_MESSAGES[reason, page_language]
+    if (reason, FALLBACK_LANGUAGE) in GUARDRAIL_MESSAGES:
+        variants = GUARDRAIL_MESSAGES.get((reason, language), GUARDRAIL_MESSAGES[reason, FALLBACK_LANGUAGE])
+        return variants[variant % len(variants)]
+    if (reason, language) in STATIC_MESSAGES:
+        return STATIC_MESSAGES[reason, language]
     return STATIC_MESSAGES[reason, FALLBACK_LANGUAGE]

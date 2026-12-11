@@ -21,7 +21,8 @@ class LookUpKnowledge:
         self._source = source
 
     def __call__(self, turn: Turn) -> Continue:
-        knowledge = self._source.knowledge_for(_asked(turn), turn.history, page_title=turn.page_title)
+        # The page title as every consumer reads it: without it when the input guardrail dropped it (AD-45)
+        knowledge = self._source.knowledge_for(_asked(turn), turn.history, page_title=turn.page_fields().title)
         return Continue(replace(turn, knowledge=knowledge))
 
 

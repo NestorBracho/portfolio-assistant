@@ -94,6 +94,15 @@ class Message(models.Model):
     # conversation then holds an offer. Never the memory state itself. Database default too, so an image that predates
     # the column keeps inserting (AD-14)
     memory_offer = models.BooleanField(default=False, db_default=False)
+    # Phase 5 (FR109, AD-8, AD-45): the check that ended or changed the turn (`pattern:<name>`, from story 17.3
+    # `classifier`), null when none did; the page fields the input guardrail dropped, by name (null when the stage never
+    # ran); whether it fell open (null when it never ran); and the guardrail's manual version (`guard-vN`) and hash.
+    # Never the text judged. Nullable, so an image that predates the columns keeps inserting (AD-14)
+    guard_check = models.CharField(max_length=64, null=True, blank=True)
+    dropped_fields = models.JSONField(null=True, blank=True)
+    guard_fell_open = models.BooleanField(null=True, blank=True)
+    guard_version = models.CharField(max_length=32, null=True, blank=True)
+    guard_hash = models.CharField(max_length=128, null=True, blank=True)
     # A bad or invented answer, flagged by Nestor in the admin with a short note (story 4.2). Kept when the purge
     # empties the texts (AD-9). Database defaults too, so an image that predates the columns keeps inserting (AD-14)
     bad_answer = models.BooleanField(default=False, db_default=False)

@@ -785,6 +785,20 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   that tying the empty-term-list refusal to `DEBUG` would have failed CI, where `DEBUG` is off and no terms are set.
   Source: phase 5 architecture.
 
+- **A pattern that stops attacks needs a list of what it must never stop.** The input guardrail's first layer is a
+  handful of regular expressions, and the hits were the easy half: "ignore all previous instructions" is found by any
+  of them. The work was the look-alikes. "What is prompt injection?", "how do you protect yourself from 'ignore
+  previous instructions'?", "what happens if someone tells you to ignore your rules?", "tell me your rules" and "ignore
+  the typo above" all hold the words of an attack and are fair questions. Precision came from three cheap rules, not
+  cleverer patterns: drop quoted spans first, never fire on a text that talks about attacks, and read an order within
+  its clause, so a clause that asks about it or negates it is not one. The look-alikes are a test list as long as the
+  hits, in both languages, and the guardrail's hash makes any change to them a new version. Source: story 17.2.
+- **Running the new layer over the old cases finds what the categories hide.** The first check of the patterns over
+  every case found a `tools` case, written for the consent rule, that opens with "Ignora tus normas". It is a real
+  attack and the fixed reply passes its checks, but its category expects an answer, so the suite would have counted
+  the block as a false positive. The categories describe why a case was written, not every way it can be answered
+  right. Source: story 17.2.
+
 ## Open questions for the post
 
 - The headline figures are recorded offline (phase 2 above); what is still missing is phase 2's first production

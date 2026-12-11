@@ -7,6 +7,7 @@ gunicorn from booting. Anything else (tests, management commands) builds it on f
 import functools
 import threading
 from datetime import timedelta
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -20,8 +21,10 @@ from assistant.adapters.pgvector_knowledge import PgvectorKnowledge
 from assistant.adapters.pgvector_lookup import PgvectorLookup
 from assistant.adapters.system_clock import SystemClock
 from assistant.api import mcp
-from assistant.core import tools
+from assistant.core import guardrails, tools
 from assistant.core.catalog import Catalog, CatalogEntry, EntryKind
+from assistant.core.guardrails.patterns import markup_tags
+from assistant.core.messages import GUARDRAIL_MESSAGES
 from assistant.core.ports import (
     Calendar,
     Clock,
@@ -35,11 +38,20 @@ from assistant.core.ports import (
 from assistant.core.runner import Runner
 from assistant.core.stages.budget import Budget
 from assistant.core.stages.generate import Generate, SystemPrompt
+from assistant.core.stages.input_guardrail import InputGuardrail
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
 from assistant.persistence.voyage_embeddings import VoyageEmbeddings
 from assistant.prompts.catalog import load_catalog, public_catalog
-from assistant.prompts.versions import CurrentPrompt, load_current, read_tool_descriptions
+from assistant.prompts.versions import (
+    GUARD_VERSION,
+    GUARDRAIL_PROMPT_PATH,
+    CurrentPrompt,
+    guard_hash,
+    load_current,
+    read_text,
+    read_tool_descriptions,
+)
 
 # Clio's tools, fixed here (AD-29): the order they are sent in, and in which the prompt hash covers them
 CLIO_TOOLS = (
@@ -100,6 +112,27 @@ def current_prompt(definitions: tuple[ToolDefinition, ...] | None = None) -> Cur
     catalog, whose labels and phrases reach it through the history (AD-8, AD-37)."""
     definitions = tool_definitions() if definitions is None else definitions
     return load_current(tools=[definition.as_sent() for definition in definitions], catalog=catalog_data())
+
+
+def guardrail_modules() -> dict[str, str]:
+    """Every module of `core/guardrails`, by file name, as the guardrail's hash covers them (AD-45)."""
+    directory = Path(guardrails.__file__).resolve().parent
+    return {path.name: path.read_bytes().decode('utf-8') for path in sorted(directory.glob('*.py'))}
+
+
+def guardrail_texts(messages=GUARDRAIL_MESSAGES) -> dict:
+    """The guardrails' catalog texts as JSON-ready data, by reason and language, variants in order (AD-4, AD-45)."""
+    texts: dict = {}
+    for (reason, language), variants in messages.items():
+        texts.setdefault(str(reason), {})[language] = list(variants)
+    return texts
+
+
+def current_guard() -> tuple[str, str]:
+    """The input guardrail's manual version and its hash over the modules of `core/guardrails`, the classifier's
+    prompt when it exists and the guardrails' catalog texts, computed here from data so neither the core nor the
+    prompts import the other (AD-1, AD-8, AD-45)."""
+    return GUARD_VERSION, guard_hash(guardrail_modules(), read_text(GUARDRAIL_PROMPT_PATH), guardrail_texts())
 
 
 def build_knowledge() -> PgvectorKnowledge:
@@ -178,11 +211,14 @@ def compose(
     # The same store the runner saves to: forgetting empties the conversation it holds (AD-40)
     built[tools.FORGET_CONVERSATION] = tools.forget_conversation(store)
     # The pipeline composition: `kill_switch` first, so a disabled turn spends nothing, not even a query; `budget`
-    # next, so a turn over the cap reaches neither knowledge nor the model; `generate` renders the core and
-    # sections that `knowledge` writes to the turn, then runs the tool loop, checking the cap before every call
+    # next, so a turn over the cap reaches neither knowledge nor the model; `input_guardrail` then, so an obvious
+    # attack ends before knowledge and the model, and a page field carrying one is dropped (AD-45); `generate`
+    # renders the core and sections that `knowledge` writes to the turn, then runs the tool loop, checking the cap
+    # before every call. The fake-markup pattern covers every tag the prompt template uses
     stages = (
         KillSwitch(settings.ASSISTANT_ENABLED),
         Budget(store, settings.ANTHROPIC_MONTHLY_BUDGET_EUR),
+        InputGuardrail(markup_tags(prompt.template)),
         LookUpKnowledge(knowledge),
         Generate(
             model,
@@ -194,7 +230,14 @@ def compose(
             cap_eur=settings.ANTHROPIC_MONTHLY_BUDGET_EUR,
         ),
     )
-    return Runner(store, clock, stages, build_catalog(), visit_gap=timedelta(minutes=settings.VISIT_GAP_MINUTES))
+    return Runner(
+        store,
+        clock,
+        stages,
+        build_catalog(),
+        visit_gap=timedelta(minutes=settings.VISIT_GAP_MINUTES),
+        guard=current_guard(),
+    )
 
 
 def build_runner() -> Runner:
