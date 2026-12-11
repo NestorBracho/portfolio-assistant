@@ -217,8 +217,9 @@ Requirements continue the numbering of the earlier PRDs, which ends at FR92 and 
   check, and their share of turns.
 - **FR110** A management command runs the input stage over the questions still stored on the instance (within their
   90 days) and prints counts per outcome, never text. Nestor uses it to look for false positives in real traffic
-  before and after a change to the stage. If the stage calls a model, the command's calls are priced, counted toward
-  the monthly cap, and bounded by a limit passed to it.
+  before and after a change to the stage. If the stage calls a model, the command refuses to start at the monthly cap,
+  is bounded by a limit passed to it, and prints its own cost; that spend is not a message, so like the ingestion's
+  it is not counted by the cap (amended 2026-12-11, AD-47).
 - **FR111** `knowledge/clio.md` describes phase 5 as it is built: what the input stage stops, that the output stage
   withholds confidential names, and that groundedness is measured in the evaluations, not checked live. Clio answers
   Marta from it, and never claims a check she does not have.
@@ -269,7 +270,8 @@ The earlier phases' NFRs keep applying; these are the ones phase 5 adds.
   must not silence Clio. The output stage is pure code with no external call; if it raises, the turn ends in `error`
   and the answer is not sent.
 - **NFR33 Privacy.** A blocked turn's question is stored like any question and emptied after 90 days (FR7), but is
-  never sent to the model again (FR94). A withheld answer is never stored. No guardrail writes visitor text, a
+  never sent to the answering model again (FR94); only the input classifier reads it again, through FR110 (amended
+  2026-12-11). A withheld answer is never stored. No guardrail writes visitor text, a
   confidential term or a withheld answer to a log, a report, an artifact or the repository (NFR11, AD-24).
 - **NFR34 Public by design.** The repository is public, so whatever the input stage uses (patterns, a classifier
   prompt, examples) can be read by an attacker. The stage is a second line beside the prompt, not a secret. The
