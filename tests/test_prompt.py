@@ -26,7 +26,7 @@ from config.wiring import CLIO_TOOLS, tool_definitions
 REPO = Path(__file__).resolve().parent.parent
 BASE_REF = 'origin/main'
 
-EXPECTED_SLOTS = ['log', 'current_datetime', 'page_language', 'page_path', 'page_title']
+EXPECTED_SLOTS = ['log', 'current_datetime', 'page_language', 'page_path', 'page_title', 'memory']
 
 TEMPLATE = '---\nversion: clio-v9\n---\n# Clio\n\n${log}\n'
 

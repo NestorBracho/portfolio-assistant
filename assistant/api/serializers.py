@@ -6,6 +6,7 @@ from django.utils.dateparse import parse_datetime
 from rest_framework import serializers
 
 from assistant.core.catalog import ID_PATTERN
+from assistant.core.memory import MEMORY_STATES
 
 MAX_MESSAGE_LENGTH = 1000
 PAGE_LANGUAGES = ('es', 'en')
@@ -121,6 +122,9 @@ class ChatRequestSerializer(serializers.Serializer):
 
     # Epic 15 (AD-37): the page events since the last request, as catalog ids; absent means none
     events = serializers.ListField(child=PageEventSerializer(), required=False, default=list, max_length=MAX_EVENTS)
+    # Epic 16 (AD-43): the visitor's memory state as the widget keeps it; absent means not reported (None), and then
+    # no offer is possible. A hint for the prompt, never consent: the server never turns memory on and never stores it
+    memory = serializers.ChoiceField(choices=MEMORY_STATES, required=False)
 
     def validate(self, attrs):
         has_message, has_trigger = 'message' in attrs, 'trigger' in attrs

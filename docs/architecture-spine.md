@@ -592,6 +592,20 @@ flowchart LR
   `memory_offer` (boolean); the widget shows a confirm button, and the visitor's click is the consent. Nothing on the
   server turns memory on. A case that records memory `on` or `declined` fails a deterministic check if the tool is
   called (AD-25). It is never served over MCP (AD-31).
+  *Amended in story 16.3 (2026-12-11):* since the tool has no arguments, whether the visitor asked to be remembered in
+  the current question is the server's to read, from a short folded phrase list in both languages
+  (`core/memory.asks_to_be_remembered`); a false positive only lifts the once-per-conversation limit, never memory
+  itself; a negated ask ("don't remember me") does not count. `on` and `declined` refuse even when the visitor asks
+  (declined points them to the widget's menu). FR81's "default `off`" is amended (Nestor, 2026-12-11, review): a
+  request without `memory` is "not reported", the prompt says so and `offer_memory` refuses, because the deployed
+  widget sends no `memory` and has no confirm button yet; the widget sends `off` once `blogweb` ships it. An earlier
+  offer is an `offer_memory` call with outcome `ok` on an answered message (a static reply showed no button) in the
+  conversation's stored `tool_calls`, read through
+  `ConversationStore.memory_offered` (no migration; a read failure counts as already offered and never fails the
+  turn); a second call in the same turn is refused the same way unless the question asks. The runner writes `memory`
+  (None when not reported) and `memory_offered` on the turn, the prompt sees both as `${memory}`, and
+  `generate` writes `memory_offer` only on an answered turn, as it does `navigation`; every static reply, the 429
+  included, says `false`. The memory state is never stored. Clio's tools are seven.
 
 ### AD-44 — Reading context is visitor data, capped and labelled [ADOPTED]
 
@@ -613,7 +627,7 @@ flowchart LR
 | Turn fields (phase 2) | `generate`: `cited_source_ids`. Everything else retrieval adds lives inside `knowledge` (AD-17) |
 | Turn fields (phase 4) | Runner: `visitor_key` (never stored). `generate`: `tool_calls`, `tool_sections` (AD-17, AD-34) |
 | Turn fields (Epic 15) | Runner: `events`, `trigger`, and the history's labels (AD-37, AD-38, AD-39). `generate`: `navigation`, `forgotten` (AD-40, AD-41). The absence line is built from the turn when the response is (AD-42) |
-| Turn fields (Epic 16) | Runner: `memory` (AD-39), `section`, `fragment` (AD-44). `generate`: `memory_offer` (AD-43) |
+| Turn fields (Epic 16) | Runner: `memory` (AD-39), `memory_offered` (AD-43, story 16.3), `section`, `fragment` (AD-44). `generate`: `memory_offer` (AD-43) |
 | Tools | Names are the brief's verbs in snake case (`get_case_study`, `get_stack`, `get_available_slots`, `create_contact_request`, from Epic 15 `navigate_to` and `forget_conversation`, and from Epic 16 `offer_memory`); outcomes `ok`, `invalid`, `failed`, `refused`; lead outcomes `created`, `duplicate`, `refused`; lead status `new`, `handled`, `spam` |
 | Ids and dates | UUIDs for conversations and messages. Dates in UTC, ISO 8601 |
 | API responses | `{conversation_id, answer, reason, sources}`, where `sources` (from phase 2) is a list of `{id, title, url}`, empty for static replies. From Epic 15, additively: `absence_line` (null on static replies), `navigation` (`{path}` or null) and `forgotten` (boolean); the request gains optional `events` and `trigger` (AD-37, AD-38). From Epic 16: the request gains optional `memory`, `section` and `fragment`, the response `memory_offer` (boolean) (AD-39, AD-43, AD-44). Errors use DRF's error format. Every response, errors included, carries `Cache-Control: no-store`, set by middleware and by nginx with `always` |

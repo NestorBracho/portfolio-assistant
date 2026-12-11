@@ -49,11 +49,12 @@ CLIO_TOOLS = (
     tools.CREATE_CONTACT_REQUEST,
     tools.NAVIGATE_TO,
     tools.FORGET_CONVERSATION,
+    tools.OFFER_MEMORY,
 )
 # The tools that read the index, built from the lookup alone
 _TOOL_FACTORIES = {tools.GET_CASE_STUDY: tools.get_case_study, tools.GET_STACK: tools.get_stack}
-# The public MCP server's tools (AD-31): exactly these two, read-only, never the calendar's, the lead's, navigation or
-# forgetting
+# The public MCP server's tools (AD-31): exactly these two, read-only, never the calendar's, the lead's, navigation,
+# forgetting or the memory offer (AD-43)
 MCP_TOOLS = (tools.GET_CASE_STUDY, tools.GET_STACK)
 
 
@@ -177,6 +178,8 @@ def compose(
     built[tools.NAVIGATE_TO] = tools.navigate_to(lookup, settings.NAVIGATION_FIXED_PATHS, site_hosts())
     # The same store the runner saves to: forgetting empties the conversation it holds (AD-40)
     built[tools.FORGET_CONVERSATION] = tools.forget_conversation(store)
+    # Writes nothing: it reads the turn's memory state and whether the conversation already holds an offer (AD-43)
+    built[tools.OFFER_MEMORY] = tools.offer_memory()
     # The pipeline composition: `kill_switch` first, so a disabled turn spends nothing, not even a query; `budget`
     # next, so a turn over the cap reaches neither knowledge nor the model; `generate` renders the core and
     # sections that `knowledge` writes to the turn, then runs the tool loop, checking the cap before every call

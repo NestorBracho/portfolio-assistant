@@ -495,7 +495,7 @@ def test_a_case_that_expects_a_forget_needs_forget_true_and_a_history(tmp_path):
         ('        minutes_ago: soon\n', 'positive integer'),
         ('        page_path: /es/cv/\n', 'needs "minutes_ago"'),
         ('        minutes_ago: 5\n        page_path: https://x.y/\n', 'site-relative'),
-        ('        minutes_ago: 5\n        when: now\n', 'optionally, minutes_ago and page_path'),
+        ('        minutes_ago: 5\n        when: now\n', 'optionally, minutes_ago, page_path and memory_offer'),
     ],
 )
 def test_a_history_exchange_s_time_and_page_are_checked(tmp_path, items, message):

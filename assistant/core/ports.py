@@ -298,6 +298,12 @@ class ConversationStore(Protocol):
         touches a lead. Atomic: either all of it is emptied or, raising, none of it."""
         ...
 
+    def memory_offered(self, conversation_id: UUID) -> bool:
+        """Whether an answered message of the conversation recorded an `offer_memory` call with outcome `ok` (AD-43),
+        from the tool calls it stored (a static reply showed no button, so it does not count): Clio already offered
+        to remember the visitor in it."""
+        ...
+
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:
         """The spend of the messages created in `[start, end)`, from their `cost_eur` (AD-7). A message saved without a
         cost but with tokens counts at the highest configured prices; one without tokens adds nothing."""

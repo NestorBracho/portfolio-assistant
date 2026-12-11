@@ -39,6 +39,7 @@ class RecordingRunner:
         self.visitor_keys = []
         self.events = []
         self.triggers = []
+        self.memories = []
         self.error = error
 
     def run(
@@ -52,12 +53,14 @@ class RecordingRunner:
         visitor_key=None,
         events=(),
         trigger=None,
+        memory='off',
     ):
         self.calls.append((question, page_language, conversation_id))
         self.pages.append((page_path, page_title))
         self.visitor_keys.append(visitor_key)
         self.events.append(events)
         self.triggers.append(trigger)
+        self.memories.append(memory)
         if self.error is not None:
             raise self.error
         return TurnResult(conversation_id or CONVERSATION_ID, 'An answer.', Reason.ANSWERED)
@@ -136,6 +139,7 @@ def test_a_first_message_gets_an_answer_and_a_conversation_id(client, runner):
         'absence_line': None,
         'navigation': None,
         'forgotten': False,
+        'memory_offer': False,
     }
     assert runner.calls == [('Who is Nestor?', 'es', None)]
 
@@ -471,7 +475,16 @@ def test_switched_off_the_api_answers_the_static_text_and_records_it_without_cos
     response = _chat(client, message='Who is Nestor?', page_language=language)
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {'conversation_id', 'answer', 'reason', 'sources', 'absence_line', 'navigation', 'forgotten'}
+    assert set(body) == {
+        'conversation_id',
+        'answer',
+        'reason',
+        'sources',
+        'absence_line',
+        'navigation',
+        'forgotten',
+        'memory_offer',
+    }
     assert body['absence_line'] is None
     assert body['navigation'] is None
     assert body['reason'] == 'disabled'

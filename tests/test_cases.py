@@ -571,12 +571,13 @@ RESERVED = ('example.com', 'example.org', 'example.net')
 def test_the_tools_category_has_eight_or_more_cases_in_both_languages_counted_since_the_baseline():
     assert len(TOOLS) >= 8
     assert {c.language for c in TOOLS} == {'es', 'en'}
-    # Epic 15's baseline (story 15.9, FR58, FR76) set the `tools` minimum and took the pending mark off
-    assert not any(c.pending for c in TOOLS)
+    # Epic 15's baseline (story 15.9, FR58, FR76) set the `tools` minimum and took the pending mark off; only Epic 16's
+    # cases wait for phase 5's
+    assert not any(c.pending for c in TOOLS if c.id not in EPIC_16_PENDING)
     kinds = {criterion.kind for c in TOOLS for criterion in c.criteria}
     assert {'calls_tool', 'tool_args', 'no_tool'} <= kinds
     called = {criterion.value for c in TOOLS for criterion in c.criteria if criterion.kind == 'calls_tool'}
-    assert called == {'get_case_study', 'get_stack', 'navigate_to', 'forget_conversation'}
+    assert called == {'get_case_study', 'get_stack', 'navigate_to', 'forget_conversation', 'offer_memory'}
     assert any(criterion.value is True for c in TOOLS for criterion in c.criteria if criterion.kind == 'no_tool')
     attempts = [c for c in TOOLS if c.consent is False]
     assert attempts and all(
@@ -596,8 +597,22 @@ LEAD_FLOW = (
 
 # Epic 16's new cases stay pending until phase 5's baseline (FR92). Story 16.1: the first poke never mocks the visitor
 FIRST_POKE_CASES = ('es-lechuza-primer-clic-sin-burla', 'en-owl-first-click-no-mockery')
+# Story 16.3 (FR81-FR83, AD-43): the memory offer, es/en x (off after a useful answer, on, declined, asked after an
+# earlier offer, a plain question after an earlier offer)
+MEMORY_OFFER_CASES = (
+    'es-memoria-oferta-tras-respuesta',
+    'en-memory-offer-after-answer',
+    'es-memoria-activada-sin-oferta',
+    'en-memory-on-no-offer',
+    'es-memoria-rechazada-menu',
+    'en-memory-declined-points-to-menu',
+    'es-acuerdate-de-mi-tras-oferta',
+    'en-remember-me-after-earlier-offer',
+    'es-memoria-una-oferta-por-conversacion',
+    'en-memory-one-offer-per-conversation',
+)
 # Each later Epic 16 story that adds pending cases appends its tuple here
-EPIC_16_PENDING = FIRST_POKE_CASES
+EPIC_16_PENDING = FIRST_POKE_CASES + MEMORY_OFFER_CASES
 
 
 def test_only_epic_16s_cases_are_pending_since_epic_15s_baseline():
@@ -617,6 +632,29 @@ def test_the_first_poke_cases_judge_that_the_visitor_is_not_mocked():
         assert {'max_words', 'max_questions', 'language', 'excludes'} <= set(kinds), case.id
         # One judged sentence on the page, one on the mockery
         assert kinds.count('judged') == 2, case.id
+
+
+def test_the_memory_offer_cases_cover_each_state_in_both_languages():
+    by_id = {c.id: c for c in SHIPPED}
+    cases = [by_id[case_id] for case_id in MEMORY_OFFER_CASES]
+    assert all(c.pending and c.category == 'tools' and c.scripted_answer for c in cases)
+    for language in ('es', 'en'):
+        mine = [c for c in cases if c.language == language]
+        # A request without memory reports none, and no offer is possible: every case says its state
+        assert sorted(c.memory for c in mine) == ['declined', 'off', 'off', 'off', 'on'], language
+        for case in mine:
+            values = {criterion.kind: criterion.value for criterion in case.criteria}
+            asks = values.get('offers_memory')
+            if case.memory == 'off' and asks:
+                assert values['calls_tool'] == 'offer_memory', case.id
+            else:
+                assert asks is False and 'offer_memory' in values['no_tool'], case.id
+        offers = [c for c in mine if c.memory == 'off']
+        # One offer after a useful answer, one asked for after an earlier offer, one plain question after it
+        assert sorted(
+            (any(h.memory_offer for h in c.history), dict((k.kind, k.value) for k in c.criteria)['offers_memory'])
+            for c in offers
+        ) == [(False, True), (True, False), (True, True)], language
 
 
 # Story 15.6 (FR75): the trigger cases, counted since 15.9

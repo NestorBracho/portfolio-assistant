@@ -15,7 +15,10 @@ call stopped at `max_tokens` asked for tools (they never run), and when the fina
 Each call's `Usage` joins `turn.usages`, and only the last call's text can become the answer. The page the last
 `navigate_to` call takes the visitor to (none when that call was refused or failed) is written to the turn only when
 it ends answered (AD-41). A `forget_conversation` call that succeeds marks the turn `forgotten` on every outcome after
-it (AD-40): the conversation's text is already emptied, whatever the turn does next.
+it (AD-40): the conversation's text is already emptied, whatever the turn does next. An `offer_memory` call that
+succeeds marks the turn `memory_offer`, written only when it ends answered, as navigation is (AD-43); the tool reads
+the turn's memory state, whether the conversation already holds an offer, and whether the question asks to be
+remembered, and the prompt sees the first two as `${memory}`.
 The history reaches the model with each timed exchange labelled with its time, page and visit (AD-39), then with the
 page events' notes placed among them (AD-37).
 A later call that raises is re-raised as `StageFailed` carrying the turn with the calls already billed, so the runner
@@ -31,14 +34,16 @@ from string import Template
 
 from assistant.core import citations
 from assistant.core.markup import escape
-from assistant.core.memory import with_visit_labels
+from assistant.core.memory import MEMORY_OFF, asks_to_be_remembered, with_visit_labels
 from assistant.core.messages import message_for
 from assistant.core.page_events import render_trigger, with_page_events
 from assistant.core.ports import Clock, LanguageModel, Section, ToolDefinition, ToolStep, Usage
 from assistant.core.pricing import Prices, UnknownModelError, ceiling_cost_eur, cost_eur
-from assistant.core.tools import FORGET_CONVERSATION, NAVIGATE_TO, Tool, ToolContext, execute
+from assistant.core.tools import FORGET_CONVERSATION, NAVIGATE_TO, OFFER_MEMORY, Tool, ToolContext, execute
 from assistant.core.turn import Continue, Reason, Reply, StageFailed, Turn
 
+# What the prompt shows when the request reported no memory state: no offer is possible (AD-43)
+MEMORY_NOT_REPORTED = 'not reported by this browser'
 CUT_OFF_STOP_REASON = 'max_tokens'
 # What the prompt shows for a page the request did not report
 NOT_GIVEN = 'not given'
@@ -63,6 +68,17 @@ def render_datetime(now: datetime) -> str:
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError('The clock returned a naive datetime; it must be timezone-aware')
     return now.astimezone(UTC).isoformat(timespec='seconds')
+
+
+def render_memory(memory: str | None, offered: bool) -> str:
+    """The visitor's memory state as the prompt's visit shows it (AD-43): the state, `not reported by this browser`
+    when the request gave none, and for `off` whether this conversation already holds an offer. Both come from the
+    server's own values, never from visitor text."""
+    if memory is None:
+        return MEMORY_NOT_REPORTED
+    if memory != MEMORY_OFF:
+        return memory
+    return f'{memory} (already offered in this conversation)' if offered else f'{memory} (not offered yet)'
 
 
 def _cost(usage: Usage, prices: Prices) -> Decimal:
@@ -120,6 +136,7 @@ class Generate:
             # As the browser reported them: the API validated both, and both are escaped so they read as data
             page_path=escape(turn.page_path) if turn.page_path else NOT_GIVEN,
             page_title=escape(turn.page_title) if turn.page_title else NOT_GIVEN,
+            memory=render_memory(turn.memory, turn.memory_offered),
         )
 
     def _over_cap(self, turn: Turn, usages: tuple[Usage, ...]) -> bool:
@@ -142,6 +159,7 @@ class Generate:
         records = []
         returned: list[Section] = []
         navigation = None
+        memory_offer = False
         forgotten = turn.forgotten
         cut_off = False
 
@@ -192,11 +210,20 @@ class Generate:
                 if steps and not completion.text.strip():
                     # The tools ran but no answer came back
                     return reply(Reason.TOOL_LIMIT)
-                return Continue(self._answered(written, turn, completion.text, navigation))
+                return Continue(self._answered(written, turn, completion.text, navigation, memory_offer))
             if number == MAX_MODEL_CALLS:
                 return reply(Reason.TOOL_LIMIT)
             outputs = []
-            context = ToolContext(turn.conversation_id, turn.message_id, turn.visitor_key)
+            context = ToolContext(
+                turn.conversation_id,
+                turn.message_id,
+                turn.visitor_key,
+                memory=turn.memory,
+                # An offer accepted earlier in this turn counts too: a second call is refused unless the question asks
+                memory_offered=turn.memory_offered or memory_offer,
+                # A trigger turn has no question, so it never asks to be remembered
+                remember_requested=turn.trigger is None and asks_to_be_remembered(turn.question),
+            )
             for use in completion.tool_uses:
                 executed = execute(self._tools, use, context)
                 outputs.append(executed.output)
@@ -208,10 +235,15 @@ class Generate:
                     navigation = executed.navigation
                 if use.name == FORGET_CONVERSATION and executed.forgotten:
                     forgotten = True
+                if use.name == OFFER_MEMORY and executed.memory_offer:
+                    # One accepted call is enough: a later refused one does not take the offer back
+                    memory_offer = True
             steps = (*steps, ToolStep(text=completion.text, uses=completion.tool_uses, outputs=tuple(outputs)))
         raise AssertionError('the tool loop ends within its calls')  # pragma: no cover
 
-    def _answered(self, written: Callable[..., Turn], turn: Turn, text: str, navigation: str | None) -> Turn:
+    def _answered(
+        self, written: Callable[..., Turn], turn: Turn, text: str, navigation: str | None, memory_offer: bool
+    ) -> Turn:
         answer, cited = citations.split(text)
         draft = written()
         retrieved = () if turn.knowledge is None else turn.knowledge.sections
@@ -221,4 +253,6 @@ class Generate:
             cited_source_ids=citations.cite(cited, (*retrieved, *draft.tool_sections)),
             # Only an answer takes the visitor anywhere: a static reply after a navigation leaves them where they are
             navigation=navigation,
+            # Only an answer carries the offer: a static reply shows no confirm button (AD-43)
+            memory_offer=memory_offer,
         )

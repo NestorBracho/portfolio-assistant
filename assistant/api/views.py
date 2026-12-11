@@ -71,6 +71,7 @@ class ChatView(_PublicView):
             'absence_line': None,
             'navigation': None,
             'forgotten': False,
+            'memory_offer': False,
         }
         raise RateLimited(reply, wait)
 
@@ -100,6 +101,9 @@ class ChatView(_PublicView):
                 events=tuple(PageEvent(id=event['id'], path=event['path'], at=event['at']) for event in data['events']),
                 # A catalog id, never text: the runner refuses one that is not a trigger before it opens anything
                 trigger=data['trigger'],
+                # One of the serializer's choices, or None when not reported; a hint for the prompt and
+                # `offer_memory`, never consent (AD-43)
+                memory=data.get('memory'),
             )
         except UnknownTrigger:
             # Nothing was opened or stored: a refusal in DRF's error format, like any other invalid field (AD-38)
@@ -128,6 +132,9 @@ class ChatView(_PublicView):
                 'navigation': None if result.navigation is None else {'path': result.navigation},
                 # Whether this turn emptied the conversation's text at the visitor's request (AD-40)
                 'forgotten': result.forgotten,
+                # Whether the answer offers to remember the visitor: the widget then shows a confirm button, and the
+                # visitor's click is the consent (AD-43)
+                'memory_offer': result.memory_offer,
             }
         )
 

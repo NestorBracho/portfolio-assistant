@@ -14,6 +14,7 @@ from django.db.models import Case, Q, Sum, TextField, Value, When
 
 from assistant.core.ports import Exchange, PageEvent, TurnRecord
 from assistant.core.pricing import UnknownModelError, ceiling_cost_eur, cost_eur
+from assistant.core.tools import OFFER_MEMORY, Outcome
 from assistant.core.turn import Reason
 from assistant.persistence.models import Conversation, Message
 from assistant.persistence.models import PageEvent as PageEventRow
@@ -56,6 +57,15 @@ class DjangoConversationStore:
                 answer=Case(When(answer__isnull=True, then=Value(None)), default=Value(''), output_field=TextField()),
             )
             PageEventRow.objects.filter(conversation_id=conversation_id).exclude(page_path='').update(page_path='')
+
+    def memory_offered(self, conversation_id: UUID) -> bool:
+        # An `offer_memory` call that succeeded on an answered turn, as the message stored it (AD-43): a static reply
+        # showed no button. No migration, and the purge and `forget` keep `tool_calls`, which hold no visitor text
+        return Message.objects.filter(
+            conversation_id=conversation_id,
+            reason=Reason.ANSWERED,
+            tool_calls__contains=[{'name': OFFER_MEMORY, 'outcome': Outcome.OK.value}],
+        ).exists()
 
     def save_events(self, conversation_id: UUID, events: tuple[PageEvent, ...]) -> None:
         rows = [

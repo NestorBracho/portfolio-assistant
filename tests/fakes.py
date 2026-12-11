@@ -81,6 +81,11 @@ class FakeConversationStore:
         # The conversations `forget` emptied, in order; `fail_on_forget` makes it raise instead
         self.forgotten = []
         self.fail_on_forget = False
+        # The conversations holding an `offer_memory` call with outcome ok (AD-43); `memory_offered_calls` records
+        # each query, and `fail_on_memory_offered` makes it raise
+        self.offered = set()
+        self.memory_offered_calls = []
+        self.fail_on_memory_offered = False
 
     def add_conversation(self):
         conversation_id = uuid.uuid4()
@@ -122,6 +127,17 @@ class FakeConversationStore:
         if turn.forgotten:
             question, answer = '', None if answer is None else ''
         self.add_message(turn.conversation_id, question, answer, record.reason, turn.started_at, turn.page_path)
+        # As the real store: only an answered turn showed the offer's button (AD-43)
+        if record.reason is Reason.ANSWERED and any(
+            call.name == 'offer_memory' and call.outcome == 'ok' for call in turn.tool_calls
+        ):
+            self.offered.add(turn.conversation_id)
+
+    def memory_offered(self, conversation_id):
+        self.memory_offered_calls.append(conversation_id)
+        if self.fail_on_memory_offered:
+            raise SaveFailedError('the database is down')
+        return conversation_id in self.offered
 
     def forget(self, conversation_id):
         if self.fail_on_forget:

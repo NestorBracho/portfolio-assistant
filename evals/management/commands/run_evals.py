@@ -472,6 +472,8 @@ class Command(BaseCommand):
                 page_path=filled.page_path,
                 page_title=filled.page_title,
                 trigger=filled.trigger,
+                # The memory state the widget would send; a case that does not say sends none: no offer (AD-43)
+                memory=filled.memory,
             )
         except Exception as error:  # A case that cannot run is a result in error, never a pass (AD-25)
             raised = error
@@ -506,6 +508,7 @@ class Command(BaseCommand):
             reason=turn.reason,
             tool_calls=tool_calls,
             navigation=turn.navigation,
+            memory_offer=turn.memory_offer,
         )
         checks = check_case(filled, outcome, terms, self.pages)
         if knowledge is not None and knowledge.degraded:
