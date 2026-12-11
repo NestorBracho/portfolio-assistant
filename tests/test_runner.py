@@ -335,7 +335,18 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
             degraded=True,
             degraded_kind='RuntimeError',
         )
-        return Continue(replace(turn, month_spend_eur=Decimal('12.34'), knowledge=knowledge))
+        return Continue(
+            replace(
+                turn,
+                month_spend_eur=Decimal('12.34'),
+                knowledge=knowledge,
+                guard_verdict='pass',
+                guard_check='pattern:ignore_instructions',
+                guard_fell_open=False,
+                dropped_fields=('page_title',),
+                question_language='en',
+            )
+        )
 
     def generating(turn):
         return answering(
@@ -354,9 +365,9 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
     store.add_message(conversation_id, 'An earlier visitor question', 'An earlier answer')
     store.fail_on_save = True
     with caplog.at_level(logging.ERROR, logger='assistant.core.runner'):
-        result = Runner(store, clock, (with_knowledge, generating), Catalog(version='catalog-v2')).run(
-            QUESTION, 'en', conversation_id, page_path='/en/cases/wms/', page_title='A distinctive page title'
-        )
+        result = Runner(
+            store, clock, (with_knowledge, generating), Catalog(version='catalog-v2'), guard=('guard-v1', 'f' * 64)
+        ).run(QUESTION, 'en', conversation_id, page_path='/en/cases/wms/', page_title='A distinctive page title')
 
     assert (result.answer, result.reason) == (ANSWER, Reason.ANSWERED)
     [line] = _log_lines(caplog)
@@ -379,6 +390,14 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
         {'name': 'get_stack', 'outcome': 'ok', 'section_ids': ['cv/a'], 'arguments': {'area': 'ai'}, 'lead_id': None}
     ]
     assert fields['page_path'] == '/en/cases/wms/'
+    # The input guardrail's fields (AD-45): names only
+    assert (fields['guard_verdict'], fields['guard_check'], fields['guard_fell_open']) == (
+        'pass',
+        'pattern:ignore_instructions',
+        False,
+    )
+    assert (fields['dropped_fields'], fields['question_language'], fields['guard_usages']) == (['page_title'], 'en', [])
+    assert (fields['guard_version'], fields['guard_hash']) == ('guard-v1', 'f' * 64)
     for text in (
         QUESTION,
         ANSWER,

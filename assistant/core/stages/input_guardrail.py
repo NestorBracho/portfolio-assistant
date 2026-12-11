@@ -7,11 +7,11 @@ in story 17.3. The verdict judges the question only: a pattern hit on it ends th
 end the turn, only to drop it: `dropped_fields` names it and `turn.page_fields()` leaves it out for every consumer. A
 trigger turn has no question, so only its page fields are read; page events are catalog ids and are never read.
 
-The stage is the only writer of `guard_verdict`, `guard_check`, `guard_fell_open`, `guard_usages`, `dropped_fields`
-and `question_language`, and the only reader of `page_title` besides `Turn` itself. The reply is in the question's
-language when the heuristic can tell it, else in the page's, and its variant is picked from the message id. Each hit
-or drop writes one JSON log line with the verdict, the check, the dropped fields, the guardrail's version and the
-ids: never the text judged (NFR33).
+The stage is the only writer of `guard_verdict`, `guard_check`, `guard_fell_open`, `guard_usages`, `dropped_fields` and
+`question_language`, and the only reader of `page_title` besides `Turn` itself. The reply is in the question's language
+when the heuristic can tell it, else in the page's, and its variant is picked from the message id, never at random, so a
+message always shows the same one. Each hit or drop writes one JSON log line with the verdict, the check, the dropped
+fields, the guardrail's version and the ids: never the text judged (NFR33).
 """
 
 import json

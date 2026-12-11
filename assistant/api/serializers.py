@@ -142,8 +142,7 @@ class ChatRequestSerializer(serializers.Serializer):
         total = sum(len(attrs.get(name) or '') for name in VISITOR_TEXT_FIELDS)
         if total > settings.VISITOR_TEXT_MAX_CHARS:
             raise serializers.ValidationError(
-                f'Ensure the message and the page title together have no more than {settings.VISITOR_TEXT_MAX_CHARS} '
-                'characters.'
+                f"Ensure the visitor's fields together have no more than {settings.VISITOR_TEXT_MAX_CHARS} characters."
             )
         attrs.setdefault('message', '')
         attrs.setdefault('trigger', None)

@@ -368,6 +368,23 @@ def test_compose_replaces_only_the_adapters_it_is_given():
     assert generate._system_prompt == production._stages[-1]._system_prompt
 
 
+def test_a_composed_turn_records_the_guardrails_version_and_hash():
+    # AD-8, AD-45: the runner compose() builds stamps every message with the current guard
+    store = FakeConversationStore()
+    runner = wiring.compose(
+        store=store,
+        model=FakeLanguageModel(),
+        knowledge=FakeKnowledgeSource(),
+        clock=FakeClock(),
+        lookup=FakeKnowledgeLookup(),
+        leads=FakeLeadStore(),
+    )
+    runner.run('What does Nestor build?', 'en')
+
+    [record] = store.saved
+    assert (record.turn.guard_version, record.turn.guard_hash) == wiring.current_guard()
+
+
 def test_compose_builds_no_production_adapter_it_was_given_a_replacement_for(monkeypatch, settings):
     settings.ANTHROPIC_API_KEY = ''
 

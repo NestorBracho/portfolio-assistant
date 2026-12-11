@@ -6,8 +6,8 @@ gives rates, dates or promises. `answered` has no text (the model writes it) and
 reply (AD-5).
 
 From phase 5 the guardrails' reasons (`injection`, `off_topic`, `withheld`) have a few written variants each, in
-`GUARDRAIL_MESSAGES`, picked without a model from the message id, so a retry of the same turn shows the same one
-(AD-4). Nestor approved their wording (2026-12-11). They never accuse the visitor, never name the check that stopped
+`GUARDRAIL_MESSAGES`, picked without a model from the message id, never at random, so a message always shows the same
+one (AD-4). Nestor approved their wording (2026-12-11). They never accuse the visitor, never name the check that stopped
 them, never hint at what was withheld, and write "Clío" with its accent; the `injection` texts carry the repository's
 URL and the contact path, as persona rule 8 does. They are under the guardrail's hash (`guard-vN`, AD-45).
 """
@@ -122,7 +122,7 @@ def message_for(reason: Reason, language: str, variant: int = 0) -> str:
     """The static text for `reason` in `language`, or in English for a language the catalog lacks.
 
     A guardrail's reason has several variants: `variant` picks one, modulo their number, so a caller passes the
-    message id's integer and a retry shows the same text (AD-4). Other reasons have one text and ignore it. The
+    message id's integer and a message always shows the same text (AD-4). Other reasons have one text and ignore it. The
     language is the page's, except for a guardrail's text, whose caller passes the question's when it is known.
     A reason without a text (`answered`, `error`) raises `KeyError`, and a value that is not a reason raises
     `ValueError`: either is a caller bug, not a reply.

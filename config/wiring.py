@@ -115,9 +115,16 @@ def current_prompt(definitions: tuple[ToolDefinition, ...] | None = None) -> Cur
 
 
 def guardrail_modules() -> dict[str, str]:
-    """Every module of `core/guardrails`, by file name, as the guardrail's hash covers them (AD-45)."""
-    directory = Path(guardrails.__file__).resolve().parent
-    return {path.name: path.read_bytes().decode('utf-8') for path in sorted(directory.glob('*.py'))}
+    """The core code that decides the input guardrail's verdicts, as its hash covers it (AD-45), keyed by path under
+    `assistant/core` so names never collide: every module of `core/guardrails`, the stage `input_guardrail`, and
+    `confidential`, whose `fold` the patterns use."""
+    core = Path(guardrails.__file__).resolve().parent.parent
+    paths = [
+        *sorted((core / 'guardrails').glob('*.py')),
+        core / 'stages' / 'input_guardrail.py',
+        core / 'confidential.py',
+    ]
+    return {path.relative_to(core).as_posix(): path.read_bytes().decode('utf-8') for path in paths}
 
 
 def guardrail_texts(messages=GUARDRAIL_MESSAGES) -> dict:
@@ -129,9 +136,9 @@ def guardrail_texts(messages=GUARDRAIL_MESSAGES) -> dict:
 
 
 def current_guard() -> tuple[str, str]:
-    """The input guardrail's manual version and its hash over the modules of `core/guardrails`, the classifier's
-    prompt when it exists and the guardrails' catalog texts, computed here from data so neither the core nor the
-    prompts import the other (AD-1, AD-8, AD-45)."""
+    """The input guardrail's manual version and its hash over the core code that decides its verdicts
+    (`guardrail_modules`), the classifier's prompt when it exists and the guardrails' catalog texts, computed here from
+    data so neither the core nor the prompts import the other (AD-1, AD-8, AD-45)."""
     return GUARD_VERSION, guard_hash(guardrail_modules(), read_text(GUARDRAIL_PROMPT_PATH), guardrail_texts())
 
 

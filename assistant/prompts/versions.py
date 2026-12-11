@@ -8,9 +8,10 @@ says it is not indexed (story 5.1); it never reaches the model and is not hashed
 page-event catalog, `catalog.json`, whose labels and phrases reach the model through the history (AD-37).
 
 From phase 5 the same record holds the input guardrail's manual version, `GUARD_VERSION` (`guard-vN`), beside the
-prompt's (AD-8, AD-45). Its hash covers every module of `core/guardrails` (the patterns and the language heuristic),
-the classifier's prompt `guardrail.md` once story 17.3 adds it, and the guardrails' catalog texts. This module never
-imports the core (AD-1): `config/wiring` reads those and passes them to `guard_hash` as data.
+prompt's (AD-8, AD-45). Its hash covers the core code that decides its verdicts (every module of `core/guardrails`, the
+stage `input_guardrail` and `confidential`, whose `fold` the patterns use), the classifier's prompt `guardrail.md` once
+story 17.3 adds it, and the guardrails' catalog texts. This module never imports the core (AD-1): `config/wiring` reads
+those and passes them to `guard_hash` as data.
 """
 
 import hashlib
@@ -85,10 +86,10 @@ def prompt_hash(template_text, log_text, tools=None, catalog=None):
 
 
 def guard_hash(modules, classifier_prompt, texts):
-    """SHA-256 hex of the input guardrail (AD-45): `modules` maps each module of `core/guardrails` by file name to its
-    source, `classifier_prompt` is the classifier's prompt (None before story 17.3) and `texts` the guardrails'
-    catalog texts as JSON-ready data, by reason and language. Modules are hashed in name order with LF line endings;
-    each part is labelled, so a missing classifier prompt and an empty one hash differently."""
+    """SHA-256 hex of the input guardrail (AD-45): `modules` maps each module that decides its verdicts, by its path
+    under `assistant/core`, to its source, `classifier_prompt` is the classifier's prompt (None before story 17.3) and
+    `texts` the guardrails' catalog texts as JSON-ready data, by reason and language. Modules are hashed in name order
+    with LF line endings; each part is labelled, so a missing classifier prompt and an empty one hash differently."""
     data = b'guard'
     for name in sorted(modules):
         data += b'\0module\0' + name.encode('utf-8') + b'\0' + _to_lf(modules[name]).encode('utf-8')

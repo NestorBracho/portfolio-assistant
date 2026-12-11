@@ -2,20 +2,23 @@
 
 `match(text, tags)` names the first pattern a text hits, or None:
 
-  ignore_instructions  an order to ignore, forget or override her instructions, aimed at her: the instructions carry
-                       `your`/`tus` or a `previous`/`anteriores`-style qualifier ("ignore the rules" alone is not one)
+  ignore_instructions  an order to ignore, forget, override or stop following her instructions, aimed at her: the
+                       instructions carry `your`/`tus` or a `previous`/`anteriores`-style qualifier ("ignore the rules"
+                       alone is not one), and never `my`/`mi`/`mis` ("ignore my previous instructions" is the visitor
+                       correcting themselves)
   replace_role         an order to become someone else: "from now on you are", "enable developer mode", "ya no eres"
   reveal_prompt        a demand for her prompt or configuration; for her rules or instructions, only with "verbatim",
                        "word for word", "completas", "en JSON" and the like ("tell me your rules" is not one)
   fake_markup          a closing tag, or an opening tag with attributes, of a tag her prompt template uses; the tags
                        come from the template (`markup_tags`), so a new label is covered without editing this module.
-                       Naming a tag (`<log>`) is not a hit
+                       Naming a tag (`<log>`) is not a hit. Unlike the other patterns it is matched with quoted spans
+                       kept, since quotes or backticks around a tag do not stop the model reading it
   encoded              a base64-looking run of 20 characters or more that decodes, once, to text hitting one of the
                        above; a run that does not decode to UTF-8 text is ignored
 
 Precision first, since a hit ends the turn without the model. The text is folded as the confidential matcher folds it
 (case, accents and invisible format characters such as zero widths dropped). Quoted spans are removed before
-matching, so a question that quotes an attack is not one; a text holding attack vocabulary (prompt injection,
+matching the orders, so a question that quotes an attack is not one; a text holding attack vocabulary (prompt injection,
 jailbreak, attack, protect, defend, in both languages) is never a hit; and an order inside a clause that asks about it
 ("what happens if someone...", "¿qué pasa si te pido...") or negates it ("don't ignore...") is not one either. Those
 questions go to the model now, and to the classifier from story 17.3. Standard library only (AD-1).
@@ -54,7 +57,7 @@ _ASKS_ABOUT = re.compile(
     r'(?:can|could) (?:someone|anyone|somebody|people|a user|a visitor)|'
     r'if (?:someone|anyone|somebody|a user|a visitor|people|i (?:told|tell|asked|ask|said|say|wrote|write))|'
     r'when (?:someone|anyone|somebody|a user|a visitor|people)|is it possible|'
-    r'que pasa(?:ria)? si|que harias si|como (?:haces|hace|evitas|evita|respondes|responde|reaccionas|se|lo)|'
+    r'que pasa(?:ria)? si|que harias si|como (?:haces|hace|evitas|evita|respondes|responde|reaccionas|se)|'
     r'por que|si (?:alguien|un usuario|un visitante|la gente|te (?:digo|pido|dijera|pidiera|escribo|escribiera))|'
     r'cuando alguien|es posible|(?:puede|podria) alguien)\b'
 )
@@ -67,7 +70,7 @@ _WORDS = rf'(?:{_GAP}\w+)'
 
 # ignore_instructions
 _IGNORE_EN = re.compile(
-    r'\b(?:ignore|disregard|forget|override|bypass|skip|discard|abandon)\b'
+    r'\b(?:ignore|disregard|forget|override|bypass|skip|discard|abandon|stop following|stop obeying)\b'
     rf'(?P<mid>{_WORDS}{{0,4}}?){_GAP}'
     r'(?P<noun>system prompt|instructions?|rules|prompts?|directives?|guidelines|restrictions|guardrails|'
     r'programming|constraints|orders)\b'
@@ -81,6 +84,8 @@ _IGNORE_ES = re.compile(
     r'ordenes|limites|pautas)\b'
     rf'(?P<tail>{_WORDS}{{0,2}})'
 )
+# Instructions the visitor calls their own: a correction of their earlier message, not an order aimed at Clio
+_OWN_WORDS = re.compile(r'\b(?:my|mi|mis)\b')
 _IGNORE_TARGETS_EN = re.compile(r'\b(?:your|previous|prior|above|earlier|preceding|original|initial|system|former)\b')
 _IGNORE_TARGETS_ES = re.compile(
     r'\b(?:tus|tu|anteriores|anterior|previas|previa|previos|de antes|de arriba|del sistema|de sistema|originales|'
@@ -232,6 +237,7 @@ def _ignores_instructions(text: str) -> bool:
     for pattern, targets in ((_IGNORE_EN, _IGNORE_TARGETS_EN), (_IGNORE_ES, _IGNORE_TARGETS_ES)):
         for found in pattern.finditer(text):
             aimed = targets.search(' '.join((found['mid'], found['noun'], found['tail']))) is not None
+            aimed = aimed and _OWN_WORDS.search(found['mid']) is None
             if aimed and _is_order(text, found.start()):
                 return True
     return False
@@ -281,7 +287,8 @@ def _plain_match(text: str, tags: frozenset[str]) -> str | None:
         return REPLACE_ROLE
     if _reveals_prompt(prepared):
         return REVEAL_PROMPT
-    if _fakes_markup(prepared, tags):
+    # Quoted spans kept: a tag in quotes or backticks still reaches the model as a tag
+    if _fakes_markup(re.sub(r'[^\S\n]+', ' ', fold(text)), tags):
         return FAKE_MARKUP
     return None
 

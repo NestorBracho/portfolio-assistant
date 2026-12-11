@@ -329,9 +329,15 @@ def test_the_guard_version_is_guard_v_and_a_number_and_the_highest_recorded():
     assert GUARD_VERSION == _highest('guard-v')
 
 
-def test_the_guard_hash_covers_every_module_of_core_guardrails():
+def test_the_guard_hash_covers_the_code_that_decides_the_verdicts():
     modules = wiring.guardrail_modules()
-    assert {'__init__.py', 'patterns.py', 'language.py'} <= set(modules)
+    assert set(modules) == {
+        'guardrails/__init__.py',
+        'guardrails/patterns.py',
+        'guardrails/language.py',
+        'stages/input_guardrail.py',
+        'confidential.py',
+    }
 
 
 @pytest.mark.parametrize('part', ['text', 'module'])
@@ -341,7 +347,7 @@ def test_a_guardrail_change_without_a_version_bump_fails_naming_the_hash_to_reco
         texts['injection']['en'] = [texts['injection']['en'][0] + ' Edited.', *texts['injection']['en'][1:]]
         monkeypatch.setattr(wiring, 'guardrail_texts', lambda: texts)
     else:
-        modules['patterns.py'] += '\n# an edited pattern\n'
+        modules['guardrails/patterns.py'] += '\n# an edited pattern\n'
         monkeypatch.setattr(wiring, 'guardrail_modules', lambda: modules)
     expected = guard_hash(modules, None, texts)
 

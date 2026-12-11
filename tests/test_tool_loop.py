@@ -262,6 +262,20 @@ def test_the_cap_is_checked_before_the_first_call_with_the_knowledge_usage():
     assert model.calls == []
 
 
+def test_the_cap_is_checked_before_the_first_call_with_the_guards_usage():
+    # Phase 5 (AD-7, AD-45): the input guardrail's own calls count against the cap like the embedding's
+    guard = usage(input_tokens=1_000_000, output_tokens=0)
+    model = FakeLanguageModel()
+    cap = Decimal('5')
+
+    turn = replace(_turn(month_spend_eur=cap - cost_eur(guard, PRICES)), guard_usages=(guard,))
+    outcome = _stage(model, cap_eur=cap)(turn)
+
+    assert isinstance(outcome, Reply)
+    assert outcome.reason is Reason.BUDGET_REACHED
+    assert model.calls == []
+
+
 def test_the_cap_reached_mid_turn_stops_before_the_next_call():
     model = FakeLanguageModel(script=[asks(CASE_CALL), answers('Never sent.')])
     first_call = cost_eur(usage('tool_use'), PRICES)
