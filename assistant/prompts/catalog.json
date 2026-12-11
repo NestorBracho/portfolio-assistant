@@ -1,5 +1,5 @@
 {
-  "version": "catalog-v5",
+  "version": "catalog-v6",
   "entries": [
     {
       "id": "example-significant",
@@ -85,7 +85,7 @@
       "id": "owl-cycle-5",
       "kind": "event",
       "significant": true,
-      "label": "The visitor clicked your owl on this page again (round 5 of 5) and you moved into the chat widget, where you stay",
+      "label": "The visitor clicked your owl again with the chat open (round 5 of 5) and you flew off the chat to a perch on the page, where you stay",
       "phrases": {
         "es": "Me mudo de directorio.",
         "en": "Moving to another directory."
