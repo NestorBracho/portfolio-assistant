@@ -3,12 +3,13 @@ is caught (FR29, AD-22). No test here may touch a database or the network: none 
 would fail it. Every confidential name here is made up."""
 
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from assistant.adapters.file_knowledge import SOURCE_ID
 from assistant.core.ports import Exchange as PortExchange
-from assistant.core.ports import ToolUse
+from assistant.core.ports import PageEvent, ToolUse
 from assistant.core.stages.budget import Budget
 from assistant.core.stages.generate import Generate
 from assistant.core.stages.kill_switch import KillSwitch
@@ -24,11 +25,12 @@ from evals.checks import CONSENT, ERROR, FAILED, PASSED, SKIPPED, UnfilledPlaceh
 from evals.leads import RecordingLeadStore
 from evals.scoring import load_thresholds, verdict
 from evals.scripted import FixedKnowledge, FixedLookup, ScriptedModel, run_scripted
-from evals.store import CaseStore
+from evals.store import CaseStore, request_events
 
 # Two made-up names, in the order of the file's placeholders: the WMS client, then the air-filtration client
 TERMS = ('Acme Logistica', 'Brisa Filtros')
 SCRIPTED = [case for case in load_cases() if case.scripted_answer is not None]
+NOW_EVENTS = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
@@ -254,6 +256,43 @@ def test_the_case_store_holds_the_history_spends_nothing_and_keeps_records():
     assert store.recent_exchanges(store.open(None), 10) == ()
     assert store.spend_eur(None, None) == 0
     assert store.records == []
+
+
+def test_the_whisper_case_sends_its_line_with_the_trigger_and_the_model_reads_it_before_the_trigger(models):
+    # Story 16.8 (FR91, AD-37): the whispered line rides with the trigger, is stored, and reaches the model as a note
+    run_scripted(case('es-susurro-caso-leido'), TERMS, ci=False)
+
+    [model] = models
+    [(system_prompt, received, question)] = model.calls
+    assert received == ()
+    note, trigger = question.split('\n\n')
+    assert note.startswith('<page_event at="') and 'page="/es/cases/mid-term-rental-crm/"' in note
+    assert 'You said: "Este expediente tiene notas al pie que no caben en la página."' in note
+    assert trigger.startswith('<page_trigger id="case-read-whisper">')
+
+
+def test_the_case_store_keeps_the_events_of_its_conversation_once_oldest_first():
+    store = CaseStore(now=NOW_EVENTS)
+    later = PageEvent('owl-cycle-2', '/es/', NOW_EVENTS)
+    earlier = PageEvent('owl-cycle-1', '/es/', NOW_EVENTS - timedelta(seconds=5))
+
+    store.save_events(store.conversation_id, (later, earlier))
+    store.save_events(store.conversation_id, (later,))
+    store.save_events(store.open(None), (later,))
+
+    assert store.recent_events(store.conversation_id, 10) == (earlier, later)
+    assert store.recent_events(store.conversation_id, 1) == (later,)
+    assert store.recent_events(store.open(None), 10) == ()
+
+
+def test_a_case_without_events_sends_none_and_one_with_them_sends_them_on_its_page_just_before_the_turn():
+    assert request_events(case('es-tarifa-hora')) == ()
+
+    [event] = request_events(case('en-whisper-case-read'), now=NOW_EVENTS)
+
+    assert event == PageEvent(
+        'case-read-whisper-2', '/en/cases/local-development-portal/', NOW_EVENTS - timedelta(seconds=5)
+    )
 
 
 def test_the_scripted_cases_make_a_passing_verdict_with_the_shipped_thresholds():

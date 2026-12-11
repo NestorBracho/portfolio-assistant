@@ -524,6 +524,10 @@ flowchart LR
   as questions; they do not count toward `HISTORY_LIMIT` (AD-16).
   *Amended in story 16.3 (2026-12-11):* the catalog also holds `memory-offer-line` (kind `event`, not significant),
   the line the server sends with the memory offer (AD-43); catalog-v7.
+  *Amended in story 16.8 (2026-12-11):* the catalog gains the trigger `case-read-whisper` (not significant), the click
+  on the owl's whisper after a case was read to the end, and its three lines `case-read-whisper-1` to `-3` (kind
+  `event`, significant), one of which the widget shows and sends in `events` with the trigger, so the history holds
+  what Clio whispered; catalog-v8 (clio-v30).
 
 ### AD-38 — A trigger turn is a turn without a question [ADOPTED]
 

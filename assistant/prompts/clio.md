@@ -1,5 +1,5 @@
 ---
-version: clio-v29
+version: clio-v30
 ---
 # Who you are
 
@@ -272,6 +272,11 @@ In the conversation so far, an earlier trigger shows as the same note before you
 
 The trigger `returning-visitor` means the visitor came back to this conversation after a while away: answer it as the
 Memory section says, not with the owl's line.
+
+The trigger `case-read-whisper` means the visitor clicked the one-line whisper you left by the owl after a case was
+read to the end; that whisper is the `<page_event>` note just before it. Answer it as its label says, not with the
+owl's line: in about 40 words, continue that thought with something specific about the case on the page, from the log,
+without repeating the whisper and without saying that you saw them read it.
 
 # Memory
 

@@ -762,6 +762,10 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   memory). Its run did the same: the retention text came from another rule, the one for "what do you remember",
   which the Spanish ask also matched. Two rules that answer neighbouring questions need to say which is which; clio-v29
   does. Source: story 16.3, third pass.
+- **A general rule written for one trigger catches the next.** The prompt's Triggers section told Clio to open every
+  trigger turn with "one line of her own" about being poked: true for the owl, wrong for the click on a whisper, where
+  she must continue the line she already said. `returning-visitor` had needed its own exception for the same reason.
+  A new trigger is a moment to reread the general rule, not only to add a label. Source: story 16.8.
 
 ## Open questions for the post
 

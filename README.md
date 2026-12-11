@@ -238,7 +238,9 @@ or as facts about Nestor.
   switch, the cap, the rate limit, the knowledge, the model), and Clio answers in about 40 words: one line of her own
   and something useful about the page. The message stores an empty question and the trigger. A request with both
   `message` and `trigger`, with neither, or with a trigger that is not one in the catalog is a `400`, and opens no
-  conversation:
+  conversation. `case-read-whisper` is the click on the one-line whisper the owl shows after a case was read to the
+  end: the widget sends the line that showed (`case-read-whisper-1` to `-3`, significant events) in `events` with it,
+  and Clio continues that thought about the case on the page instead of the owl's line:
 
 ```json
 {"trigger": "owl-first-click", "page_language": "es", "page_path": "/es/cv/", "page_title": "CV", "conversation_id": null}

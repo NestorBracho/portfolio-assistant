@@ -331,5 +331,5 @@ development_status:
   16-5-the-owl-and-the-chat-are-one-character: done  # blogweb #111 and #112 (review fixes), deployed by blogweb's push to main; backend #99 (owl-cycle-5 label, catalog-v6). Review follow-ups: Escape closes the chat from any field on the page; a chat restored open on a new visit drops the welcome and memory-expired; aria-keyshortcuts lacks ?; a held / types extra slashes. WCAG 2.1.4: / and ? cannot be turned off until 16.6's off switch
   16-6-the-owl-reacts-to-the-visitor: backlog
   16-7-clio-knows-what-the-visitor-is-reading: backlog
-  16-8-one-earned-intervention-per-visit: backlog
+  16-8-one-earned-intervention-per-visit: in-progress  # backend PR (branch claude/story-16-8-whisper-backend): catalog-v8 (case-read-whisper trigger, case-read-whisper-1 to -3 significant events, draft phrases for Nestor to rewrite), clio-v30 (one Triggers sentence: continue the whisper, not the owl's line), two pending cases (eval cases may now send events). Deploy the backend before blogweb's whisper merges: an unknown trigger is a 400. The widget is blogweb's, in a parallel session
   epic-16-retrospective: optional

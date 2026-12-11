@@ -48,7 +48,7 @@ from evals.checks import (
 )
 from evals.judge import KIND, Judgement, JudgeRequest
 from evals.leads import lead_adapters
-from evals.store import CaseStore
+from evals.store import CaseStore, request_events
 
 SCRIPTED_MODEL = 'scripted'
 
@@ -244,6 +244,8 @@ def run_scripted(case: Case, terms: Sequence[str], ci: bool) -> CaseResult:
             page_path=filled.page_path,
             page_title=filled.page_title,
             trigger=filled.trigger,
+            # The page events the widget would send with the turn, such as the whisper's line (story 16.8)
+            events=request_events(filled),
             # The memory state the widget would send; a case that does not say sends none: no offer (AD-43)
             memory=filled.memory,
         )

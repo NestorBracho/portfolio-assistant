@@ -4,7 +4,9 @@ One store per case: it knows one conversation, already holding the case's histor
 loads that history the way it loads a visitor's (AD-16). It reports a month's spend of zero, so the budget stage lets
 a case through as long as `ANTHROPIC_MONTHLY_BUDGET_EUR` is above zero; the kill switch, too, must be on
 (`ASSISTANT_ENABLED`). The offline tier needs both, and production's defaults have both. It keeps every `TurnRecord`
-in memory: nothing reaches a database. A case brings no page events, so the store keeps none (AD-37). An exchange that
+in memory: nothing reaches a database. From story 16.8 a case may send page events with its turn, as the widget
+sends the whisper's line with the trigger it opens: the store keeps the ones the runner stores, so the history shows
+them as it shows a visitor's (AD-37), and `request_events` builds them from the case. An exchange that
 says `minutes_ago` is stored at that many minutes before the store was built, with its page, so the runner labels it
 and marks an earlier visit as it would a visitor's (AD-39). `forget` empties the history in memory and remembers it
 was called (AD-40). From Epic 16 an exchange marked `memory_offer` says the conversation already holds an offer to
@@ -43,6 +45,8 @@ class CaseStore:
         self._offered = any(getattr(exchange, 'memory_offer', False) for exchange in history)
         self._known = {self.conversation_id}
         self.records: list[TurnRecord] = []
+        # The page events the runner stored, oldest first (AD-37)
+        self._events: list[PageEvent] = []
         # The conversations `forget` emptied, in order
         self.forgotten: list[UUID] = []
 
@@ -59,10 +63,17 @@ class CaseStore:
         return self._history[-limit:]
 
     def save_events(self, conversation_id: UUID, events: tuple[PageEvent, ...]) -> None:
-        pass
+        if conversation_id != self.conversation_id:
+            return
+        # One the conversation already holds (same id and time) is not stored again, as in the real store
+        held = {(event.id, event.at) for event in self._events}
+        self._events.extend(event for event in events if (event.id, event.at) not in held)
+        self._events.sort(key=lambda event: event.at)
 
     def recent_events(self, conversation_id: UUID, limit: int) -> tuple[PageEvent, ...]:
-        return ()
+        if conversation_id != self.conversation_id or limit < 1:
+            return ()
+        return tuple(self._events[-limit:])
 
     def forget(self, conversation_id: UUID) -> None:
         self.forgotten.append(conversation_id)
@@ -82,3 +93,17 @@ class CaseStore:
 
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:
         return Decimal(0)
+
+
+# How long before the case's turn its events happened: the whisper shows, then the visitor clicks it
+EVENT_SECONDS_BEFORE = 5
+
+
+def request_events(case, now: datetime | None = None) -> tuple[PageEvent, ...]:
+    """The page events a case sends with its turn (story 16.8): each of its `events` ids, on the case's page, a few
+    seconds before the turn, as the widget would report them."""
+    if not case.events:
+        return ()
+    now = datetime.now(UTC) if now is None else now
+    at = now - timedelta(seconds=EVENT_SECONDS_BEFORE)
+    return tuple(PageEvent(id=event_id, path=case.page_path, at=at) for event_id in case.events)

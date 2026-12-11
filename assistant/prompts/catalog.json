@@ -1,5 +1,5 @@
 {
-  "version": "catalog-v7",
+  "version": "catalog-v8",
   "entries": [
     {
       "id": "example-significant",
@@ -239,6 +239,46 @@
       "phrases": {
         "es": "¿Te abro ficha en el archivo? Así la próxima vez no empiezo de cero, y yo nunca pierdo una ficha.",
         "en": "Shall I open a file on you in the archive? Then next time I won't start from scratch, and I never lose a file."
+      }
+    },
+    {
+      "id": "case-read-whisper",
+      "kind": "trigger",
+      "significant": false,
+      "label": "The visitor read a case on this page to the end, your one-line whisper by the owl offered to say more about it, and they clicked it; continue that thought about the case they were reading, briefly, without repeating the whisper",
+      "phrases": {
+        "es": "Le pides a Clío que siga.",
+        "en": "You ask Clio to go on."
+      }
+    },
+    {
+      "id": "case-read-whisper-1",
+      "kind": "event",
+      "significant": true,
+      "label": "the visitor read a case on this page to the end and you whispered this one line by the owl, unasked, offering to say more about it",
+      "phrases": {
+        "es": "Este expediente tiene notas al pie que no caben en la página.",
+        "en": "This file has footnotes that didn't fit on the page."
+      }
+    },
+    {
+      "id": "case-read-whisper-2",
+      "kind": "event",
+      "significant": true,
+      "label": "the visitor read a case on this page to the end and you whispered this one line by the owl, unasked, offering to say more about it",
+      "phrases": {
+        "es": "El resto de este caso lo archivé en otra carpeta.",
+        "en": "I filed the rest of this case in another folder."
+      }
+    },
+    {
+      "id": "case-read-whisper-3",
+      "kind": "event",
+      "significant": true,
+      "label": "the visitor read a case on this page to the end and you whispered this one line by the owl, unasked, offering to say more about it",
+      "phrases": {
+        "es": "De este caso guardo un detalle que me gusta más que el titular.",
+        "en": "From this case I kept a detail I like better than the headline."
       }
     }
   ]
