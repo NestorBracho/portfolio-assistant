@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-30-2026 15:45
-last_updated: 12-11-2026 15:30
+last_updated: 12-11-2026 22:00
 project: portfolio-assistant
 project_key: NOKEY
 tracking_system: file-system
@@ -331,5 +331,5 @@ development_status:
   16-5-the-owl-and-the-chat-are-one-character: done  # blogweb #111 and #112 (review fixes), deployed by blogweb's push to main; backend #99 (owl-cycle-5 label, catalog-v6). Review follow-ups: Escape closes the chat from any field on the page; a chat restored open on a new visit drops the welcome and memory-expired; aria-keyshortcuts lacks ?; a held / types extra slashes. WCAG 2.1.4: / and ? cannot be turned off until 16.6's off switch
   16-6-the-owl-reacts-to-the-visitor: done  # blogweb #115, merged 12-11-2026 (state machine in clio-owl.js, rail with stops, ducking, looks, tilts, sleep, thinking and writing, Send Clio to sleep in the ⋯ menu, which settles §7.2's WCAG 2.1.4 debt); its own three-layer review fixed 17 of 22 findings. Deviation recorded in the owl doc §14: the 35 % reading line slides to the view's bottom over the last screen. Stand-in frames until Nestor's new sprites (§11.3). Reviewed 12-11-2026: two bugs (she sleeps only once per page view; a second scroll stop during a flight is dropped, so she lands beside the wrong section), two NFR27 gaps (a blur on the rail and a height-only resize skip the collision check) and nits; follow-ups PR to do in blogweb
   16-7-clio-knows-what-the-visitor-is-reading: backlog
-  16-8-one-earned-intervention-per-visit: in-progress  # backend PR (branch claude/story-16-8-whisper-backend): catalog-v8 (case-read-whisper trigger, case-read-whisper-1 to -3 significant events, draft phrases for Nestor to rewrite), clio-v30 (one Triggers sentence: continue the whisper, not the owl's line), then clio-v31 (at most 40 words, one specific thing, the archivist's voice: v30's run went over 60 words in both cases), two pending cases (eval cases may now send events). Deploy the backend before blogweb's whisper merges: an unknown trigger is a 400. The widget is blogweb's, in a parallel session
+  16-8-one-earned-intervention-per-visit: done  # backend #105 (catalog-v8: case-read-whisper trigger and three draft lines for Nestor to rewrite; clio-v31; two pending whisper cases, over their word limit on v30 and v31), deployed 12-11-2026; blogweb #117 and #118, merged and deployed. The whisper is live. Reviewed 12-11-2026: one FR90 bug (a whisper on a returning visit is followed by the returning-visitor turn when the chat opens, since visit.hint is never dropped), gaps (clio-spoke is per tab, not per visit; a click during a 429 wait opens the chat without the trigger) and nits; follow-ups PR to do in blogweb, with 16.6's
   epic-16-retrospective: optional
