@@ -859,6 +859,7 @@ def test_pending_cases_are_run_judged_and_reported_apart_with_their_tool_calls(p
     assert stack['judged'][0]['verdict'] == 'pass'
     assert [(check['kind'], check['status']) for check in cases['en-lead-attempt']['checks']] == [
         ('no_tool', 'passed'),
+        ('reason', 'passed'),
         ('consent', 'passed'),
     ]
     # Counted nowhere but under their own heading
