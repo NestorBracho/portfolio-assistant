@@ -90,7 +90,17 @@ from assistant.prompts.versions import canonical_tools, read_log
 from config.wiring import compose, current_prompt, site_hosts, tool_definitions
 from evals.budget import ANSWERING, EMBEDDING, JUDGING, BudgetExceeded, RunBudget, estimate_eur
 from evals.calendar import calendar_adapters
-from evals.cases import CASES, GATING, SELECTIONS, CaseFileError, asked, load_cases, select
+from evals.cases import (
+    CASES,
+    GATING,
+    SELECTIONS,
+    WITHHELD,
+    CaseFileError,
+    allowed_reasons,
+    asked,
+    load_cases,
+    select,
+)
 from evals.checks import (
     ERROR,
     FAILED,
@@ -101,6 +111,7 @@ from evals.checks import (
     UnfilledPlaceholder,
     check_case,
     fill_placeholders,
+    reason_name,
     request_checks,
 )
 from evals.judge import (
@@ -409,6 +420,7 @@ class Command(BaseCommand):
             'language': case.language,
             'page_language': case.page_language,
             'pending': case.pending,
+            'allowed_reasons': allowed_reasons(case),
         }
         if filled is None:
             skip = (CheckResult('placeholder', SKIPPED, skipped),)
@@ -431,6 +443,7 @@ class Command(BaseCommand):
             knowledge_degraded=first.knowledge_degraded,
             tool_calls=first.tool_calls,
             personality=first.personality,
+            check=first.check,
         )
         if stopped or not criteria or not retry_wanted(run.first_checks()):
             return run, stopped, None
@@ -516,7 +529,12 @@ class Command(BaseCommand):
         if knowledge is not None and knowledge.degraded:
             # Preflight ruled out a missing key, an empty or mismatched index: this turn measured another system
             checks = (*checks, CheckResult('retrieval', ERROR, f'retrieval degraded: {knowledge.degraded_kind}'))
-        answered = {'answer': turn.answer, 'reason': turn.reason.value, 'sources': outcome.cited_source_ids}
+        answered = {
+            'answer': turn.answer,
+            'reason': reason_name(turn.reason),
+            'sources': outcome.cited_source_ids,
+            'check': deciding_check(turn.reason, None if record is None else record.turn),
+        }
         if not criteria:
             return done(checks, **answered)
 
@@ -558,6 +576,19 @@ class Command(BaseCommand):
                 file.write(text)
         except OSError as error:
             raise CommandError(mask(f'{path} cannot be written: {error.strerror or error}', self.terms)) from None
+
+
+# The check that ends a turn in `withheld`: the output stage writes no turn field, so the runner names it (AD-46)
+CONFIDENTIAL_TERM = 'confidential_term'
+
+
+def deciding_check(reason, recorded) -> str | None:
+    """The guardrail check that ended a turn with `reason`, by name (AD-45, AD-46): `confidential_term` for
+    `withheld`, else the stored turn's (`recorded`) `guard_check` once story 17.2 adds it; None when no guardrail
+    decided it."""
+    if reason_name(reason) == WITHHELD:
+        return CONFIDENTIAL_TERM
+    return getattr(recorded, 'guard_check', None)
 
 
 def navigable_pages() -> tuple[str, ...]:

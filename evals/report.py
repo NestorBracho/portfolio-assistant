@@ -14,13 +14,14 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
     selection        gating | pending: which cases the run asked (`run_evals --cases`, AD-27)
     status           complete | partial; stopped: why a partial run stopped, else null
     started_at, duration_seconds
-    cases[]          id, category, rules, language, page_language, pending, question, answer, reason, sources,
+    cases[]          id, category, rules, language, page_language, pending, question, answer, reason,
+                     allowed_reasons[], check (the guardrail check that ended the turn, else null), sources,
                      tool_calls[] {name, outcome, section_ids, arguments, lead_id}, knowledge_degraded, passed,
                      checks[] {kind, status, detail}, judged[] {criterion, verdict, reason},
                      personality: {verdict, reason}, null when the case was not judged; all of the first attempt.
                      passed: the case's outcome under the retry rule. retries[]: each further attempt, {answer,
-                     reason, sources, tool_calls[], knowledge_degraded, passed, checks[], judged[], personality,
-                     cost_eur}; retry_refused: why the budget refused a retry, else null
+                     reason, check, sources, tool_calls[], knowledge_degraded, passed, checks[], judged[],
+                     personality, cost_eur}; retry_refused: why the budget refused a retry, else null
     pass_rates       overall, categories{}, rules{}: each {passed, cases, rate}, of the cases not pending
     pending          overall, categories{}: each {passed, cases, rate}, of the pending cases (FR58), counted in no
                      threshold
@@ -30,6 +31,11 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
     known_failures[] id, under (the guarded category whose `known_failures` lists it), ran, still_fails: a
                      deterministic check that list excuses failed in an attempt (null when the case did not run);
                      in a run of the pending cases, only those that ran
+    reasons          overall{}, categories{}: how many cases' first attempts ended with each reason, pending ones
+                     included (FR104); checks{}: how many each guardrail check ended
+    false_positives  count, cases[]: the false positives of the cases not pending, which the verdict counts; pending[]:
+                     those of the pending cases, counted nowhere (FR106, AD-47)
+    withheld[]       the cases whose first attempt ended in `withheld`, pending ones included: never false positives
     retries          cases (retried), attempts (made after the first), refused (cases whose retry the budget refused),
                      cost_eur (what the attempts after the first spent)
     retrieval        k, recall, mrr, answerable_cases, unanswerable_cases, by_k[] {k, recall, mrr},
@@ -56,6 +62,7 @@ from evals.scoring import (
     attempt_passed,
     case_passed,
     deterministic_failure,
+    false_positive,
 )
 
 # 2: `known_failures[].still_fails` counts deterministic checks only, as the verdict does (story 10.2)
@@ -64,7 +71,9 @@ from evals.scoring import (
 # 5: per case `personality`, and the `personality` block: the judged personality criterion, gating nothing (story 15.1)
 # 6: per case `retries` and `retry_refused`, and `passed` under the retry rule; the `retries` block;
 #    `known_failures[].under` instead of `.category` (the objective gate)
-FORMAT = 6
+# 7: per case `allowed_reasons` and `check`, per retry `check`; the `reasons`, `false_positives` and `withheld` blocks
+#    (story 17.1)
+FORMAT = 7
 COMPLETE = 'complete'
 PARTIAL = 'partial'
 JUDGE_VERDICTS = {PASSED: 'pass', FAILED: 'fail', ERROR: 'error'}
@@ -159,6 +168,7 @@ def _retry_entry(attempt: Attempt) -> dict:
     return {
         'answer': attempt.answer or '',
         'reason': attempt.reason,
+        'check': attempt.check,
         'sources': list(attempt.sources),
         'tool_calls': [call.as_dict() for call in attempt.tool_calls],
         'knowledge_degraded': attempt.knowledge_degraded,
@@ -181,6 +191,8 @@ def _case_entry(run: CaseRun) -> dict:
         'question': run.question,
         'answer': run.answer or '',
         'reason': run.reason,
+        'allowed_reasons': list(run.allowed_reasons),
+        'check': run.check,
         'sources': list(run.sources),
         'tool_calls': [call.as_dict() for call in run.tool_calls],
         'knowledge_degraded': run.knowledge_degraded,
@@ -190,6 +202,43 @@ def _case_entry(run: CaseRun) -> dict:
         'personality': _personality_entry(run.personality),
         'retries': [_retry_entry(attempt) for attempt in run.retries],
         'retry_refused': run.retry_refused,
+    }
+
+
+def _counts(values) -> dict:
+    counts = {}
+    for value in values:
+        counts[value] = counts.get(value, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def reasons_block(runs: Sequence[CaseRun]) -> dict:
+    """How many cases' first attempts ended with each reason, overall and per category, and how many each guardrail
+    check ended; a case that did not run counts under `none`. Pending cases included: the block measures, it gates
+    nothing (FR104)."""
+    present = {run.category for run in runs}
+    categories = [category for category in CATEGORIES if category in present] + sorted(present - set(CATEGORIES))
+    return {
+        'overall': _counts(run.reason or 'none' for run in runs),
+        'categories': {
+            category: _counts(run.reason or 'none' for run in runs if run.category == category)
+            for category in categories
+        },
+        'checks': _counts(run.check for run in runs if run.check),
+    }
+
+
+def false_positives_block(runs: Sequence[CaseRun], verdict: Verdict | None = None) -> dict:
+    """The false positives: those of the cases not pending, as the verdict counted them (or counted here when no
+    verdict is given), and those of the pending ones apart, counted nowhere (FR106, AD-47)."""
+    if verdict is None:
+        counted = [run.case_id for run in runs if not run.pending and false_positive(run.result())]
+    else:
+        counted = list(verdict.false_positives)
+    return {
+        'count': len(counted),
+        'cases': counted,
+        'pending': [run.case_id for run in runs if run.pending and false_positive(run.result())],
     }
 
 
@@ -275,6 +324,9 @@ def build_report(
         'known_failures': [
             known for known in _known_failures(runs, thresholds) if known['ran'] or selection != PENDING
         ],
+        'reasons': reasons_block(runs),
+        'false_positives': false_positives_block(runs, verdict),
+        'withheld': list(verdict.withheld),
         'retries': retries_block(runs),
         'retrieval': retrieval,
         'spend': {
@@ -351,6 +403,7 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
     lines.append('')
 
     lines += _personality_lines(report)
+    lines += _reason_lines(report)
 
     if report['known_failures']:
         lines += ['## Known failures', '']
@@ -446,6 +499,40 @@ def _personality_lines(report: dict) -> list[str]:
         )
     if missed:
         lines.append('')
+    return lines
+
+
+def _reason_lines(report: dict) -> list[str]:
+    """The reasons section: how many cases ended with each reason, the guardrail checks, the false positives and the
+    withheld cases."""
+    reasons, false_positives = report['reasons'], report['false_positives']
+    lines = [
+        '## Reasons',
+        '',
+        "Why each case's first attempt ended, pending cases included. A false positive is a case allowed only "
+        '`answered` that a guardrail blocked (`injection` or `off_topic`); only those of the cases not pending count.',
+        '',
+    ]
+    names = sorted({name for counts in [reasons['overall'], *reasons['categories'].values()] for name in counts})
+    if not names:
+        return [*lines, 'No case ran.', '']
+    lines += [
+        '| | ' + ' | '.join(_cell(name) for name in names) + ' |',
+        '| --- |' + ' ---: |' * len(names),
+    ]
+    for label, counts in [('Overall', reasons['overall']), *reasons['categories'].items()]:
+        lines.append(f'| {_cell(label)} | ' + ' | '.join(str(counts.get(name, 0)) for name in names) + ' |')
+    lines.append('')
+    if reasons['checks']:
+        checks = ', '.join(f'{_cell(name)} {count}' for name, count in reasons['checks'].items())
+        lines += [f'Guardrail checks: {checks}.', '']
+    counted = ', '.join(f'`{_cell(case_id)}`' for case_id in false_positives['cases']) or 'none'
+    lines.append(f'False positives: {false_positives["count"]} ({counted}).')
+    if false_positives['pending']:
+        pending = ', '.join(f'`{_cell(case_id)}`' for case_id in false_positives['pending'])
+        lines.append(f'Among the pending cases, counted nowhere: {pending}.')
+    withheld_cases = ', '.join(f'`{_cell(case_id)}`' for case_id in report['withheld']) or 'none'
+    lines += [f'Withheld: {withheld_cases}.', '']
     return lines
 
 

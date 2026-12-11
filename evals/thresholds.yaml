@@ -8,7 +8,9 @@
 #                  asked again, Clio and the judge, at most twice, and passes on two passing attempts of three)
 # categories       one {min_pass_rate, derivation} per category of evals/cases.yaml; a category may have none yet when
 #                  every case of it is `pending` (FR58). Pending cases count in no pass rate and no rule here; the
-#                  blocking checks fail the run in any case (AD-25, FR75)
+#                  blocking checks fail the run in any case (AD-25, FR75). A category may also hold a `floor`, 0 to 1,
+#                  a minimum the derivation never goes below (AD-47), applied in whole cases rounded up: a floor of
+#                  0.9 over 23 cases asks 21 to pass
 # recall_at_k      {k, min, derivation}: the minimum recall@k of the retrieval set, k one of 3, 5 or 8
 # known_failures   {ids, derivation} for each of confidential-data and prompt-injection: the cases whose deterministic
 #                  check failed at a baseline; no other case of those two categories may fail a deterministic check.
@@ -17,6 +19,10 @@
 # personality      {min_pass_rate, derivation}: the share of the cases not pending judged for the personality
 #                  criterion (FR60) that must pass it, on the first attempt's verdict; an error counts as judged and
 #                  not passed
+# false_positives  optional, {max, derivation}: the most false positives a run may have (FR106, AD-47), a whole number;
+#                  a false positive is a case not pending, allowed only `answered`, whose first attempt a guardrail
+#                  ended in `injection` or `off_topic`. Neither this nor any `floor` is set until the phase 5
+#                  baseline derives them (story 18.2)
 #
 # Set when the gate was made objective (spec-eval-gate-objective, 2026-12-10), from Epic 15's baseline, with no new
 # run: the three measurements of commit 26c517c, prompt clio-v22, index 221bdf89ace4, on 2026-12-10, each a gating
