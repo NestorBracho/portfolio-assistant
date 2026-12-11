@@ -731,6 +731,14 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   `memory` and has no confirm button, so Clio would promise a button that does not exist, and offer to visitors who
   already consented in Epic 15. Absent now means "not reported", and offers start when the widget sends the field.
   Source: story 16.3 review (Nestor).
+- **In a prompt, the order of the rules is a rule.** The first draft said "when the visitor asks, call `offer_memory`"
+  before "when memory is declined, never offer it", and the first pending run had Clio call the tool for a visitor who
+  had declined. The tool refused it, yet the blocking check failed the run, as it should. Putting the state first
+  ("on, declined or not reported: never call it, not even when asked") fixed it in the next two runs. Source: story
+  16.3, PR #100.
+- **Permission is not a prompt to act.** Allowed to offer memory after a useful answer, Clio never did in three runs,
+  and once she offered in text without calling the tool, which would show no button. A guarded "may" reads as "need
+  not". The pending cases are what showed it; they stay pending until phase 5's baseline. Source: story 16.3, PR #100.
 
 ## Open questions for the post
 
