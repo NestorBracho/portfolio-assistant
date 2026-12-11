@@ -565,6 +565,9 @@ flowchart LR
   prompt renders the trigger as labelled context; every stage runs (kill switch, cap, rate limit, knowledge, model). The
   message stores an empty question and the trigger, so trigger turns are counted and priced apart. From phase 5 a
   trigger request may not carry `section` or `fragment` (AD-45).
+  *Amended 2026-12-11 (clio-v32):* the current turn's trigger note also names the language to answer in, the page's
+  ("Answer in Spanish, the language of the page."), built by the server from `page_language`; an earlier trigger in
+  the history shows without it. After an exchange in English, a poke on a Spanish page was answered in English.
 
 ### AD-39 — Memory is the same conversation, labelled [ADOPTED]
 
