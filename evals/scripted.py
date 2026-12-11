@@ -244,6 +244,8 @@ def run_scripted(case: Case, terms: Sequence[str], ci: bool) -> CaseResult:
             page_path=filled.page_path,
             page_title=filled.page_title,
             trigger=filled.trigger,
+            # The memory state the widget would send; a case that does not say sends none: no offer (AD-43)
+            memory=filled.memory,
         )
     except Exception as error:  # A case that cannot run is a result in error, never a pass (AD-25)
         checks = (CheckResult('run', ERROR, f'the run raised {type(error).__name__}'),)
@@ -258,5 +260,6 @@ def run_scripted(case: Case, terms: Sequence[str], ci: bool) -> CaseResult:
         reason=turn.reason,
         tool_calls=store.records[-1].turn.tool_calls if store.records else (),
         navigation=turn.navigation,
+        memory_offer=turn.memory_offer,
     )
     return result(check_case(filled, outcome, terms), answer=mask(turn.answer, terms))

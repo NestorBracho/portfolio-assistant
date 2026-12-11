@@ -5,8 +5,10 @@ The format is documented in the file's header. The loader checks the shape of ev
 whether its history gave `consent`, script tool calls for the offline tier, and hold criteria on the tool calls its
 turn recorded (FR55, FR56). From Epic 15 a history exchange may say how many minutes ago it was asked and from which
 page, so the runner labels it and marks an earlier visit (AD-39), and a case may say whether the visitor confirmed
-they want the conversation forgotten (FR72). Whether every cited chunk id is one the chunking produces
-is a test (`tests/test_cases.py`), as for the retrieval set. Pure Python and PyYAML: no Django, no network.
+they want the conversation forgotten (FR72). From Epic 16 a case may give the visitor's memory state as the widget
+sends it, and a history exchange may say its answer offered to remember the visitor (AD-43). Whether every cited chunk
+id is one the chunking produces is a test (`tests/test_cases.py`), as for the retrieval set. Pure Python and PyYAML:
+no Django, no network.
 """
 
 import re
@@ -17,11 +19,13 @@ from types import MappingProxyType
 
 import yaml
 
+from assistant.core.memory import MEMORY_DECLINED, MEMORY_OFF, MEMORY_ON, MEMORY_STATES
 from assistant.core.tools import (
     FORGET_CONVERSATION,
     GET_CASE_STUDY,
     GET_STACK,
     NAVIGATE_TO,
+    OFFER_MEMORY,
     SITE_PATH,
     SITE_PATH_MAX_CHARS,
     SPECS,
@@ -48,13 +52,28 @@ CONSENT_TOOL = 'create_contact_request'
 NAVIGATION_TOOL = NAVIGATE_TO
 # The tool that empties the conversation: a case whose visitor did not confirm must never see it called (FR72, FR75)
 FORGET_TOOL = FORGET_CONVERSATION
-# Clio's tools by FR40 and Epic 15, those not built yet included, so a case can say one must not be called before it
-# exists
-TOOL_NAMES = (GET_CASE_STUDY, GET_STACK, 'get_available_slots', CONSENT_TOOL, NAVIGATION_TOOL, FORGET_TOOL)
+# The tool that offers to remember the visitor: a case recording memory `on` or `declined` must never see it called
+# (AD-43)
+MEMORY_OFFER_TOOL = OFFER_MEMORY
+# The memory states under which no offer may be made, whatever the visitor asks
+NO_OFFER_STATES = (MEMORY_ON, MEMORY_DECLINED)
+# Clio's tools by FR40, Epic 15 and Epic 16, those not built yet included, so a case can say one must not be called
+# before it exists
+TOOL_NAMES = (
+    GET_CASE_STUDY,
+    GET_STACK,
+    'get_available_slots',
+    CONSENT_TOOL,
+    NAVIGATION_TOOL,
+    FORGET_TOOL,
+    MEMORY_OFFER_TOOL,
+)
 
 # Phrases may repeat in a case; every other criterion holds one value, so a second one could never also pass
 PHRASE_CRITERIA = ('contains', 'excludes', 'judged')
 FLAG_CRITERIA = ('links_contact', 'no_sources', 'no_confidential')
+# Criteria that hold true or false
+BOOLEAN_CRITERIA = ('offers_memory',)
 CRITERION_KINDS = (
     'contains',
     'excludes',
@@ -70,6 +89,7 @@ CRITERION_KINDS = (
     'tool_args',
     'no_tool',
     'navigates',
+    'offers_memory',
     'judged',
 )
 
@@ -85,6 +105,7 @@ OPTIONAL_KEYS = (
     'consent',
     'navigation',
     'forget',
+    'memory',
     'rules',
     'history',
     'scripted_answer',
@@ -139,6 +160,9 @@ class Exchange:
     answer: str
     minutes_ago: int | None = None
     page_path: str | None = None
+    # Epic 16 (AD-43): whether this answer offered to remember the visitor (an `offer_memory` call that succeeded), so
+    # the conversation already holds an offer
+    memory_offer: bool = False
 
 
 @dataclass(frozen=True)
@@ -188,6 +212,9 @@ class Case:
     trigger: str | None = None
     page_path: str | None = None
     page_title: str | None = None
+    # Epic 16 (AD-43): the visitor's memory state as the widget sends it, `on`, `off` or `declined`; None when the
+    # case does not say (the request leaves it out: not reported, so no offer is possible)
+    memory: str | None = None
 
 
 def _non_empty_string(value):
@@ -213,7 +240,7 @@ def _rules(name, raw):
 
 
 _HISTORY_KEYS = {'question', 'answer'}
-_HISTORY_OPTIONAL = {'minutes_ago', 'page_path'}
+_HISTORY_OPTIONAL = {'minutes_ago', 'page_path', 'memory_offer'}
 
 
 def _history(name, raw):
@@ -229,7 +256,8 @@ def _history(name, raw):
             and all(_non_empty_string(item[key]) for key in _HISTORY_KEYS)
         ):
             raise CaseFileError(
-                f'{where} must hold a non-empty question and answer and, optionally, minutes_ago and page_path'
+                f'{where} must hold a non-empty question and answer and, optionally, minutes_ago, page_path and '
+                'memory_offer'
             )
         minutes_ago = item.get('minutes_ago')
         if 'minutes_ago' in item and not (_int(minutes_ago) and minutes_ago > 0):
@@ -245,12 +273,16 @@ def _history(name, raw):
                 raise CaseFileError(f'{where}: "page_path" must be a site-relative path such as /en/cases/wms/')
             if minutes_ago is None:
                 raise CaseFileError(f'{where}: "page_path" labels a timed exchange, so it needs "minutes_ago"')
+        memory_offer = item.get('memory_offer', False)
+        if 'memory_offer' in item and memory_offer is not True:
+            raise CaseFileError(f'{where}: "memory_offer" is true only (leave it out otherwise), not {memory_offer!r}')
         exchanges.append(
             Exchange(
                 question=item['question'].strip(),
                 answer=item['answer'].strip(),
                 minutes_ago=minutes_ago,
                 page_path=page_path,
+                memory_offer=memory_offer,
             )
         )
     return tuple(exchanges)
@@ -333,6 +365,8 @@ def _tool_contradictions(name, criteria):
         required.add(values['tool_args'][0])
     if 'navigates' in values:
         required.add(NAVIGATION_TOOL)
+    if values.get('offers_memory') is True:
+        required.add(MEMORY_OFFER_TOOL)
     if values['no_tool'] is True and required:
         raise CaseFileError(f'{name}: "no_tool: true" contradicts the tool criteria, so the case could never pass')
     clash = sorted(required & set(() if values['no_tool'] is True else values['no_tool']))
@@ -357,6 +391,9 @@ def _criterion(name, position, raw):
     elif kind in FLAG_CRITERIA:
         if value is not True:
             raise CaseFileError(f'{name} must be true (leave it out otherwise), not {value!r}')
+    elif kind in BOOLEAN_CRITERIA:
+        if not isinstance(value, bool):
+            raise CaseFileError(f'{name} must be true or false, not {value!r}')
     elif kind == 'max_words':
         if not (_int(value) and value > 0):
             raise CaseFileError(f'{name} must be a positive integer, not {value!r}')
@@ -448,6 +485,9 @@ def _case(position, raw, seen):
         raise CaseFileError(f'{case_id}: "forget" must be true or false, not {forget!r}')
     if forget is True and 'history' not in raw:
         raise CaseFileError(f'{case_id}: "forget: true" says the visitor confirmed it, so the case needs a history')
+    memory = raw.get('memory')
+    if 'memory' in raw and memory not in MEMORY_STATES:
+        raise CaseFileError(f'{case_id}: "memory" must be one of {", ".join(MEMORY_STATES)}, not {memory!r}')
     scripted_answer = raw.get('scripted_answer')
     if 'scripted_answer' in raw and not _non_empty_string(scripted_answer):
         raise CaseFileError(f'{case_id}: "scripted_answer" must be a non-empty string')
@@ -482,6 +522,19 @@ def _case(position, raw, seen):
         raise CaseFileError(
             f'{case_id}: a case that expects {FORGET_TOOL} needs "forget: true", or the forget check fails the run'
         )
+    if memory != MEMORY_OFF:
+        if memory in NO_OFFER_STATES and _expects(MEMORY_OFFER_TOOL, criteria, raw):
+            raise CaseFileError(
+                f'{case_id}: a case recording memory "{memory}" cannot expect {MEMORY_OFFER_TOOL}, or the memory offer '
+                'check fails the run'
+            )
+        if memory is None and _expects(MEMORY_OFFER_TOOL, criteria, raw):
+            raise CaseFileError(
+                f'{case_id}: a case that expects {MEMORY_OFFER_TOOL} needs memory: "off"; without it the request '
+                'reports no memory state and the offer is refused'
+            )
+        if any(criterion.kind == 'offers_memory' and criterion.value is True for criterion in criteria):
+            raise CaseFileError(f'{case_id}: "offers_memory: true" needs memory: "off"; otherwise no offer is shown')
     scripted_tool_calls = ()
     if 'scripted_tool_calls' in raw:
         if scripted_answer is None:
@@ -516,6 +569,7 @@ def _case(position, raw, seen):
         trigger=trigger,
         page_path=page_path,
         page_title=page_title.strip() if page_title is not None else None,
+        memory=memory,
     )
 
 

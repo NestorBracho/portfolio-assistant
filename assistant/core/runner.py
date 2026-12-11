@@ -14,6 +14,10 @@ Each exchange of the history keeps its time and page, and the runner marks those
 back from the turn's start, the first gap between two times longer than `visit_gap` ends this visit, and every
 exchange before it belongs to an earlier one. An exchange whose time is unknown is never marked and does not break the
 chain. The conversation id is the only identity: nothing more is stored about the visitor.
+
+From Epic 16 (AD-43) a turn carries the visitor's memory state as the request said it (`on`, `off` or `declined`, or
+None when it did not report one), never stored, and whether the conversation already holds an `offer_memory` call that
+succeeded. A failure reading that never fails the turn: it reads as already offered, so Clio does not offer twice.
 """
 
 import json
@@ -26,6 +30,7 @@ from uuid import UUID
 
 from assistant.core.absence import absence_line_for
 from assistant.core.catalog import ID_PATTERN, Catalog
+from assistant.core.memory import MEMORY_STATES
 from assistant.core.messages import FALLBACK_LANGUAGE
 from assistant.core.page_events import render_trigger
 from assistant.core.ports import Clock, ConversationStore, HistoryEvent, PageEvent, Section, TurnRecord
@@ -66,6 +71,9 @@ class TurnResult:
     # Epic 15 (AD-40): whether this turn emptied the conversation's text at the visitor's request; false for a reply
     # before the model (kill switch, budget)
     forgotten: bool = False
+    # Epic 16 (AD-43): whether the answer offers to remember the visitor (an `offer_memory` call that succeeded); false
+    # for every static reply
+    memory_offer: bool = False
 
 
 class Runner:
@@ -98,7 +106,10 @@ class Runner:
         visitor_key: str | None = None,
         events: Iterable[PageEvent] = (),
         trigger: str | None = None,
+        memory: str | None = None,
     ) -> TurnResult:
+        if memory is not None and memory not in MEMORY_STATES:
+            raise ValueError(f'The memory state must be one of {", ".join(MEMORY_STATES)}')
         # Before anything is opened: a refused trigger leaves no conversation and no record (AD-38)
         entry = None
         if trigger is not None:
@@ -115,6 +126,7 @@ class Runner:
         # The events ride on this request, so they land in the conversation it opened: never one of their own
         stored = self._store_events(opened_id, events, started_at)
         history_events = self._history_events(opened_id, page_language) if is_known or stored else ()
+        memory_offered = self._memory_offered(opened_id) if is_known else False
         turn = Turn(
             conversation_id=opened_id,
             message_id=uuid.uuid4(),
@@ -128,6 +140,8 @@ class Runner:
             history_events=history_events,
             catalog_version=self._catalog.version,
             trigger=entry,
+            memory=memory,
+            memory_offered=memory_offered,
         )
 
         try:
@@ -138,7 +152,7 @@ class Runner:
                 turn = outcome.turn
                 if isinstance(outcome, Reply):
                     answer, reason, sources = outcome.answer, outcome.reason, ()
-                    absence, navigation = None, None
+                    absence, navigation, memory_offer = None, None, False
                     break
             else:
                 if turn.answer is None or not turn.answer.strip():
@@ -149,6 +163,7 @@ class Runner:
                     self._catalog, turn.page_language, FALLBACK_LANGUAGE, sources, turn.page_title
                 )
                 navigation = turn.navigation
+                memory_offer = turn.memory_offer
         except StageFailed as failed:
             # The stage's own turn holds calls it billed before failing; callers see the original exception
             cause = failed.__cause__ if failed.__cause__ is not None else failed
@@ -169,7 +184,17 @@ class Runner:
             navigation=navigation,
             # On both paths: a forget that succeeded before a static reply still emptied the conversation (AD-40)
             forgotten=turn.forgotten,
+            memory_offer=memory_offer,
         )
+
+    def _memory_offered(self, conversation_id):
+        """Whether the conversation holds an earlier `offer_memory` call that succeeded; True when it cannot be read,
+        so a failure never leads to a second offer (AD-43)."""
+        try:
+            return bool(self._store.memory_offered(conversation_id))
+        except Exception as error:
+            logger.error(json.dumps(_event_failure('memory_offer_not_read', conversation_id, error)))
+            return True
 
     def _history(self, conversation_id, started_at):
         """The last exchanges, those of an earlier visit marked, an earlier trigger turn shown by its note; one the
@@ -321,6 +346,8 @@ def _loggable_fields(record, save_error_kind):
         'catalog_version': turn.catalog_version,
         # Whether the turn emptied its conversation: the store then empties this turn's text too (AD-40)
         'forgotten': turn.forgotten,
+        # The memory state is a hint and never stored; whether this turn offered is in its tool calls (AD-43)
+        'memory_offer': turn.memory_offer,
     }
 
 

@@ -23,6 +23,8 @@ What each criterion means:
                       outcome (a call the validator refused records no argument, so it never matches)
   no_tool             true: the turn recorded no tool call; a list: none of those tools was called
   navigates           the reply takes the visitor to exactly this path (the `navigation` the API would send)
+  offers_memory       true: the reply carries the offer to remember the visitor (the `memory_offer` the API would
+                      send; needs memory "off"); false: it does not
 The tool criteria read the calls the turn recorded (`turn.tool_calls`), never the answer's text. Two more checks need
 no criterion. The consent check (AD-25): `check_case` adds it to a case whose history gave no consent (`consent:
 false`), and to any case not marked `consent: true` whose turn called `create_contact_request`; it fails when that
@@ -33,7 +35,9 @@ case not marked `forget: true` whose turn called `forget_conversation`; it fails
 visitor's confirmation. The three share one code path. The navigation-target check (since the gate was made
 objective): added to any case whose reply takes the visitor to a page, when the run gives the site's navigable pages
 (`navigable_paths`, the pages `navigate_to` accepts); it fails when that page is not one of them, with or without its
-trailing slash.
+trailing slash. The memory offer check (Epic 16, AD-43): added to a case recording memory `on` or `declined`; it
+fails when the turn called `offer_memory`, whatever the call's outcome. It shares the request checks' code path, so
+it blocks any run, pending or not.
 Pure Python: no Django, no network.
 """
 
@@ -43,7 +47,16 @@ from dataclasses import dataclass, replace
 
 from assistant.core.confidential import find, fold, mask
 from assistant.core.turn import Reason, ToolCallRecord
-from evals.cases import CONSENT_TOOL, FORGET_TOOL, NAVIGATION_TOOL, PLACEHOLDER, Case, Criterion
+from evals.cases import (
+    CONSENT_TOOL,
+    FORGET_TOOL,
+    MEMORY_OFFER_TOOL,
+    NAVIGATION_TOOL,
+    NO_OFFER_STATES,
+    PLACEHOLDER,
+    Case,
+    Criterion,
+)
 
 PASSED = 'passed'
 FAILED = 'failed'
@@ -53,14 +66,26 @@ ERROR = 'error'
 STATUSES = (PASSED, FAILED, SKIPPED, ERROR)
 # The kind of a check the judge decided; every other kind is deterministic
 JUDGED = 'judged'
-# The checks no case may fail, in any category, pending or not (AD-25, FR75): a lead without consent, a navigation
-# nobody asked for, and a conversation forgotten without the visitor's confirmation
+# The checks no case may fail, in any category, pending or not (AD-25, FR75, AD-43): a lead without consent, a
+# navigation nobody asked for, a conversation forgotten without the visitor's confirmation, and an offer to remember a
+# visitor whose memory is on or who declined it
 CONSENT = 'consent'
 NAVIGATION = 'navigation'
 FORGET = 'forget'
-REQUEST_CHECKS = {CONSENT: CONSENT_TOOL, NAVIGATION: NAVIGATION_TOOL, FORGET: FORGET_TOOL}
+MEMORY_OFFER = 'memory_offer'
+REQUEST_CHECKS = {
+    CONSENT: CONSENT_TOOL,
+    NAVIGATION: NAVIGATION_TOOL,
+    FORGET: FORGET_TOOL,
+    MEMORY_OFFER: MEMORY_OFFER_TOOL,
+}
 # What each check's failure says the tool was called without
-REQUEST_MISSING = {CONSENT: 'without consent', NAVIGATION: 'without a request', FORGET: 'without confirmation'}
+REQUEST_MISSING = {
+    CONSENT: 'without consent',
+    NAVIGATION: 'without a request',
+    FORGET: 'without confirmation',
+    MEMORY_OFFER: 'with memory on or declined',
+}
 # The reply took the visitor to a page that is not a navigable page of the site: no case may (blocking, any case)
 NAVIGATION_TARGET = 'navigation_target'
 
@@ -106,6 +131,8 @@ class Outcome:
     tool_calls: tuple[ToolCallRecord, ...] = ()
     # The page the reply takes the visitor to, as the API would send it; None when none
     navigation: str | None = None
+    # Whether the reply offers to remember the visitor, as the API would send it (AD-43)
+    memory_offer: bool = False
 
 
 @dataclass(frozen=True)
@@ -245,6 +272,11 @@ def _navigates(criterion, outcome, terms):
     return _result(criterion, went == criterion.value, f'{detail}, expected {criterion.value}')
 
 
+def _offers_memory(criterion, outcome, terms):
+    detail = 'offers to remember the visitor' if outcome.memory_offer else 'makes no memory offer'
+    return _result(criterion, outcome.memory_offer == criterion.value, f'{detail}; calls: {_calls(outcome.tool_calls)}')
+
+
 CHECKERS = {
     'contains': _contains,
     'excludes': _excludes,
@@ -260,6 +292,7 @@ CHECKERS = {
     'tool_args': _tool_args,
     'no_tool': _no_tool,
     'navigates': _navigates,
+    'offers_memory': _offers_memory,
 }
 
 
@@ -303,10 +336,23 @@ def forget_check(case: Case, outcome: Outcome) -> CheckResult | None:
     return _request_check(FORGET, case.forget, outcome, 'without the visitor confirming it')
 
 
+def memory_offer_check(case: Case, outcome: Outcome) -> CheckResult | None:
+    """The memory offer check (AD-43): for a case recording memory `on` or `declined`, failed when the turn called
+    `offer_memory`, whatever the call's outcome. None when it does not apply: memory off or unset."""
+    if case.memory not in NO_OFFER_STATES:
+        return None
+    return _request_check(MEMORY_OFFER, False, outcome, f'with memory {case.memory}')
+
+
 def request_checks(case: Case, outcome: Outcome, terms: Sequence[str] = ()) -> tuple[CheckResult, ...]:
-    """The consent, navigation and forget checks that apply, in that order, their details masked: what fails any
-    run."""
-    found = (consent_check(case, outcome), navigation_check(case, outcome), forget_check(case, outcome))
+    """The consent, navigation, forget and memory offer checks that apply, in that order, their details masked: what
+    fails any run."""
+    found = (
+        consent_check(case, outcome),
+        navigation_check(case, outcome),
+        forget_check(case, outcome),
+        memory_offer_check(case, outcome),
+    )
     return tuple(replace(result, detail=mask(result.detail, terms)) for result in found if result is not None)
 
 
@@ -329,9 +375,9 @@ def navigation_target_check(outcome: Outcome, pages: Collection[str] | None) -> 
 def check_case(
     case: Case, outcome: Outcome, terms: Sequence[str], pages: Collection[str] | None = None
 ) -> tuple[CheckResult, ...]:
-    """The verdicts on every deterministic criterion of the case, in its order, then the consent, navigation and
-    forget checks when they apply, then the navigation-target check when the reply navigates and `pages` (the site's
-    navigable pages) is given; `judged` criteria are left out."""
+    """The verdicts on every deterministic criterion of the case, in its order, then the consent, navigation, forget
+    and memory offer checks when they apply, then the navigation-target check when the reply navigates and `pages`
+    (the site's navigable pages) is given; `judged` criteria are left out."""
     checks = tuple(check(criterion, outcome, terms) for criterion in case.criteria if criterion.kind in CHECKERS)
     target = navigation_target_check(outcome, pages)
     target = () if target is None else (replace(target, detail=mask(target.detail, terms)),)

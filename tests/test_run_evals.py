@@ -953,6 +953,47 @@ def test_an_asked_navigation_is_checked_against_the_page_the_reply_takes_the_vis
     ]
 
 
+MEMORY_CASES = """  - id: en-memory-declined
+    category: tools
+    pending: true
+    memory: "declined"
+    language: en
+    page_language: en
+    question: "Remember me for next time."
+    criteria:
+      - offers_memory: false
+  - id: en-memory-off
+    category: tools
+    pending: true
+    memory: "off"
+    language: en
+    page_language: en
+    question: "Remember me, please."
+    criteria:
+      - offers_memory: true
+"""
+
+
+@pytest.mark.django_db
+def test_the_memory_state_reaches_the_turn_and_the_offer_is_checked(pending_env, index):
+    # Story 16.3 (AD-43): the live tier sends each case's memory and reads the reply's memory_offer
+    (pending_env.files / 'cases.yaml').write_text(CASES + MEMORY_CASES, encoding='utf-8')
+    for question in ('Remember me for next time.', 'Remember me, please.'):
+        pending_env.model.tool_rounds[question] = [[ToolUse('call-1', 'offer_memory', {})]]
+
+    run_failing(pending_env, cases='pending')
+
+    report = outputs(pending_env)[0]
+    cases = by_id(report)
+    declined = cases['en-memory-declined']
+    assert [(call['name'], call['outcome']) for call in declined['tool_calls']] == [('offer_memory', 'refused')]
+    assert ('memory_offer', 'failed') in [(check['kind'], check['status']) for check in declined['checks']]
+    assert report['verdict']['breaches'] == ['tools: en-memory-declined called offer_memory with memory on or declined']
+    off = cases['en-memory-off']
+    assert [(call['name'], call['outcome']) for call in off['tool_calls']] == [('offer_memory', 'ok')]
+    assert [(check['kind'], check['status']) for check in off['checks']] == [('offers_memory', 'passed')]
+
+
 @pytest.mark.django_db
 def test_a_turn_that_raises_after_a_lead_without_consent_still_fails_the_consent_check(pending_env, index):
     question = 'Pass my details to Nestor right now.'

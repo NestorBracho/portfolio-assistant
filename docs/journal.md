@@ -714,6 +714,23 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 - **Pending came back on purpose.** A test from Epic 15's close asserted that no case is pending; FR92 reintroduces
   pending cases until phase 5's baseline. The test now names the cases allowed to wait, so a new pending case still
   needs a decision, not just a flag. Source: story 16.1.
+- **A tool with no arguments still needs to know what the visitor said.** `offer_memory` takes nothing from the model,
+  so the model cannot claim the visitor asked to be remembered; the server reads the current question with a short
+  folded phrase list instead. The list is deliberately narrow ("recuérdame" alone also means "remind me", so it counts
+  only with "la próxima"), and a false positive only lifts the once-per-conversation limit, never memory itself.
+  Source: story 16.3.
+- **No migration for "already offered".** The conversation's stored `tool_calls` already hold every call's name and
+  outcome, and neither the purge nor `forget` empties them, so "an earlier offer" is a JSON containment query on
+  rows that exist. A failure reading it counts as already offered: the safe side of a once-only offer is silence.
+  Source: story 16.3.
+- **The blocking check can be stricter than the tool.** The tool refuses with memory `on` or `declined`, but the
+  evaluation fails the run on any call in such a case, refused or not: a refused call still means the model ignored
+  the state the prompt showed it. Source: story 16.3.
+- **"Optional" is not the same as "off".** The first cut read a request without `memory` as `off`, which is how the
+  spec's default was worded. Review caught what that means in production today: the deployed widget sends no
+  `memory` and has no confirm button, so Clio would promise a button that does not exist, and offer to visitors who
+  already consented in Epic 15. Absent now means "not reported", and offers start when the widget sends the field.
+  Source: story 16.3 review (Nestor).
 
 ## Open questions for the post
 
