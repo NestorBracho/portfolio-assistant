@@ -29,7 +29,6 @@ from assistant.core.tools import (
     FORGET_SPEC,
     LEAD_SPEC,
     NAVIGATE_SPEC,
-    OFFER_MEMORY_SPEC,
     SLOTS_SPEC,
     STACK_SPEC,
     ToolContext,
@@ -395,7 +394,6 @@ def test_clios_tools_are_fixed_and_their_definitions_join_spec_and_description()
         'create_contact_request',
         'navigate_to',
         'forget_conversation',
-        'offer_memory',
     ]
     assert list(wiring.CLIO_TOOLS) == names
     definitions = wiring.tool_definitions()
@@ -407,7 +405,6 @@ def test_clios_tools_are_fixed_and_their_definitions_join_spec_and_description()
         LEAD_SPEC.input_schema,
         NAVIGATE_SPEC.input_schema,
         FORGET_SPEC.input_schema,
-        OFFER_MEMORY_SPEC.input_schema,
     ]
     assert all(definition.description.strip() for definition in definitions)
 
@@ -422,7 +419,6 @@ def test_generate_runs_the_tools_over_the_index_with_the_settings_cap_and_prices
         'create_contact_request',
         'navigate_to',
         'forget_conversation',
-        'offer_memory',
     ]
     assert generate._definitions == wiring.tool_definitions()
     assert (generate._cap_eur, generate._prices) == (Decimal('4.5'), settings.MODEL_PRICES)

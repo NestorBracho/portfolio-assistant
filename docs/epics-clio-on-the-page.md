@@ -35,7 +35,7 @@ FR79: `> Clio · AI` (or `IA`) in the header whenever the panel is open, with it
 FR80: the `⋯` menu (new conversation, remember me off by default, privacy); nothing left in `localStorage` without
 it; `/privacy` explains it.
 FR81: requests carry `memory` (`on`, `off`, `declined`); a hint, never consent.
-FR82: `offer_memory`, once per conversation, only when `off`; consent is the click.
+FR82: the server's offer, on the second answered question, once per conversation, only when `off`; consent is the click.
 FR83: "remember me" and "forget me" in the chat; forget also clears the browser's memory.
 FR84: the owl's experience document in `blogweb`, before 16.5 and 16.6.
 FR85: one Clio element per page; the owl is the only entry; cycles with the panel open; keyboard shortcuts.
@@ -45,7 +45,7 @@ FR88: `section` and `fragment` on the request, capped and labelled as visitor da
 FR89: contextual entries: case cards, selected text, code blocks.
 FR90: at most one intervention per visit; the return welcome counts.
 FR91: the end-of-case whisper, from the catalog, without a model call.
-FR92: new cases `pending` until phase 5's baseline; the `offer_memory` deterministic check from the first run.
+FR92: new cases `pending` until phase 5's baseline; the memory offer's deterministic check from the first run.
 
 ### NonFunctional Requirements
 
@@ -125,7 +125,8 @@ it keeps the conversation id, a visit counter and the last visit's date) and "Pr
 
 ### Story 16.3: Clio offers to remember, in character
 
-**Repository:** both. `portfolio-assistant`: the `memory` field, `offer_memory`, the prompt, the cases and the check.
+**Repository:** both. `portfolio-assistant`: the `memory` field, the server's offer, the catalog line, the prompt, the
+cases and the check.
 `blogweb`: the field, the confirm button, "forget" clearing the browser. **Block:** A.
 
 As a visitor who found Clio useful,
@@ -138,15 +139,18 @@ So that I can continue next time without hunting for a setting.
 **Then** it may carry `memory`: `on`, `off` or `declined`, default `off`; anything else is refused with DRF's error
 format; the runner puts it on the turn and the prompt sees it (FR81, AD-39)
 
-**Given** a useful answer in a conversation whose `memory` is `off` and that holds no earlier offer
-**When** Clio answers
-**Then** she may call `offer_memory` and offer, in her voice, to be remembered; the response carries
-`memory_offer: true` (FR82, AD-43)
-**And** a call when `memory` is `on` or `declined`, or after an earlier offer, is refused inside the tool loop
-**And** "remember me" or "acuérdate de mí" gets the same offer without the once-per-conversation limit (FR83)
+**Given** memory `off`, a conversation that holds an answered visitor question and no earlier offer
+**When** the next visitor question is answered
+**Then** the response carries `memory_offer: true` and `memory_offer_line`, one catalog phrase in the page language,
+and Clio's answer holds no offer of its own (FR82, AD-43)
+**And** memory `on`, `declined` or not reported, an earlier offer, a first answer, a trigger turn, a static reply or a
+turn that forgot the conversation carry `memory_offer: false` and `memory_offer_line: null`
+**And** "remember me" or "acuérdate de mí" with memory `off` gets the offer without the once-per-conversation limit,
+and Clio says the button below is theirs; with `on`, `declined` or not reported, no offer, and she answers as today
+(FR83)
 
 **Given** `memory_offer` in the response
-**Then** the widget shows one line in the log and a confirm button; the click turns memory on, as the menu does;
+**Then** the widget shows `memory_offer_line` in the log and a confirm button; the click turns memory on, as the menu does;
 dismissing stores `declined` for the visit
 
 **Given** "forget me"
@@ -155,9 +159,9 @@ date (FR83)
 
 **Given** new cases, `pending`
 **When** the suite runs
-**Then** an offer when `off` after a useful answer passes, and none when `on` or `declined`
-**And** from the first run, a call to `offer_memory` where the case records memory `on` or `declined` fails the run
-(FR92)
+**Then** the offer when `off` on the second answered question, and none when `on`, `declined` or not reported
+**And** from the first run, a reply carrying `memory_offer: true` where the case records memory `on`, `declined` or
+none fails the run (FR92)
 **And** a new prompt version is recorded and every current threshold holds
 
 ### Story 16.4: The owl's behaviour is designed before it is built

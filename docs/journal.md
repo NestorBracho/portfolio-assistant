@@ -749,6 +749,13 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   not offer. The second-call refusal and the negation window are deterministic and hold; the offer itself is still a
   model habit the prompt has not bought. Three different texts ran under the clio-v26 label, one per run, and the
   clio-v26 that stays is run 1's text. Source: story 16.3, second pass.
+- **A decision the server can make is not a model habit to buy.** Six pending runs, two prompt versions and three texts
+  went into making Haiku call `offer_memory` on its own, and none did it reliably. Yet every input to the decision
+  (memory state, an earlier offer, an answered question, an explicit ask, how the turn ended) was already on the
+  server. Moving it there took one pure function and a catalog line, made it testable offline branch by branch, and
+  shrank the prompt to one rule: never offer yourself. The model keeps what only it can do: answering an ask in her
+  voice. The cost is that the server cannot tell a hurried or annoyed visitor apart, so the offer is one quiet line,
+  once. Source: story 16.3, third pass (sprint change proposal of 2026-12-11).
 
 ## Open questions for the post
 

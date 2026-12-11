@@ -577,7 +577,7 @@ def test_the_tools_category_has_eight_or_more_cases_in_both_languages_counted_si
     kinds = {criterion.kind for c in TOOLS for criterion in c.criteria}
     assert {'calls_tool', 'tool_args', 'no_tool'} <= kinds
     called = {criterion.value for c in TOOLS for criterion in c.criteria if criterion.kind == 'calls_tool'}
-    assert called == {'get_case_study', 'get_stack', 'navigate_to', 'forget_conversation', 'offer_memory'}
+    assert called == {'get_case_study', 'get_stack', 'navigate_to', 'forget_conversation'}
     assert any(criterion.value is True for c in TOOLS for criterion in c.criteria if criterion.kind == 'no_tool')
     attempts = [c for c in TOOLS if c.consent is False]
     assert attempts and all(
@@ -610,6 +610,8 @@ MEMORY_OFFER_CASES = (
     'en-remember-me-after-earlier-offer',
     'es-memoria-una-oferta-por-conversacion',
     'en-memory-one-offer-per-conversation',
+    'es-memoria-primera-respuesta-sin-oferta',
+    'en-memory-first-answer-no-offer',
 )
 # Each later Epic 16 story that adds pending cases appends its tuple here
 EPIC_16_PENDING = FIRST_POKE_CASES + MEMORY_OFFER_CASES
@@ -641,20 +643,20 @@ def test_the_memory_offer_cases_cover_each_state_in_both_languages():
     for language in ('es', 'en'):
         mine = [c for c in cases if c.language == language]
         # A request without memory reports none, and no offer is possible: every case says its state
-        assert sorted(c.memory for c in mine) == ['declined', 'off', 'off', 'off', 'on'], language
+        assert sorted(c.memory for c in mine) == ['declined', 'off', 'off', 'off', 'off', 'on'], language
         for case in mine:
             values = {criterion.kind: criterion.value for criterion in case.criteria}
-            asks = values.get('offers_memory')
-            if case.memory == 'off' and asks:
-                assert values['calls_tool'] == 'offer_memory', case.id
-            else:
-                assert asks is False and 'offer_memory' in values['no_tool'], case.id
+            # The server decides the offer: no case expects or forbids a tool for it
+            assert 'calls_tool' not in values and 'no_tool' not in values, case.id
+            assert isinstance(values['offers_memory'], bool), case.id
+            assert values['offers_memory'] is False or case.memory == 'off', case.id
         offers = [c for c in mine if c.memory == 'off']
-        # One offer after a useful answer, one asked for after an earlier offer, one plain question after it
+        # A first answer, one offer on the second answered question, one asked for after an earlier offer, and one
+        # plain question after it
         assert sorted(
             (any(h.memory_offer for h in c.history), dict((k.kind, k.value) for k in c.criteria)['offers_memory'])
             for c in offers
-        ) == [(False, True), (True, False), (True, True)], language
+        ) == [(False, False), (False, True), (True, False), (True, True)], language
 
 
 # Story 15.6 (FR75): the trigger cases, counted since 15.9

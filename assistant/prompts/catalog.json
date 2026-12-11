@@ -1,5 +1,5 @@
 {
-  "version": "catalog-v6",
+  "version": "catalog-v7",
   "entries": [
     {
       "id": "example-significant",
@@ -229,6 +229,16 @@
       "phrases": {
         "es": "Archivo esto como pausa.",
         "en": "Filing this under pause."
+      }
+    },
+    {
+      "id": "memory-offer-line",
+      "kind": "event",
+      "significant": false,
+      "label": "below your answer, the chat offered in your voice to remember the visitor in this browser, with a button only their click turns on; the server decides when, never you",
+      "phrases": {
+        "es": "¿Te abro ficha en el archivo? Así la próxima vez no empiezo de cero, y yo nunca pierdo una ficha.",
+        "en": "Shall I open a file on you in the archive? Then next time I won't start from scratch, and I never lose a file."
       }
     }
   ]

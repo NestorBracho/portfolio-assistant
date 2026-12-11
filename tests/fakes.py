@@ -81,7 +81,7 @@ class FakeConversationStore:
         # The conversations `forget` emptied, in order; `fail_on_forget` makes it raise instead
         self.forgotten = []
         self.fail_on_forget = False
-        # The conversations holding an `offer_memory` call with outcome ok (AD-43); `memory_offered_calls` records
+        # The conversations holding an answer that showed the memory offer (AD-43); `memory_offered_calls` records
         # each query, and `fail_on_memory_offered` makes it raise
         self.offered = set()
         self.memory_offered_calls = []
@@ -128,9 +128,7 @@ class FakeConversationStore:
             question, answer = '', None if answer is None else ''
         self.add_message(turn.conversation_id, question, answer, record.reason, turn.started_at, turn.page_path)
         # As the real store: only an answered turn showed the offer's button (AD-43)
-        if record.reason is Reason.ANSWERED and any(
-            call.name == 'offer_memory' and call.outcome == 'ok' for call in turn.tool_calls
-        ):
+        if record.reason is Reason.ANSWERED and turn.memory_offer:
             self.offered.add(turn.conversation_id)
 
     def memory_offered(self, conversation_id):

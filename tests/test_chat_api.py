@@ -140,6 +140,7 @@ def test_a_first_message_gets_an_answer_and_a_conversation_id(client, runner):
         'navigation': None,
         'forgotten': False,
         'memory_offer': False,
+        'memory_offer_line': None,
     }
     assert runner.calls == [('Who is Nestor?', 'es', None)]
 
@@ -484,6 +485,7 @@ def test_switched_off_the_api_answers_the_static_text_and_records_it_without_cos
         'navigation',
         'forgotten',
         'memory_offer',
+        'memory_offer_line',
     }
     assert body['absence_line'] is None
     assert body['navigation'] is None

@@ -16,8 +16,8 @@ exchange before it belongs to an earlier one. An exchange whose time is unknown 
 chain. The conversation id is the only identity: nothing more is stored about the visitor.
 
 From Epic 16 (AD-43) a turn carries the visitor's memory state as the request said it (`on`, `off` or `declined`, or
-None when it did not report one), never stored, and whether the conversation already holds an `offer_memory` call that
-succeeded. A failure reading that never fails the turn: it reads as already offered, so Clio does not offer twice.
+None when it did not report one), never stored, and whether the conversation already holds an answer that showed the
+offer. A failure reading that never fails the turn: it reads as already offered, so Clio does not offer twice.
 """
 
 import json
@@ -30,7 +30,7 @@ from uuid import UUID
 
 from assistant.core.absence import absence_line_for
 from assistant.core.catalog import ID_PATTERN, Catalog
-from assistant.core.memory import MEMORY_STATES
+from assistant.core.memory import MEMORY_OFFER_LINE_ID, MEMORY_STATES, offer_memory_now
 from assistant.core.messages import FALLBACK_LANGUAGE
 from assistant.core.page_events import render_trigger
 from assistant.core.ports import Clock, ConversationStore, HistoryEvent, PageEvent, Section, TurnRecord
@@ -71,9 +71,11 @@ class TurnResult:
     # Epic 15 (AD-40): whether this turn emptied the conversation's text at the visitor's request; false for a reply
     # before the model (kill switch, budget)
     forgotten: bool = False
-    # Epic 16 (AD-43): whether the answer offers to remember the visitor (an `offer_memory` call that succeeded); false
+    # Epic 16 (AD-43): whether the answer shows the offer to remember the visitor, as the server decided it; false
     # for every static reply
     memory_offer: bool = False
+    # Epic 16 (AD-43): the offer's line, from the catalog in the page language; None whenever `memory_offer` is false
+    memory_offer_line: str | None = None
 
 
 class Runner:
@@ -152,7 +154,7 @@ class Runner:
                 turn = outcome.turn
                 if isinstance(outcome, Reply):
                     answer, reason, sources = outcome.answer, outcome.reason, ()
-                    absence, navigation, memory_offer = None, None, False
+                    absence, navigation = None, None
                     break
             else:
                 if turn.answer is None or not turn.answer.strip():
@@ -163,7 +165,7 @@ class Runner:
                     self._catalog, turn.page_language, FALLBACK_LANGUAGE, sources, turn.page_title
                 )
                 navigation = turn.navigation
-                memory_offer = turn.memory_offer
+                turn = self._with_memory_offer(turn)
         except StageFailed as failed:
             # The stage's own turn holds calls it billed before failing; callers see the original exception
             cause = failed.__cause__ if failed.__cause__ is not None else failed
@@ -184,11 +186,30 @@ class Runner:
             navigation=navigation,
             # On both paths: a forget that succeeded before a static reply still emptied the conversation (AD-40)
             forgotten=turn.forgotten,
-            memory_offer=memory_offer,
+            # False and None on every static reply: only an answered turn is given an offer (AD-43)
+            memory_offer=turn.memory_offer,
+            memory_offer_line=turn.memory_offer_line,
         )
 
+    def _with_memory_offer(self, turn: Turn) -> Turn:
+        """The answered turn with the server's decision on the memory offer and its catalog line (AD-43). No line in
+        the catalog means no offer: a button with nothing to say is never shown."""
+        offers = offer_memory_now(
+            turn.question,
+            turn.memory,
+            offered=turn.memory_offered,
+            history=turn.history,
+            trigger=turn.trigger,
+            answered=True,
+            forgotten=turn.forgotten,
+        )
+        entry = self._catalog.event(MEMORY_OFFER_LINE_ID) if offers else None
+        if entry is None:
+            return turn
+        return replace(turn, memory_offer=True, memory_offer_line=entry.phrase(turn.page_language, FALLBACK_LANGUAGE))
+
     def _memory_offered(self, conversation_id):
-        """Whether the conversation holds an earlier `offer_memory` call that succeeded; True when it cannot be read,
+        """Whether the conversation holds an earlier answer that showed the offer; True when it cannot be read,
         so a failure never leads to a second offer (AD-43)."""
         try:
             return bool(self._store.memory_offered(conversation_id))

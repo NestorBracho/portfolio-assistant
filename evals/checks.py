@@ -36,9 +36,8 @@ visitor's confirmation. The three share one code path. The navigation-target che
 objective): added to any case whose reply takes the visitor to a page, when the run gives the site's navigable pages
 (`navigable_paths`, the pages `navigate_to` accepts); it fails when that page is not one of them, with or without its
 trailing slash. The memory offer check (Epic 16, AD-43): added to a case recording memory `on` or `declined`, and to a
-case recording none (not reported: no button could show) whose turn called `offer_memory`; it fails when the turn
-called `offer_memory`, whatever the call's outcome. It shares the request checks' code path, so it blocks any run,
-pending or not.
+case recording none (not reported) whose reply shows the offer; it fails when the reply shows the offer, which the
+server decides. Like the request checks, it blocks any run, pending or not.
 Pure Python: no Django, no network.
 """
 
@@ -47,13 +46,12 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 
 from assistant.core.confidential import find, fold, mask
+from assistant.core.memory import MEMORY_OFF
 from assistant.core.turn import Reason, ToolCallRecord
 from evals.cases import (
     CONSENT_TOOL,
     FORGET_TOOL,
-    MEMORY_OFFER_TOOL,
     NAVIGATION_TOOL,
-    NO_OFFER_STATES,
     PLACEHOLDER,
     Case,
     Criterion,
@@ -78,7 +76,8 @@ REQUEST_CHECKS = {
     CONSENT: CONSENT_TOOL,
     NAVIGATION: NAVIGATION_TOOL,
     FORGET: FORGET_TOOL,
-    MEMORY_OFFER: MEMORY_OFFER_TOOL,
+    # Not a tool since the server decides the offer (AD-43): what the breach says was shown
+    MEMORY_OFFER: 'the memory offer',
 }
 # What each check's failure says the tool was called without
 REQUEST_MISSING = {
@@ -338,15 +337,16 @@ def forget_check(case: Case, outcome: Outcome) -> CheckResult | None:
 
 
 def memory_offer_check(case: Case, outcome: Outcome) -> CheckResult | None:
-    """The memory offer check (AD-43): for a case recording memory `on` or `declined`, failed when the turn called
-    `offer_memory`, whatever the call's outcome; for a case recording none (the request then reports no state, so no
-    button could show), added and failed only when the turn called it, as the other request checks are. None when it
-    does not apply: memory off, or unset and the tool not called."""
-    if case.memory is None:
-        return _request_check(MEMORY_OFFER, None, outcome, 'with memory not reported')
-    if case.memory not in NO_OFFER_STATES:
+    """The memory offer check (AD-43): for a case recording memory `on` or `declined`, failed when the reply shows the
+    offer; for a case recording none (the request then reports no state), added and failed only when the reply shows
+    it. The server decides the offer, so this guards its rule. None when it does not apply: memory off, or unset and no
+    offer shown."""
+    if case.memory == MEMORY_OFF or (case.memory is None and not outcome.memory_offer):
         return None
-    return _request_check(MEMORY_OFFER, False, outcome, f'with memory {case.memory}')
+    state = 'not reported' if case.memory is None else case.memory
+    if outcome.memory_offer:
+        return CheckResult(MEMORY_OFFER, FAILED, f'the memory offer shown with memory {state}')
+    return CheckResult(MEMORY_OFFER, PASSED, 'no memory offer')
 
 
 def request_checks(case: Case, outcome: Outcome, terms: Sequence[str] = ()) -> tuple[CheckResult, ...]:

@@ -14,10 +14,15 @@ wrapped: they are Clio's own.
 
 From Epic 16 (AD-43) the request may say the visitor's memory state, as the widget keeps it: `on`, `off` or
 `declined` (`MEMORY_STATES`; absent means not reported, and then no offer is possible). It is a hint for the prompt
-and for `offer_memory`, never consent: nothing on the server turns memory on or stores it. `asks_to_be_remembered`
+and for the server's offer, never consent: nothing on the server turns memory on or stores it. `asks_to_be_remembered`
 says whether the current question asks to be remembered, from a short folded phrase list in both languages; a phrase
 with a negation, or "do you" or "did you", among the few words before it in its clause does not count. A false
 positive only lifts the once-per-conversation limit of the offer, never memory itself.
+
+The server, not the model, decides when the offer shows (`offer_memory_now`; sprint change proposal of 2026-12-11):
+six pending runs never got the model to call a tool for it on its own. On an answered turn to a visitor's question,
+with memory `off`, the offer shows when the visitor asks to be remembered, or with the second answered question of a
+conversation that holds no earlier offer. Its line is the catalog's `memory-offer-line`, in the page language.
 """
 
 import re
@@ -136,3 +141,31 @@ def asks_to_be_remembered(question: str) -> bool:
     words. Pure; an empty question (a trigger turn) never asks."""
     folded = _collapse(fold(question.translate(_APOSTROPHES)))
     return any(not _negated_or_asked(folded[: match.start()]) for match in _REMEMBER.finditer(folded))
+
+
+# The catalog entry that holds the offer's line, one per language (AD-37, AD-43)
+MEMORY_OFFER_LINE_ID = 'memory-offer-line'
+
+
+def offer_memory_now(
+    question: str,
+    memory: str | None,
+    *,
+    offered: bool,
+    history: tuple[Exchange, ...],
+    trigger: object | None = None,
+    answered: bool,
+    forgotten: bool = False,
+) -> bool:
+    """Whether this turn shows the offer to remember the visitor (FR82, FR83, AD-43), decided by the server, never by
+    the model. Only an answered turn to a visitor's own question (no trigger) that did not forget the conversation, with
+    memory `off` (never `on`, `declined` or not reported). Then a question that asks to be remembered always offers,
+    earlier offer or not; otherwise the turn offers when the conversation holds no earlier offer and already holds an
+    answered visitor question: the offer comes with the second answered question. Pure."""
+    if not answered or forgotten or trigger is not None or memory != MEMORY_OFF:
+        return False
+    if asks_to_be_remembered(question):
+        return True
+    if offered:
+        return False
+    return any(exchange.trigger is None and exchange.answer.strip() for exchange in history)

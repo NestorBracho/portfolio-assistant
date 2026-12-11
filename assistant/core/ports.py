@@ -299,9 +299,8 @@ class ConversationStore(Protocol):
         ...
 
     def memory_offered(self, conversation_id: UUID) -> bool:
-        """Whether an answered message of the conversation recorded an `offer_memory` call with outcome `ok` (AD-43),
-        from the tool calls it stored (a static reply showed no button, so it does not count): Clio already offered
-        to remember the visitor in it."""
+        """Whether an answered message of the conversation showed the offer to remember the visitor (AD-43), as the
+        message stored it (a static reply showed no button, so it does not count)."""
         ...
 
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:
