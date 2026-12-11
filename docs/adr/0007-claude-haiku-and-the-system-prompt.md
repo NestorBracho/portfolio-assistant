@@ -66,3 +66,6 @@ was changed or removed, so a version always names one prompt. Each message store
 - *Amended on 2026-12-04 ([ADR 10](0010-tools-and-mcp-on-both-sides.md)):* from phase 4 the call carries tools, a turn
   may make up to three calls, and the tool descriptions are covered by the prompt's version and hash. Thinking stays
   disabled; the tool-selection cases decide whether it should not.
+- *Amended on 2026-12-11 ([ADR 11](0011-layered-guardrails-outside-the-model.md)):* the guardrails outside the model
+  arrive in phase 5, as two stages around it. The prompt's own rules stay; a short Haiku call classifies questions
+  before the answering call, under a version and hash of its own.

@@ -779,6 +779,12 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   production. Fresh conversations were fine, which is why the evals never saw it: their trigger cases had no history.
   The fix puts the language in the note itself, built by the server. Source: clio-v32.
 
+- **The one-writer rule finds its own breaches.** Phase 5's first spine draft had the classifier's cost "join
+  `turn.usages`" and the output stage set the deciding check: two fields with a second writer, which AD-17 forbids.
+  The draft read fine; two reviewers who built imaginary stories against it found both in minutes, and a third saw
+  that tying the empty-term-list refusal to `DEBUG` would have failed CI, where `DEBUG` is off and no terms are set.
+  Source: phase 5 architecture.
+
 ## Open questions for the post
 
 - The headline figures are recorded offline (phase 2 above); what is still missing is phase 2's first production
