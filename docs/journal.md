@@ -759,7 +759,9 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 - **A bound beats a ban list.** clio-v27 told Clio never to put the memory state into words; asked to remember a
   visitor who had declined, she still explained how memory works, how long text is kept and that they had said no,
   73 words where 60 were allowed. clio-v28 bounds the answer instead (one or two short sentences, nothing else about
-  memory). Source: story 16.3, third pass.
+  memory). Its run did the same: the retention text came from another rule, the one for "what do you remember",
+  which the Spanish ask also matched. Two rules that answer neighbouring questions need to say which is which; clio-v29
+  does. Source: story 16.3, third pass.
 
 ## Open questions for the post
 
