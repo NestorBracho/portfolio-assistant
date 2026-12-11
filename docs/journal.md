@@ -773,6 +773,11 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   those categories blocks. The same review found that a blocked question, stored like any other, would come back to
   the model on the next turn as recalled history. Neither showed up reading the guardrail on its own; both showed up
   reconciling the PRD with the cases and the memory design it sits on. Source: phase 5 PRD.
+- **The language the model answers in follows the conversation, not the rule.** The prompt said "a trigger note: answer
+  in the language of the page", and the page's language sat at the end of a long system prompt as `es`. Trigger notes
+  and labels are English, so after an exchange in English a poke on a Spanish page came back in English, in
+  production. Fresh conversations were fine, which is why the evals never saw it: their trigger cases had no history.
+  The fix puts the language in the note itself, built by the server. Source: clio-v32.
 
 ## Open questions for the post
 

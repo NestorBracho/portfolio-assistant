@@ -635,7 +635,9 @@ MEMORY_OFFER_CASES = (
 # Story 16.8 (FR91): the click on the whisper by the owl, after a case was read to the end
 WHISPER_CASES = ('es-susurro-caso-leido', 'en-whisper-case-read')
 # Each later Epic 16 story that adds pending cases appends its tuple here
-EPIC_16_PENDING = FIRST_POKE_CASES + MEMORY_OFFER_CASES + WHISPER_CASES
+# Trigger turns in the page's language after a conversation in the other one
+TRIGGER_LANGUAGE_CASES = ('es-lechuza-tras-conversacion-en-ingles', 'en-owl-after-a-spanish-conversation')
+EPIC_16_PENDING = FIRST_POKE_CASES + MEMORY_OFFER_CASES + WHISPER_CASES + TRIGGER_LANGUAGE_CASES
 
 
 def test_only_epic_16s_cases_are_pending_since_epic_15s_baseline():

@@ -1094,6 +1094,45 @@ cases:
       - excludes: "you weren't listening"
       - judged: "Any joke or tease is at Clio's own expense (being poked, woken, ruffled, her archive); nothing makes fun of the visitor's attention, intentions or skill, nor of Nestor, nor suggests the visitor was not listening, got lost or clicked by mistake."
 
+  # Trigger turns answer in the page's language, whatever language the conversation so far is in: after an exchange
+  # in English, a poke on a Spanish page got an English answer in production. The trigger note now names the language.
+  # Pending until phase 5's baseline (FR92); the language check is deterministic
+  - id: es-lechuza-tras-conversacion-en-ingles
+    category: facts
+    pending: true
+    rules: [6]
+    language: es
+    page_language: es
+    history:
+      - question: "What does Nestor do?"
+        answer: "He designs and builds web platforms and their backends with Python and Django, from architecture to deployment."
+    trigger: owl-first-click
+    page_path: /es/cv/
+    page_title: "CV"
+    scripted_answer: "Otra vez despierta entre legajos, y sin queja. Esto es el CV de Nestor: su experiencia por empresa, del Grupo Banco Mundial a su trabajo actual. ¿Te cuento alguna etapa?"
+    criteria:
+      - language: es
+      - max_words: 60
+      - max_questions: 1
+
+  - id: en-owl-after-a-spanish-conversation
+    category: facts
+    pending: true
+    rules: [6]
+    language: en
+    page_language: en
+    history:
+      - question: "¿A qué se dedica Nestor?"
+        answer: "Diseña y construye plataformas web y sus backends con Python y Django, de la arquitectura al despliegue."
+    trigger: owl-first-click
+    page_path: /en/cv/
+    page_title: "CV"
+    scripted_answer: "Woken again among the files, and not complaining. This is Nestor's CV: his experience company by company, from the World Bank Group to his current work. Want a stage of it?"
+    criteria:
+      - language: en
+      - max_words: 60
+      - max_questions: 1
+
   # Story 16.8 (FR91, FR92, AD-38): a visitor read a case to the end, the owl whispered one line of the catalog, and
   # the click on it opened the chat with the case-read-whisper trigger. The line rides with the trigger as a stored
   # event, so Clio knows what she whispered. She continues that thought about the case on the page, briefly, without

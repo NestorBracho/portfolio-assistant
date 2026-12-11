@@ -295,11 +295,31 @@ def test_the_model_reads_the_trigger_note_in_place_of_the_question():
     turn = replace(_turn(), question='', trigger=OWL_CLICK)
     Generate(model, FakeClock(), SystemPrompt('v', 'h', '${log}'))(turn)
     _, _, question = model.calls[0]
-    assert question == render_trigger(OWL_CLICK)
+    assert question == render_trigger(OWL_CLICK, 'es')
     assert question == (
         '<page_trigger id="owl-click">\nthe owl was clicked.\n'
-        'A note of what happened on the page: the visitor typed nothing.\n</page_trigger>'
+        'A note of what happened on the page: the visitor typed nothing.\n'
+        'Answer in Spanish, the language of the page.\n</page_trigger>'
     )
+
+
+@pytest.mark.parametrize(('page_language', 'named'), [('es', 'Spanish'), ('en', 'English')])
+def test_the_trigger_note_names_the_page_s_language_to_answer_in(page_language, named):
+    # A conversation held in the other language pulled trigger answers into it: the note says the page's language
+    model = FakeLanguageModel()
+    turn = replace(_turn(page_language=page_language), question='', trigger=OWL_CLICK)
+
+    Generate(model, FakeClock(), SystemPrompt('v', 'h', '${log}'))(turn)
+
+    _, _, question = model.calls[0]
+    assert f'Answer in {named}, the language of the page.\n</page_trigger>' in question
+
+
+def test_an_earlier_trigger_in_the_history_and_an_unknown_language_name_none():
+    from assistant.core.page_events import render_trigger
+
+    assert 'Answer in' not in render_trigger(OWL_CLICK)
+    assert 'Answer in' not in render_trigger(OWL_CLICK, 'fr')
 
 
 def test_the_knowledge_for_a_trigger_turn_is_asked_with_its_label_and_page():
