@@ -114,7 +114,7 @@ button; hovering or focusing the label shows "Clio is an AI and can get things w
 **Then** it holds "New conversation", "Remember me in this browser" (a checkbox off by default, with one line saying
 it keeps the conversation id, a visit counter and the last visit's date) and "Privacy", a link to `/privacy` (FR80)
 **And** turning memory on or off is one click, and off clears what was kept
-**And** without it, after the tab closes nothing of Clio's is left in `localStorage`
+**And** without it, after the tab closes nothing of Clio's memory is left in `localStorage` (the visitor's theme choice, `clio-light-chosen`, may stay: NFR22 allows it; decided by Nestor on 2026-12-11)
 **And** the 15.7 consent question is gone; its yes and no are the checkbox (FR68 amended)
 
 **Given** `/privacy`
