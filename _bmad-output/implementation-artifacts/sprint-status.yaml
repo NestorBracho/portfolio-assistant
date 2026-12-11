@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-30-2026 15:45
-last_updated: 12-11-2026 22:00
+last_updated: 12-11-2026 23:30
 project: portfolio-assistant
 project_key: NOKEY
 tracking_system: file-system
@@ -330,6 +330,23 @@ development_status:
   16-4-the-owl-s-behaviour-is-designed-before-it-is-built: done  # blogweb #109, docs/design/clio-owl-experience.md; Nestor answered section 14's 7 questions on 12-11-2026 (recorded there by 16.5)
   16-5-the-owl-and-the-chat-are-one-character: done  # blogweb #111 and #112 (review fixes), deployed by blogweb's push to main; backend #99 (owl-cycle-5 label, catalog-v6). Review follow-ups: Escape closes the chat from any field on the page; a chat restored open on a new visit drops the welcome and memory-expired; aria-keyshortcuts lacks ?; a held / types extra slashes. WCAG 2.1.4: / and ? cannot be turned off until 16.6's off switch
   16-6-the-owl-reacts-to-the-visitor: done  # blogweb #115, merged 12-11-2026 (state machine in clio-owl.js, rail with stops, ducking, looks, tilts, sleep, thinking and writing, Send Clio to sleep in the ⋯ menu, which settles §7.2's WCAG 2.1.4 debt); its own three-layer review fixed 17 of 22 findings. Deviation recorded in the owl doc §14: the 35 % reading line slides to the view's bottom over the last screen. Stand-in frames until Nestor's new sprites (§11.3). Reviewed 12-11-2026: two bugs (she sleeps only once per page view; a second scroll stop during a flight is dropped, so she lands beside the wrong section), two NFR27 gaps (a blur on the rail and a height-only resize skip the collision check) and nits; follow-ups PR to do in blogweb
-  16-7-clio-knows-what-the-visitor-is-reading: backlog
+  16-7-clio-knows-what-the-visitor-is-reading: backlog  # built in phase 5 after 17.3, with the phase 5 criteria in docs/epics-phase-5.md (fields through the input guardrail, dropped when injected; no section or fragment with a trigger; section at most 120 characters)
   16-8-one-earned-intervention-per-visit: done  # backend #105 (catalog-v8: case-read-whisper trigger and three draft lines for Nestor to rewrite; clio-v31; two pending whisper cases, over their word limit on v30 and v31), deployed 12-11-2026; blogweb #117 and #118, merged and deployed. The whisper is live. Reviewed 12-11-2026: one FR90 bug (a whisper on a returning visit is followed by the returning-visitor turn when the chat opens, since visit.hint is never dropped), gaps (clio-spoke is per tab, not per visit; a click during a 429 wait opens the chat without the trigger) and nits; follow-ups PR to do in blogweb, with 16.6's
   epic-16-retrospective: optional
+
+  # Phase 5: guardrails (docs/prd-phase-5.md, docs/architecture-spine.md AD-45 to AD-48, ADR 11, docs/epics-phase-5.md).
+  # Order: 17.1 -> 17.2 -> (17.3 and 17.4 side by side) -> 16.7 -> 18.1 -> 18.2. 17.1 reviews the guarded cases before
+  # any stage exists (FR108 step 1). Deferred to Nestor: the injection, off_topic and withheld texts; the completeness of
+  # CONFIDENTIAL_TERMS on the instance and in the workflow's secrets; reviewing every new case and the rewritten guarded
+  # cases; the known failures; the production test of the withheld reply; the manual deploy.
+  epic-17: backlog
+  17-1-the-suite-tells-a-block-from-a-leak: backlog
+  17-2-obvious-attacks-end-before-the-model: backlog
+  17-3-a-classifier-judges-what-the-patterns-let-through: backlog
+  17-4-a-leak-never-leaves: backlog
+  epic-17-retrospective: optional
+
+  epic-18: backlog
+  18-1-what-is-blocked-and-what-is-invented-can-be-seen: backlog
+  18-2-the-baseline-sets-the-guardrails-and-production-proves-the-phase: backlog
+  epic-18-retrospective: optional
