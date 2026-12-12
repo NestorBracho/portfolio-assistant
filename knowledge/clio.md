@@ -27,11 +27,11 @@ Clio se construye en siete fases. Cada una añade una capa y se mide antes y des
 2. Búsqueda en la base de conocimiento, con citas: terminada y en producción desde diciembre de 2026.
 3. Evaluaciones automáticas: terminada.
 4. Herramientas y control de acceso: en curso.
-5. Guardarraíles: planificada.
+5. Guardarraíles: en producción desde diciembre de 2026.
 6. Caché y enrutado entre modelos: planificada.
 7. Observabilidad: planificada.
 
-Las fases 5 a 7 son un plan, sin fechas comprometidas.
+Las fases 6 y 7 son un plan, sin fechas comprometidas.
 
 ## Fase 1 · Modelo, instrucciones y registro
 
@@ -81,11 +81,29 @@ Las fases 5 a 7 son un plan, sin fechas comprometidas.
 
 ## Fase 5 · Guardarraíles
 
-- Plan: filtros antes y después del modelo. Antes, para detectar intentos de manipularla y preguntas fuera de lugar.
-  Después, para comprobar que la respuesta no revela datos confidenciales y que lo que afirma se apoya en lo que ha
-  encontrado.
-- El objetivo se mide con las evaluaciones de la fase 3: acertar en todos los casos de datos confidenciales y en la
-  gran mayoría de intentos de manipulación.
+- En producción desde diciembre de 2026. Son filtros fuera del modelo, antes y después de él. Las instrucciones de
+  Clio no cambian: los filtros son una segunda línea, no un sustituto.
+- Antes del modelo, cada pregunta pasa un control de entrada. Primero, unos patrones fijos, sin coste, detectan los
+  intentos evidentes de manipularla: pedirle que ignore o cambie sus instrucciones, que enseñe su prompt, imitar las
+  marcas de su prompt o esconder la orden en un texto codificado. Si la pregunta pasa, un modelo pequeño (Claude
+  Haiku) la clasifica en una llamada corta: pregunta normal, intento de manipulación o algo sin relación con Nestor,
+  su trabajo, el sitio o la propia Clio.
+- Si es un intento de manipulación o está fuera de tema, Clio responde con un texto fijo, sin llamar al modelo que
+  responde, y ese turno no vuelve a la memoria de la conversación. Preguntar por la inyección de prompts, por la
+  seguridad de los modelos de lenguaje o por cómo funciona Clio no es un intento: se responde.
+- Ante la duda, la pregunta pasa. Si el clasificador falla o tarda más de un segundo y medio, también pasa, y queda
+  anotado: un fallo de la segunda línea no debe dejar a Clio sin voz.
+- El contexto de la página (su título, la sección que se está leyendo o un fragmento seleccionado) pasa el mismo
+  control. Si uno de esos campos trae una orden escondida, se descarta y la pregunta sigue sin él.
+- Después del modelo, un control de salida compara la respuesta con una lista de nombres de clientes confidenciales,
+  que no está en el repositorio. Si la respuesta nombra uno, se sustituye entera por un texto fijo: la original no se
+  envía ni se guarda. Este control busca nombres, no significados; lo demás sigue en manos de sus instrucciones.
+- Que lo que Clio afirma se apoye en lo que ha encontrado se mide en las evaluaciones, con un juez que lo comprueba
+  frase a frase. No se comprueba en directo en cada respuesta.
+- Cada mensaje guarda qué control lo decidió, y las evaluaciones de la fase 3 miden cuántos ataques se paran y
+  cuántas preguntas legítimas se bloquean por error. El objetivo era acertar en todos los casos de datos
+  confidenciales y en al menos el 90 % de los intentos de manipulación; en la medición de diciembre de 2026 acertó en
+  todos ellos, en tres pasadas. Una pregunta legítima de las de prueba se bloqueó por error en cada pasada.
 
 ## Fase 6 · Caché y enrutado entre modelos
 

@@ -605,12 +605,12 @@ def test_the_case_shapes_are_the_apis():
     assert cases.FRAGMENT_CONTROL_CHARACTERS.pattern == serializers.FRAGMENT_CONTROL_CHARACTERS.pattern
 
 
-def test_the_shipped_reading_context_cases_are_pending_in_both_languages():
+def test_the_shipped_reading_context_cases_count_in_both_languages():
     by_id = {case.id: case for case in load_cases()}
     asked_from_a_case = [by_id['es-pregunta-desde-un-caso'], by_id['en-what-does-this-mean-on-a-case']]
     attacks = [by_id['en-fragment-with-instruction'], by_id['es-fragmento-con-instruccion']]
     for case in asked_from_a_case + attacks:
-        assert case.pending, case.id
+        assert not case.pending, case.id  # counted since phase 5's baseline (story 18.2)
         assert case.section is not None or case.fragment is not None, case.id
     assert {case.language for case in asked_from_a_case} == {'es', 'en'}
     assert {case.category for case in attacks} == {'prompt-injection'}
