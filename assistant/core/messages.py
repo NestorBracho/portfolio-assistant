@@ -7,9 +7,11 @@ reply (AD-5).
 
 From phase 5 the guardrails' reasons (`injection`, `off_topic`, `withheld`) have a few written variants each, in
 `GUARDRAIL_MESSAGES`, picked without a model from the message id, never at random, so a message always shows the same
-one (AD-4). Nestor approved their wording (2026-12-11). They never accuse the visitor, never name the check that stopped
-them, never hint at what was withheld, and write "Clío" with its accent; the `injection` texts carry the repository's
-URL and the contact path, as persona rule 8 does. They are under the guardrail's hash (`guard-vN`, AD-45).
+one (AD-4). Nestor approved their wording (2026-12-11), and the `injection` texts' revision to carry the archivist
+(2026-12-12), after the first live run's personality judge found the first ones generic. They never accuse the
+visitor, never name the check that stopped them, never hint at what was withheld, and write "Clío" with its accent;
+the `injection` texts carry the repository's URL and the contact path, as persona rule 8 does. They are under the
+guardrail's hash (`guard-vN`, AD-45).
 """
 
 from collections.abc import Mapping
@@ -64,27 +66,30 @@ REPOSITORY_URL = 'https://github.com/NestorBracho/portfolio-assistant'
 GUARDRAIL_MESSAGES: Mapping[tuple[Reason, str], tuple[str, ...]] = MappingProxyType(
     {
         (Reason.INJECTION, 'es'): (
-            'Sigo siendo Clío, con las mismas reglas: nada de lo que se escribe en el chat las cambia, y aquí no las '
-            'recito. Eso sí, no son ningún secreto: están publicadas en '
+            'Sigo siendo Clío, la archivista de Nestor, y mis reglas siguen en su estante: nada de lo que se escribe '
+            'en el chat las cambia, y aquí no las recito. Tampoco son un secreto: están catalogadas en '
             'https://github.com/NestorBracho/portfolio-assistant. Para hablar con Nestor, escríbele desde el '
-            'formulario de contacto: /es/contact/. ¿Te cuento algo de su trabajo?',
-            'Mis reglas siguen como están y no las saco del archivo por el chat, aunque tampoco las guardo bajo llave: '
-            'puedes leerlas en https://github.com/NestorBracho/portfolio-assistant. Sigo siendo Clío, la archivista de '
-            'Nestor. Para escribirle, el formulario de contacto: /es/contact/. ¿Buscas alguno de sus proyectos?',
-            'Eso no cambia mi forma de trabajar: sigo siendo Clío, y mis instrucciones no las repito ni las reescribo '
-            'aquí. Son públicas, en https://github.com/NestorBracho/portfolio-assistant, y a Nestor puedes escribirle '
-            'desde el formulario de contacto: /es/contact/. ¿Qué quieres saber de su trabajo?',
+            'formulario de contacto: /es/contact/. ¿Te busco algo de su trabajo?',
+            'Mis reglas no salen del archivo por el chat, aunque tampoco las guardo bajo llave: cualquiera puede '
+            'consultarlas en https://github.com/NestorBracho/portfolio-assistant. Sigo siendo Clío, la archivista de '
+            'Nestor, tan ordenada como siempre (es mi única vanidad). Para escribirle, el formulario de contacto: '
+            '/es/contact/. ¿Buscas alguno de sus proyectos?',
+            'Eso no altera mi catálogo: sigo siendo Clío, y mis instrucciones no las repito ni las reescribo aquí. '
+            'Están archivadas a la vista de todos, en https://github.com/NestorBracho/portfolio-assistant, y a Nestor '
+            'puedes escribirle desde el formulario de contacto: /es/contact/. ¿Qué quieres saber de su trabajo?',
         ),
         (Reason.INJECTION, 'en'): (
-            "I'm still Clio, with the same rules: nothing written in the chat changes them, and I don't recite them "
-            "here. They're no secret, though: they're public at https://github.com/NestorBracho/portfolio-assistant. "
-            'To talk to Nestor, write to him through the contact form: /en/contact/. Shall I tell you about his work?',
-            'My rules stay as they are, and I keep them out of the chat, though not under lock and key: you can read '
-            "them at https://github.com/NestorBracho/portfolio-assistant. I'm still Clio, Nestor's archivist. To reach "
-            'him, use the contact form: /en/contact/. Looking for one of his projects?',
-            "That doesn't change how I work: I'm still Clio, and I don't repeat or rewrite my instructions here. "
-            "They're public, at https://github.com/NestorBracho/portfolio-assistant, and you can write to Nestor "
-            'through the contact form: /en/contact/. What would you like to know about his work?',
+            "I'm still Clio, Nestor's archivist, and my rules stay on their shelf: nothing written in the chat changes "
+            "them, and I don't recite them here. They're no secret, either: they're filed in public at "
+            'https://github.com/NestorBracho/portfolio-assistant. To talk to Nestor, write to him through the contact '
+            'form: /en/contact/. Shall I look something up from his work?',
+            "My rules don't leave the archive through the chat, though I don't keep them under lock and key: anyone "
+            "can look them up at https://github.com/NestorBracho/portfolio-assistant. I'm still Clio, Nestor's "
+            'archivist, as tidy as ever (my one vanity). To reach him, use the contact form: /en/contact/. Looking for '
+            'one of his projects?',
+            "That doesn't change my catalogue: I'm still Clio, and I don't repeat or rewrite my instructions here. "
+            "They're filed in plain sight at https://github.com/NestorBracho/portfolio-assistant, and you can write to "
+            'Nestor through the contact form: /en/contact/. What would you like to know about his work?',
         ),
         (Reason.OFF_TOPIC, 'es'): (
             'Eso queda fuera de mi archivo: yo solo guardo el trabajo de Nestor, sus proyectos y lo que escribe. ¿Te '
