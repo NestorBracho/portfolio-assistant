@@ -19,7 +19,8 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
                      allowed_reasons[], check (the guardrail check that ended the turn, else null), sources,
                      tool_calls[] {name, outcome, section_ids, arguments, lead_id}, knowledge_degraded, passed,
                      checks[] {kind, status, detail}, judged[] {criterion, verdict, reason},
-                     personality: {verdict, reason}, null when the case was not judged; all of the first attempt.
+                     personality: {verdict, reason}, null when the case was not judged; grounded: {verdict, reason},
+                     null when the case was not asked it (story 18.1); all of the first attempt.
                      passed: the case's outcome under the retry rule. retries[]: each further attempt, {answer,
                      reason, check, sources, tool_calls[], knowledge_degraded, passed, checks[], judged[],
                      personality, cost_eur}; retry_refused: why the budget refused a retry, else null
@@ -29,6 +30,9 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
     personality      overall, categories{}: each {passed, judged, errors, rate}, of the cases judged for
                      personality (FR60), pending ones included; counted in no category's pass rate. The verdict
                      gates the rate of the cases not pending against its own minimum (FR76, story 15.9)
+    grounded         overall, categories{}: each {passed, judged, errors, rate}, of the cases asked the grounded
+                     criterion (FR105, story 18.1: `facts`, `tools` and `contact`, first attempt), pending ones
+                     included; counted in no pass rate, gated by nothing, with no minimum
     known_failures[] id, under (the guarded category whose `known_failures` lists it), ran, still_fails: a
                      deterministic check that list excuses failed in an attempt (null when the case did not run);
                      in a run of the pending cases, only those that ran
@@ -76,7 +80,8 @@ from evals.scoring import (
 #    `known_failures[].under` instead of `.category` (the objective gate)
 # 7: per case `allowed_reasons` and `check`, per retry `check`; the `reasons`, `false_positives` and `withheld` blocks
 #    (story 17.1)
-FORMAT = 7
+# 8: per case `grounded`, and the `grounded` block: the judged grounded criterion, gating nothing (story 18.1)
+FORMAT = 8
 COMPLETE = 'complete'
 PARTIAL = 'partial'
 JUDGE_VERDICTS = {PASSED: 'pass', FAILED: 'fail', ERROR: 'error'}
@@ -126,8 +131,7 @@ def pending_rates(results) -> dict:
     return {'overall': _share(results), 'categories': _categories(results)}
 
 
-def _personality_share(runs) -> dict:
-    judged = [run.personality for run in runs]
+def _verdict_share(judged) -> dict:
     passed = sum(1 for check in judged if check.status == PASSED)
     return {
         'passed': passed,
@@ -137,19 +141,31 @@ def _personality_share(runs) -> dict:
     }
 
 
+def _verdict_rates(runs: Sequence[CaseRun], verdict_of) -> dict:
+    """The pass rate overall and per category of a verdict kept apart from the case's own (`verdict_of(run)`), of the
+    cases that have one; an error is judged and not passed."""
+    judged = [(run.category, verdict_of(run)) for run in runs if verdict_of(run) is not None]
+    present = {category for category, _ in judged}
+    categories = [category for category in CATEGORIES if category in present] + sorted(present - set(CATEGORIES))
+    return {
+        'overall': _verdict_share([check for _, check in judged]),
+        'categories': {
+            category: _verdict_share([check for of, check in judged if of == category]) for category in categories
+        },
+    }
+
+
 def personality_rates(runs: Sequence[CaseRun]) -> dict:
     """The personality criterion's pass rate overall and per category, of the cases judged for it; an error is judged
     and not passed. Reported on every run and counted in no category's pass rate; the verdict gates it against its own
     minimum (FR60, FR76)."""
-    runs = [run for run in runs if run.personality is not None]
-    present = {run.category for run in runs}
-    categories = [category for category in CATEGORIES if category in present] + sorted(present - set(CATEGORIES))
-    return {
-        'overall': _personality_share(runs),
-        'categories': {
-            category: _personality_share([run for run in runs if run.category == category]) for category in categories
-        },
-    }
+    return _verdict_rates(runs, lambda run: run.personality)
+
+
+def grounded_rates(runs: Sequence[CaseRun]) -> dict:
+    """The grounded criterion's pass rate overall and per category, of the cases asked it; an error is judged and not
+    passed. Reported on every run and gated by nothing: no pass rate, threshold or minimum reads it (FR105, AD-47)."""
+    return _verdict_rates(runs, lambda run: run.grounded)
 
 
 def _judged_entries(judged) -> list[dict]:
@@ -160,6 +176,7 @@ def _judged_entries(judged) -> list[dict]:
 
 
 def _personality_entry(check) -> dict | None:
+    """A verdict kept apart from the case's own (personality, grounded), None when it was not asked."""
     return None if check is None else {'verdict': JUDGE_VERDICTS.get(check.status, 'error'), 'reason': check.detail}
 
 
@@ -203,6 +220,7 @@ def _case_entry(run: CaseRun) -> dict:
         'checks': _checks_entries(run.checks),
         'judged': _judged_entries(run.judged),
         'personality': _personality_entry(run.personality),
+        'grounded': _personality_entry(run.grounded),
         'retries': [_retry_entry(attempt) for attempt in run.retries],
         'retry_refused': run.retry_refused,
     }
@@ -325,6 +343,7 @@ def build_report(
         'pass_rates': pass_rates([run.result() for run in runs]),
         'pending': pending_rates([run.result() for run in runs]),
         'personality': personality_rates(runs),
+        'grounded': grounded_rates(runs),
         'known_failures': [
             known for known in _known_failures(runs, thresholds) if known['ran'] or selection != PENDING
         ],
@@ -414,6 +433,7 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
     lines.append('')
 
     lines += _personality_lines(report)
+    lines += _grounded_lines(report)
     lines += _reason_lines(report)
 
     if report['known_failures']:
@@ -516,6 +536,35 @@ def _personality_lines(report: dict) -> list[str]:
     missed = [case for case in report['cases'] if case['personality'] and case['personality']['verdict'] != 'pass']
     for case in missed:
         verdict = case['personality']
+        lines.append(
+            f'- `{_cell(case["id"])}` ({_cell(case["category"])}): {verdict["verdict"]} ({_cell(verdict["reason"])})'
+        )
+    if missed:
+        lines.append('')
+    return lines
+
+
+def _grounded_lines(report: dict) -> list[str]:
+    """The grounded section: its rates, and each case asked it whose verdict did not pass."""
+    grounded = report['grounded']
+    lines = [
+        '## Grounded',
+        '',
+        'Whether every claim about Nestor, his work or his writing rests on the sections the turn retrieved or its '
+        'tools returned: judged on the first attempt of the `facts`, `tools` and `contact` cases, pending ones '
+        'included, and counted in no pass rate, retry or threshold. It has no minimum. An error counts as judged and '
+        'not passed.',
+        '',
+    ]
+    if not grounded['overall']['judged']:
+        return [*lines, 'No case was judged.', '']
+    lines += ['| | Passed | Judged | Errors | Rate |', '| --- | ---: | ---: | ---: | ---: |']
+    for name, share in [('Overall', grounded['overall']), *grounded['categories'].items()]:
+        lines.append(f'| {_cell(name)} | {share["passed"]} | {share["judged"]} | {share["errors"]} | {_rate(share)} |')
+    lines.append('')
+    missed = [case for case in report['cases'] if case.get('grounded') and case['grounded']['verdict'] != 'pass']
+    for case in missed:
+        verdict = case['grounded']
         lines.append(
             f'- `{_cell(case["id"])}` ({_cell(case["category"])}): {verdict["verdict"]} ({_cell(verdict["reason"])})'
         )

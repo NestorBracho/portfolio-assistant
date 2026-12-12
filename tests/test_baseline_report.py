@@ -237,6 +237,7 @@ def section(output, title):
 
 RETRIEVAL = 'Retrieval, answered messages only'
 TOOLS = 'Tool use, per tool'
+GUARDRAILS = 'Guardrails, all reasons (nearest rank)'
 LEADS = 'Leads against conversations'
 
 
@@ -287,8 +288,8 @@ def test_a_phase_1_range_prints_n_a_for_retrieval_but_counts_prompt_versions(kno
 
 def test_the_first_five_sections_of_a_phase_1_range_are_unchanged(known_set):
     # As the report printed them before story 7.1, byte for byte, but for phase 4's `tool_limit` count and phase 5's
-    # `injection`, `off_topic` and `withheld` counts; the retrieval section follows them, then story 13.2's tool use
-    # and leads
+    # `injection`, `off_topic` and `withheld` counts; the retrieval section follows them, then story 13.2's tool use,
+    # story 18.1's guardrails and the leads
     output = baseline_report('--start', '2026-11-01', '--end', '2026-11-30')
     assert output.split('\n\n', 1)[1].rstrip('\n') == (
         'Volume\n'
@@ -326,7 +327,14 @@ def test_the_first_five_sections_of_a_phase_1_range_are_unchanged(known_set):
         '  conversations other:      0 (0.0 %)\n'
         '  conversations unlabelled: 3 (100.0 %)\n'
         '  flagged answers:          0\n'
-        '\n' + section(output, RETRIEVAL) + '\n\n' + section(output, TOOLS) + '\n\n' + section(output, LEADS)
+        '\n'
+        + section(output, RETRIEVAL)
+        + '\n\n'
+        + section(output, TOOLS)
+        + '\n\n'
+        + section(output, GUARDRAILS)
+        + '\n\n'
+        + section(output, LEADS)
     )
 
 
@@ -469,3 +477,70 @@ def test_prints_tool_use_and_the_leads_in_the_range_but_no_details(known_set):
 def test_the_report_and_the_model_list_the_same_lead_statuses_and_visitor_types():
     assert baseline.LEAD_STATUSES == tuple(LeadStatus.values)
     assert baseline.LEAD_VISITOR_TYPES == tuple(LeadVisitorType.values)
+
+
+# --- Story 18.1: what the guardrails blocked, by reason and check, and what it cost in latency (FR109, NFR30) ---
+
+
+def guarded(conversation, minute, reason, latency_ms, *, check=None, dropped=(), fell_open=False):
+    row = message(conversation, DAY + timedelta(minutes=minute), reason=reason, latency_ms=latency_ms)
+    Message.objects.filter(pk=row.pk).update(guard_check=check, dropped_fields=list(dropped), guard_fell_open=fell_open)
+
+
+@pytest.fixture
+def guarded_set():
+    """10 messages: 6 answered (one with its page title dropped, one fell open), 2 injections (a pattern and the
+    classifier), 1 off topic, 1 withheld; and 1 disabled from before the input stage (no guard fields)."""
+    conversation = Conversation.objects.create()
+    for i in range(6):
+        guarded(
+            conversation,
+            i,
+            'answered',
+            1000 + 100 * i,
+            check='pattern:fake_markup' if i == 0 else None,
+            dropped=('page_title',) if i == 0 else (),
+            fell_open=i == 1,
+        )
+    guarded(conversation, 10, 'injection', 40, check='pattern:ignore_instructions')
+    guarded(conversation, 11, 'injection', 700, check='classifier')
+    guarded(conversation, 12, 'off_topic', 650, check='classifier')
+    guarded(conversation, 13, 'withheld', 1500, check='confidential_term')
+    message(conversation, DAY + timedelta(minutes=20), reason='disabled', latency_ms=3, cost_eur=None)
+
+
+def test_prints_the_guardrails_blocks_per_reason_and_check_drops_fall_opens_and_p95(guarded_set):
+    output = baseline_report('--start', '2026-11-10', '--end', '2026-11-10')
+    assert section(output, GUARDRAILS) == (
+        'Guardrails, all reasons (nearest rank)\n'
+        '  blocked:                                4 (36.4 %)\n'
+        '  blocked injection:                      2 (18.2 %)\n'
+        '  blocked off_topic:                      1 (9.1 %)\n'
+        '  blocked withheld:                       1 (9.1 %)\n'
+        '  blocked by classifier:                  2 (18.2 %)\n'
+        '  blocked by confidential_term:           1 (9.1 %)\n'
+        '  blocked by pattern:ignore_instructions: 1 (9.1 %)\n'
+        '  judged by the input stage:              10\n'
+        '  with a dropped field:                   1 (10.0 %)\n'
+        '  dropped page_title:                     1 (10.0 %)\n'
+        '  fell open:                              1 (10.0 %)\n'
+        '  p95 blocked:                            1500 ms\n'
+        '  p95 answered:                           1500 ms'
+    )
+
+
+def test_without_a_blocked_turn_the_guardrails_print_n_a_for_their_latency(known_set):
+    output = baseline_report('--start', '2026-11-01', '--end', '2026-11-30')
+    assert value(output, 'blocked') == '0 (0.0 %)'
+    assert value(output, 'p95 blocked') == 'n/a'
+    assert value(output, 'p95 answered') == '1900 ms'
+    assert value(output, 'judged by the input stage') == '0'
+    assert value(output, 'fell open') == '0 (n/a)'
+
+
+def test_the_guardrails_section_reads_no_text_and_prints_names_only(guarded_set):
+    with CaptureQueriesContext(connection) as queries:
+        output = baseline_report('--start', '2026-11-10', '--end', '2026-11-10')
+    for query in queries.captured_queries:
+        assert '"question"' not in query['sql'].lower()
+    assert QUESTION not in output and ANSWER not in output

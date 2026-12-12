@@ -55,6 +55,7 @@ def _run(command, stdin):
         'evals/budget.py',
         'evals/store.py',
         'evals/management/commands/run_evals.py',
+        'evals/lookup.py',
         'evals/ci.py',
         'evals/thresholds.yaml',
         'requirements.txt',
@@ -90,6 +91,7 @@ def test_a_change_to_a_behaviour_path_runs_live(path):
         'evals/judge-review-281b85c.yaml',
         'evals/management/commands/export_judge_review.py',
         'evals/management/commands/compare_judge_review.py',
+        'evals/management/commands/guard_report.py',
         'assistant/api/views.py',
         'assistant/api/serializers.py',
         'assistant/api/throttling.py',
@@ -116,6 +118,7 @@ def test_every_evals_file_is_either_live_or_named_as_not_live():
         'evals/offline-questions.yaml',
         'evals/management/commands/export_judge_review.py',
         'evals/management/commands/compare_judge_review.py',
+        'evals/management/commands/guard_report.py',
     }
     tracked = subprocess.run(
         ['git', 'ls-files', 'evals'], cwd=ROOT, capture_output=True, text=True, check=True

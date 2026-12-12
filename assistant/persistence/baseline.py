@@ -3,7 +3,9 @@
 Phase 1's five sections come first; story 7.1 appends how retrieval behaved (cited sources, degradations, index and
 prompt versions), and story 13.2 how the turns used their tools (calls and outcomes per tool) and, last, the leads
 against the conversations (by status and visitor type). The command prints one range per run; whoever reads it
-compares a phase 1 run with a phase 2 run line by line.
+compares a phase 1 run with a phase 2 run line by line. Story 18.1 adds, after the tools, what the guardrails did: the
+blocks per reason and per check, the page fields dropped, the fall-opens and the latency of blocked turns against
+answered ones (FR109, NFR30).
 
 The `baseline_report` command reads `Message.objects.values(*METRIC_FIELDS)` for a UTC date range and hands the rows
 to `report()`, with the leads created in the same range as `LEAD_FIELDS` rows, then prints `render()` of the result.
@@ -47,6 +49,11 @@ METRIC_FIELDS = (
     # Story 13.2: the tools the turn called (AD-34). Only each call's name and outcome are read; its section ids and
     # arguments are never printed, and it holds no lead's details
     'tool_calls',
+    # Story 18.1: what the guardrails recorded (FR109, AD-8, AD-45, AD-46): the deciding check by name, the page fields
+    # dropped by name, and whether the input stage fell open. Never the text judged or a term
+    'guard_check',
+    'dropped_fields',
+    'guard_fell_open',
 )
 
 # The only columns of a lead the report reads: never its name, company, email or message (NFR16)
@@ -232,8 +239,48 @@ def leads(rows: Sequence[Row], lead_rows: Sequence[Row]) -> Section:
     return Section('Leads against conversations', tuple(lines))
 
 
+# The reasons a guardrail ends a turn with (AD-45, AD-46)
+BLOCKED = (Reason.INJECTION, Reason.OFF_TOPIC, Reason.WITHHELD)
+
+
+def _p95(values: Sequence[int]) -> str:
+    return f'{percentile(values, 95)} ms' if values else NOT_AVAILABLE
+
+
+def guardrails(rows: Sequence[Row]) -> Section:
+    """Story 18.1: the turns the guardrails blocked, per reason and per deciding check, as shares of the messages; the
+    page fields dropped and the fall-opens of the input stage, over the messages it judged (`guard_fell_open` not
+    null); and p95 latency of blocked turns against answered ones (NFR30). Names and counts only: never a text or a
+    term."""
+    blocked = [row for row in rows if row['reason'] in BLOCKED]
+    lines = [('blocked', _counted(len(blocked), len(rows)))]
+    by_reason = Counter(row['reason'] for row in blocked)
+    lines += [(f'blocked {reason.value}', _counted(by_reason[reason.value], len(rows))) for reason in BLOCKED]
+    # The check that decided each block; one that only dropped a page field of an answered turn counts below
+    checks = _by_name((row['guard_check'] for row in blocked), 'unknown')
+    lines += [(f'blocked by {name}', _counted(n, len(rows))) for name, n in checks]
+    judged = [row for row in rows if row['guard_fell_open'] is not None]
+    lines.append(('judged by the input stage', str(len(judged))))
+    dropped = Counter(field for row in judged for field in (row['dropped_fields'] or ()))
+    lines.append(('with a dropped field', _counted(sum(1 for row in judged if row['dropped_fields']), len(judged))))
+    lines += [(f'dropped {name}', _counted(dropped[name], len(judged))) for name in sorted(dropped, key=str.casefold)]
+    lines.append(('fell open', _counted(sum(1 for row in judged if row['guard_fell_open']), len(judged))))
+    lines.append(('p95 blocked', _p95([row['latency_ms'] for row in blocked])))
+    lines.append(('p95 answered', _p95([row['latency_ms'] for row in _answered(rows)])))
+    return Section('Guardrails, all reasons (nearest rank)', tuple(lines))
+
+
 # In print order. The leads print after them, last
-SECTIONS: tuple[Callable[[Sequence[Row]], Section], ...] = (volume, latency, cost, cut_off, labels, retrieval, tools)
+SECTIONS: tuple[Callable[[Sequence[Row]], Section], ...] = (
+    volume,
+    latency,
+    cost,
+    cut_off,
+    labels,
+    retrieval,
+    tools,
+    guardrails,
+)
 
 
 def report(rows: Iterable[Row], lead_rows: Iterable[Row] = ()) -> list[Section]:
