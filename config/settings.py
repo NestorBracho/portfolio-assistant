@@ -273,10 +273,14 @@ NAVIGATION_FIXED_PATHS = tuple(
 # and the history labels the exchanges before it as an earlier visit
 VISIT_GAP_MINUTES = _positive_int('VISIT_GAP_MINUTES', '30')
 
-# The guardrails (FR98, AD-45): the most characters a chat request's visitor fields may hold together (the question
-# and the page title, and from story 16.7 the section and the fragment). The API refuses a longer request before any
-# stage, beside each field's own limit. With today's fields (1000 + 120) the default 1500 cannot be reached: it starts
-# to bind when story 16.7 adds the section and the fragment
+# Reading context (story 16.7, FR88, AD-44): the most characters of page text a visitor may select and send with a
+# question, after trimming. It bounds what a contextual turn adds to the prompt, so it stays inside the rate limit and
+# the monthly cap
+FRAGMENT_MAX_CHARS = _positive_int('FRAGMENT_MAX_CHARS', '500')
+# The guardrails (FR98, AD-45): the most characters a chat request's visitor fields may hold together (the question,
+# the page title, and from story 16.7 the section and the fragment). The API refuses a longer request before any stage,
+# beside each field's own limit. With the default limits (1000 + 120 + 120 + 500) a request can reach 1740, so the
+# default 1500 binds: a long question with a long fragment is refused
 VISITOR_TEXT_MAX_CHARS = _positive_int('VISITOR_TEXT_MAX_CHARS', '1500')
 # The input classifier (story 17.3, AD-12, AD-45): its model, the cheap one unless set, and its own timeout in
 # seconds, with no retry, applied by the SDK to each phase of the call (connect, write, read). A model other than the

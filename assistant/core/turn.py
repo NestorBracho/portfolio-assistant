@@ -37,8 +37,14 @@ class Reason(StrEnum):
 
 # Phase 5 (AD-45): the input guardrail's verdict on the question
 GUARD_PASS = 'pass'
-# The page fields `input_guardrail` may drop, by the name a message records
+# The page fields `input_guardrail` may drop, by the name a message records and the classifier's labels; from story
+# 16.7 the section and the fragment, the reading context (AD-44), which a message also records by name when a turn
+# carried them
 PAGE_TITLE = 'page_title'
+SECTION = 'section'
+FRAGMENT = 'fragment'
+PAGE_FIELDS = (PAGE_TITLE, SECTION, FRAGMENT)
+READING_CONTEXT = (SECTION, FRAGMENT)
 
 
 @dataclass(frozen=True)
@@ -70,10 +76,12 @@ def _written_by(writer, **kwargs):
 
 @dataclass(frozen=True)
 class PageFields:
-    """The page fields the visitor's browser sent, without those the input guardrail dropped (AD-44, AD-45). From
-    story 16.7 it gains the section and the fragment."""
+    """The page fields the visitor's browser sent, without those the input guardrail dropped (AD-44, AD-45): the page
+    title, and from story 16.7 the section the visitor is reading and the text they selected."""
 
     title: str | None = None
+    section: str | None = None
+    fragment: str | None = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +96,10 @@ class Turn:
     # The page the visitor is reading, as the browser reported it and the API validated it; None when not given
     page_path: str | None = _written_by(RUNNER, default=None)
     page_title: str | None = _written_by(RUNNER, default=None)
+    # Story 16.7 (AD-44): what the visitor is reading, as the API validated it; None when not given. The heading of the
+    # section (one line) and the text they selected. Visitor data: read only through `page_fields()`, never stored
+    page_section: str | None = _written_by(RUNNER, default=None)
+    page_fragment: str | None = _written_by(RUNNER, default=None)
     # Phase 4 (AD-33): the keyed hash of the visitor's IP that `api` computed, as the chat's throttle keys it, for the
     # lead limits. None when the turn did not come through the API. No record stores it, and it is never printed
     visitor_key: str | None = _written_by(RUNNER, default=None, repr=False)
@@ -145,9 +157,19 @@ class Turn:
 
     def page_fields(self) -> PageFields:
         """The page fields every consumer reads (AD-45): those the browser sent, without the ones the input guardrail
-        dropped. The one way to read them: a test fails on a direct read of `page_title` outside this module and the
-        input guardrail."""
-        return PageFields(title=None if PAGE_TITLE in self.dropped_fields else self.page_title)
+        dropped. The one way to read them: a test fails on a direct read of `page_title`, `page_section` or
+        `page_fragment` outside this module and the input guardrail."""
+        return PageFields(
+            title=None if PAGE_TITLE in self.dropped_fields else self.page_title,
+            section=None if SECTION in self.dropped_fields else self.page_section,
+            fragment=None if FRAGMENT in self.dropped_fields else self.page_fragment,
+        )
+
+    def reading_context(self) -> tuple[str, ...]:
+        """The reading-context fields this turn carried (`section`, `fragment`), by name, whether or not the input
+        guardrail dropped them: what a message records and the baseline counts (NFR29). Never their text."""
+        carried = {SECTION: self.page_section, FRAGMENT: self.page_fragment}
+        return tuple(name for name in READING_CONTEXT if carried[name])
 
 
 @dataclass(frozen=True)

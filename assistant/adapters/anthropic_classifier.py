@@ -21,14 +21,15 @@ import anthropic
 
 from assistant.core.markup import escape
 from assistant.core.ports import Classification, Usage
-from assistant.core.turn import GUARD_PASS, PAGE_TITLE, Reason
+from assistant.core.turn import GUARD_PASS, PAGE_FIELDS, Reason
 
 # The longest answer the schema allows is about 30 tokens; a cut here is a failure, never a verdict
 MAX_TOKENS = 100
 TIMEOUT_SECONDS = 1.5
 QUESTION_LABEL = 'question'
-# The page fields the classifier may drop, by the name a message records; story 16.7 adds the section and fragment
-DROPPABLE = (PAGE_TITLE,)
+# The page fields the classifier may drop, by the name a message records: the page title and, from story 16.7, the
+# section and the fragment (AD-44); the schema's enum follows
+DROPPABLE = PAGE_FIELDS
 VERDICTS = (GUARD_PASS, str(Reason.INJECTION), str(Reason.OFF_TOPIC))
 LANGUAGES = ('es', 'en')
 UNKNOWN_LANGUAGE = 'unknown'

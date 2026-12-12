@@ -3,11 +3,12 @@ the model and drops a page field that carries an attack (FR93, FR95-FR97, NFR30-
 
 Two layers, in order. The named patterns of `core/guardrails/patterns` (story 17.2) come first: a hit on the question
 ends the turn with `Reply`, reason `injection`, and the catalog's text, without knowledge, a classifier or a model
-call; a hit on the page title drops it. The classifier (story 17.3), through the `InputClassifier` port, judges what
-the patterns let through: one call on the question and the page fields still kept. `injection` and `off_topic` end the
-turn with their own reason and text, `pass` continues, and `drop` removes page fields as the patterns do. On a trigger
-turn there is no question: the classifier is called only when the turn carries a page title, for `drop` alone, and its
-verdict is ignored. Page events are catalog ids and are never read.
+call; a hit on a page field (the page title, and from story 16.7 the section and the fragment) drops that field, never
+the turn. The classifier (story 17.3), through the `InputClassifier` port, judges what the patterns let through: one
+call on the question and the page fields still kept. `injection` and `off_topic` end the turn with their own reason and
+text, `pass` continues, and `drop` removes page fields as the patterns do. On a trigger turn there is no question: the
+classifier is called only when the turn carries a page field (a trigger carries only the page title, AD-38), for `drop`
+alone, and its verdict is ignored. Page events are catalog ids and are never read.
 
 Before the call the month's spend plus the turn's own is checked against the cap, and past it the turn ends with
 `budget_reached` (AD-7). The call's `Usage` joins `guard_usages`, which the store sums into `cost_eur` and `generate`
@@ -17,9 +18,10 @@ A `refusal` arrives from the adapter as `injection`. A caller that composes no c
 
 The stage is the only writer of `guard_verdict`, `guard_check` (`pattern:<name>`, or `classifier` when the classifier
 decided the verdict or a drop), `guard_fell_open`, `guard_usages`, `dropped_fields` and `question_language`, and the
-only reader of `page_title` besides `Turn` itself. `question_language` is the classifier's when it names one, else the
-pure heuristic's, else None. The reply is in the question's language when known, else in the page's, and its variant is
-picked from the message id, never at random, so a message always shows the same one. A hit, a drop, a fall-open or a
+only reader of the page fields as sent (`page_title`, `page_section`, `page_fragment`) besides `Turn` itself.
+`question_language` is the classifier's when it names one, else the pure heuristic's, else None. The reply is in the
+question's language when known, else in the page's, and its variant is picked from the message id, never at random,
+so a message always shows the same one. A hit, a drop, a fall-open or a
 classifier call writes one JSON log line with the verdict, the check, the dropped fields, the failure's kind, the call's
 time in milliseconds, the guardrail's version and the ids: never the text judged (NFR33).
 """
@@ -36,7 +38,7 @@ from assistant.core.guardrails.patterns import match
 from assistant.core.messages import message_for
 from assistant.core.ports import Classification, InputClassifier, Usage
 from assistant.core.pricing import Prices, UnknownModelError, ceiling_cost_eur, cost_eur
-from assistant.core.turn import GUARD_PASS, PAGE_TITLE, Continue, Reason, Reply, Turn
+from assistant.core.turn import FRAGMENT, GUARD_PASS, PAGE_TITLE, SECTION, Continue, Reason, Reply, Turn
 
 PATTERN_CHECK = 'pattern:'
 CLASSIFIER_CHECK = 'classifier'
@@ -49,6 +51,13 @@ _LANGUAGES = ('es', 'en')
 logger = logging.getLogger(__name__)
 
 
+def _sent_page_fields(turn: Turn) -> dict[str, str]:
+    """The page fields the browser sent, by the name a message records and the classifier's labels, in that order;
+    those not given left out. The stage judges them as sent: every other consumer reads `turn.page_fields()`."""
+    values = {PAGE_TITLE: turn.page_title, SECTION: turn.page_section, FRAGMENT: turn.page_fragment}
+    return {name: value for name, value in values.items() if value}
+
+
 def _cost(usage: Usage, prices: Prices) -> Decimal:
     """A call's cost, at the highest configured prices for a model without one, as the store counts it."""
     try:
@@ -58,7 +67,7 @@ def _cost(usage: Usage, prices: Prices) -> Decimal:
 
 
 class InputGuardrail:
-    """Judges the question and the page title with the patterns, then with the classifier when one is given. `tags` are
+    """Judges the question and the page fields with the patterns, then with the classifier when one is given. `tags` are
     the prompt template's tags, as `patterns.markup_tags` reads them; `prices` and `cap_eur` check the cap before the
     classifier's call (both or neither)."""
 
@@ -80,13 +89,15 @@ class InputGuardrail:
         self._monotonic = monotonic
 
     def __call__(self, turn: Turn) -> Continue | Reply:
+        sent = _sent_page_fields(turn)
         dropped: tuple[str, ...] = ()
         check = None
-        if turn.page_title:
-            title_hit = match(turn.page_title, self._tags)
-            if title_hit is not None:
-                dropped = (PAGE_TITLE,)
-                check = PATTERN_CHECK + title_hit
+        for name, value in sent.items():
+            field_hit = match(value, self._tags)
+            if field_hit is not None:
+                dropped = (*dropped, name)
+                # The first field's check names the turn's, as a single check is recorded
+                check = check or PATTERN_CHECK + field_hit
         question_hit = match(turn.question, self._tags) if turn.question else None
         turn = replace(
             turn,
@@ -102,7 +113,7 @@ class InputGuardrail:
             return self._reply(turn, Reason.INJECTION)
 
         drop_only = turn.trigger is not None or not turn.question.strip()
-        fields = {} if not turn.page_title or PAGE_TITLE in dropped else {PAGE_TITLE: turn.page_title}
+        fields = {name: value for name, value in sent.items() if name not in dropped}
         if self._classifier is None or (drop_only and not fields):
             if check is not None:
                 self._log(turn)

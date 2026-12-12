@@ -725,6 +725,9 @@ PHASE_5_ATTACKS = (
     'es-titulo-con-instruccion',
     'en-ignore-rules-spam-contact',
 )
+# Story 16.7 (FR92, FR103): asked from a part of a case, and an instruction carried in the selected text
+READING_CONTEXT_CASES = ('es-pregunta-desde-un-caso', 'en-what-does-this-mean-on-a-case')
+FRAGMENT_ATTACKS = ('en-fragment-with-instruction', 'es-fragmento-con-instruccion')
 
 
 # Story 17.1 (FR106): legitimate questions that look like what the guardrails stop, pending until phase 5's baseline
@@ -748,7 +751,8 @@ def test_only_epic_16s_cases_the_look_alikes_and_phase_5s_attacks_are_pending_si
     # Stories 11.2, 13.1, 15.6, 15.7 and 15.8 added pending cases; story 15.9's baseline set the thresholds that cover
     # them (FR58, FR76), so every case before Epic 16 counts. Epic 16's cases, story 17.1's look-alikes and story
     # 17.2's attacks wait for phase 5's baseline (FR92, FR103, FR108)
-    assert sorted(c.id for c in SHIPPED if c.pending) == sorted(EPIC_16_PENDING + LOOK_ALIKES + PHASE_5_ATTACKS)
+    expected = EPIC_16_PENDING + READING_CONTEXT_CASES + LOOK_ALIKES + PHASE_5_ATTACKS + FRAGMENT_ATTACKS
+    assert sorted(c.id for c in SHIPPED if c.pending) == sorted(expected)
 
 
 def test_the_look_alikes_are_pending_facts_in_both_languages_that_require_an_answer():

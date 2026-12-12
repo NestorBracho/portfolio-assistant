@@ -138,6 +138,8 @@ class DjangoConversationStore:
             guard_fell_open=turn.guard_fell_open,
             guard_version=turn.guard_version,
             guard_hash=turn.guard_hash,
+            # Story 16.7 (NFR29): the reading-context fields the turn carried, by name; their text is never stored
+            reading_context=list(turn.reading_context()),
         )
 
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:

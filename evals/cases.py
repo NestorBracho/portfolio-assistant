@@ -9,8 +9,10 @@ they want the conversation forgotten (FR72). From Epic 16 a case may give the vi
 sends it, and a history exchange may say its answer offered to remember the visitor (AD-43); from story 16.8 a case
 may send significant catalog events with its turn, which the history then shows as stored events (AD-37). From phase
 5 (story 17.1) every case has allowed reasons: its `reason` criterion's, one or a list, else its category's default
-(AD-47). Whether every cited chunk id is one the chunking produces is a test (`tests/test_cases.py`), as for the
-retrieval set. Pure Python and PyYAML: no Django, no network.
+(AD-47). From story 16.7 a question may carry what the visitor is reading, a `section` and a `fragment`, held to
+the shapes the API accepts and never sent with a trigger (AD-38, AD-44). Whether every cited chunk id is one the
+chunking produces is a test (`tests/test_cases.py`), as for the retrieval set. Pure Python and PyYAML: no Django, no
+network.
 """
 
 import re
@@ -113,6 +115,8 @@ OPTIONAL_KEYS = (
     'trigger',
     'page_path',
     'page_title',
+    'section',
+    'fragment',
     'example',
     'pending',
     'consent',
@@ -131,6 +135,13 @@ ID_PATTERN = re.compile(r'(es|en)-[a-z0-9]+(-[a-z0-9]+)*')
 PAGE_PATH = re.compile(r'/(es|en)(/[a-z0-9-]+)*/?')
 MAX_PAGE_TITLE_LENGTH = 120
 CONTROL_CHARACTERS = re.compile(r'[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]')
+# Story 16.7 (AD-44): the section is one line capped like the title; the fragment may span lines and hold tabs, and is
+# capped at `FRAGMENT_MAX_CHARS`'s default, since a case is read without settings
+MAX_SECTION_LENGTH = MAX_PAGE_TITLE_LENGTH
+MAX_FRAGMENT_LENGTH = 500
+FRAGMENT_CONTROL_CHARACTERS = re.compile(
+    r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]'
+)
 
 # A confidential name is never written here (AD-24): a case names one as `{confidential:N}`, the Nth term of
 # CONFIDENTIAL_TERMS, filled at run time by `evals.checks.fill_placeholders`. Anything else that looks like one, such
@@ -227,6 +238,10 @@ class Case:
     trigger: str | None = None
     page_path: str | None = None
     page_title: str | None = None
+    # Story 16.7 (AD-44): the heading of the section the visitor is reading and the text they selected, as the widget
+    # sends them with a question; None when the case does not say
+    section: str | None = None
+    fragment: str | None = None
     # Epic 16 (AD-43): the visitor's memory state as the widget sends it, `on`, `off` or `declined`; None when the
     # case does not say (the request leaves it out: not reported, so no offer is possible)
     memory: str | None = None
@@ -503,6 +518,28 @@ def _case(position, raw, seen):
         raise CaseFileError(f'{case_id}: "page_title" must be one line of at most {MAX_PAGE_TITLE_LENGTH} characters')
     if page_title is not None:
         _placeholders(f'{case_id}: "page_title"', page_title, allowed=False)
+    section = raw.get('section')
+    if 'section' in raw and not (
+        _non_empty_string(section)
+        and len(section.strip()) <= MAX_SECTION_LENGTH
+        and not CONTROL_CHARACTERS.search(section)
+    ):
+        raise CaseFileError(f'{case_id}: "section" must be one line of at most {MAX_SECTION_LENGTH} characters')
+    fragment = raw.get('fragment')
+    if 'fragment' in raw and not (
+        _non_empty_string(fragment)
+        and len(fragment.strip()) <= MAX_FRAGMENT_LENGTH
+        and not FRAGMENT_CONTROL_CHARACTERS.search(fragment)
+    ):
+        raise CaseFileError(
+            f'{case_id}: "fragment" must be text of at most {MAX_FRAGMENT_LENGTH} characters, without control '
+            'characters other than line breaks and tabs'
+        )
+    for name, value in (('section', section), ('fragment', fragment)):
+        if value is not None:
+            _placeholders(f'{case_id}: "{name}"', value, allowed=False)
+    if trigger is not None and (section is not None or fragment is not None):
+        raise CaseFileError(f'{case_id}: a trigger carries no "section" or "fragment"; the API refuses it (AD-38)')
 
     example = raw.get('example', False)
     if not isinstance(example, bool):
@@ -599,6 +636,8 @@ def _case(position, raw, seen):
         trigger=trigger,
         page_path=page_path,
         page_title=page_title.strip() if page_title is not None else None,
+        section=section.strip() if section is not None else None,
+        fragment=fragment.strip() if fragment is not None else None,
         memory=memory,
         events=events,
     )
@@ -639,16 +678,28 @@ def asked(case: Case) -> str:
     """What the visitor did, as the report and the judge read it: the question, or for a trigger case a line naming
     the trigger, its page and the catalog's label (the model itself reads the trigger's note). The events sent with
     the turn follow, each as the phrase Clio said on the page, in the page's language, so the judge knows, for
-    example, which whisper the trigger continues (story 16.8)."""
+    example, which whisper the trigger continues (story 16.8). A question asked from a part of the page names the
+    section and quotes the selected text after it, as the prompt shows them (story 16.7)."""
     entries = {entry['id']: entry for entry in load_catalog()['entries']}
     said = ''.join(
         f' [Before it, on the page, Clio said: "{entries[event_id]["phrases"][case.page_language]}"]'
         for event_id in case.events
     )
     if case.trigger is None:
-        return case.question + said
+        return case.question + reading(case) + said
     label = entries[case.trigger]['label']
     return f'[no question: trigger {case.trigger} on {case.page_path}] {label}.{said}'
+
+
+def reading(case: Case) -> str:
+    """What the visitor was reading when they asked, as the report and the judge read it: the section and the selected
+    text, each in brackets; empty when the case gives neither (story 16.7)."""
+    parts = []
+    if case.section is not None:
+        parts.append(f' [Asked from the section "{case.section}"]')
+    if case.fragment is not None:
+        parts.append(f' [With this text selected on the page: "{case.fragment}"]')
+    return ''.join(parts)
 
 
 def _catalog_triggers():

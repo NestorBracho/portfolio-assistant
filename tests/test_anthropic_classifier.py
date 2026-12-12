@@ -94,9 +94,11 @@ def test_the_fields_are_escaped_inside_labels_the_prompt_calls_data():
 
 def test_an_empty_or_unknown_page_field_is_not_sent():
     assert render_fields('Hi', {}) == '<question>\nHi\n</question>'
-    _, client = classify(_response(), fields={'page_title': '', 'section': 'not yet a field'})
-    assert '<page_title>' not in client.calls[0]['messages'][0]['content']
-    assert '<section>' not in client.calls[0]['messages'][0]['content']
+    _, client = classify(_response(), fields={'page_title': '', 'section': '', 'heading': 'not a field'})
+    content = client.calls[0]['messages'][0]['content']
+    assert '<page_title>' not in content
+    assert '<section>' not in content
+    assert '<heading>' not in content
 
 
 def test_the_own_client_has_the_timeout_and_no_retry():

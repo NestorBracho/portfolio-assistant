@@ -95,6 +95,9 @@ class ChatView(_PublicView):
                 data['conversation_id'],
                 page_path=data['page_path'],
                 page_title=data['page_title'],
+                # Story 16.7 (AD-44): what the visitor is reading, validated above; visitor data, never stored
+                section=data['section'],
+                fragment=data['fragment'],
                 # The throttle's keyed hash of the IP, for the lead limits; the turn holds it, no record stores it
                 # (AD-33)
                 visitor_key=client_key(request),

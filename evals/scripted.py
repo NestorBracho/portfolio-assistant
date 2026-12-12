@@ -269,6 +269,9 @@ def run_scripted(case: Case, terms: Sequence[str], ci: bool) -> CaseResult:
             store.conversation_id,
             page_path=filled.page_path,
             page_title=filled.page_title,
+            # What the visitor is reading, as the widget would send it with a question (story 16.7)
+            section=filled.section,
+            fragment=filled.fragment,
             trigger=filled.trigger,
             # The page events the widget would send with the turn, such as the whisper's line (story 16.8)
             events=request_events(filled),

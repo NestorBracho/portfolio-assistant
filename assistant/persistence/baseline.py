@@ -1,8 +1,9 @@
 """The baseline numbers, computed from message metric rows and rendered as plain text (story 4.1, NFR7).
 
 Phase 1's five sections come first; story 7.1 appends how retrieval behaved (cited sources, degradations, index and
-prompt versions), and story 13.2 how the turns used their tools (calls and outcomes per tool) and, last, the leads
-against the conversations (by status and visitor type). The command prints one range per run; whoever reads it
+prompt versions), story 13.2 how the turns used their tools (calls and outcomes per tool), story 16.7 how many turns
+carried reading context and what they cost (NFR29) and, last, the leads against the conversations (by status and
+visitor type). The command prints one range per run; whoever reads it
 compares a phase 1 run with a phase 2 run line by line.
 
 The `baseline_report` command reads `Message.objects.values(*METRIC_FIELDS)` for a UTC date range and hands the rows
@@ -23,7 +24,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
-from assistant.core.turn import Reason
+from assistant.core.turn import READING_CONTEXT, Reason
 
 # The only columns the report reads. No visitor text, ever.
 METRIC_FIELDS = (
@@ -47,6 +48,9 @@ METRIC_FIELDS = (
     # Story 13.2: the tools the turn called (AD-34). Only each call's name and outcome are read; its section ids and
     # arguments are never printed, and it holds no lead's details
     'tool_calls',
+    # Story 16.7 (NFR29): which reading-context fields a turn carried, by name (`section`, `fragment`); never their
+    # text, which is not stored
+    'reading_context',
 )
 
 # The only columns of a lead the report reads: never its name, company, email or message (NFR16)
@@ -220,6 +224,31 @@ def tools(rows: Sequence[Row]) -> Section:
     return Section('Tool use, per tool', tuple(lines))
 
 
+def _mean_cost(rows: Sequence[Row]) -> str:
+    if not rows:
+        return NOT_AVAILABLE
+    total = sum((row['cost_eur'] or Decimal(0) for row in rows), Decimal(0))
+    return _eur(total / len(rows))
+
+
+def reading_context(rows: Sequence[Row]) -> Section:
+    """Story 16.7 (NFR29): the share of messages whose turn carried reading context (a section, a fragment or both),
+    and the mean cost of a message with and without it, unpriced ones counted as 0. Over the messages that recorded it
+    (`reading_context` not null), so a range that spans the deploy is not diluted by older ones. Prints no text."""
+    recorded = [row for row in rows if row.get('reading_context') is not None]
+    carried = [row for row in recorded if row['reading_context']]
+    without = [row for row in recorded if not row['reading_context']]
+    lines = [
+        ('recorded', str(len(recorded))),
+        ('with reading context', _counted(len(carried), len(recorded)) if recorded else NOT_AVAILABLE),
+    ]
+    for name in READING_CONTEXT:
+        count = sum(1 for row in carried if name in row['reading_context'])
+        lines.append((f'with a {name}', _counted(count, len(recorded)) if recorded else NOT_AVAILABLE))
+    lines += [('mean cost with', _mean_cost(carried)), ('mean cost without', _mean_cost(without))]
+    return Section('Reading context, all reasons', tuple(lines))
+
+
 def leads(rows: Sequence[Row], lead_rows: Sequence[Row]) -> Section:
     """Story 13.2: the leads created in the range against the conversations in it, and the leads by the status Nestor
     gave them and by the visitor type the visitor gave. Counts only: no lead's details are ever read."""
@@ -233,7 +262,16 @@ def leads(rows: Sequence[Row], lead_rows: Sequence[Row]) -> Section:
 
 
 # In print order. The leads print after them, last
-SECTIONS: tuple[Callable[[Sequence[Row]], Section], ...] = (volume, latency, cost, cut_off, labels, retrieval, tools)
+SECTIONS: tuple[Callable[[Sequence[Row]], Section], ...] = (
+    volume,
+    latency,
+    cost,
+    cut_off,
+    labels,
+    retrieval,
+    tools,
+    reading_context,
+)
 
 
 def report(rows: Iterable[Row], lead_rows: Iterable[Row] = ()) -> list[Section]:

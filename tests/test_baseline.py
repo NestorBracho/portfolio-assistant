@@ -32,6 +32,7 @@ def row(
     knowledge_degraded_kind=None,
     cited_source_ids=None,
     tool_calls=None,
+    reading_context=None,
 ):
     return {
         'conversation_id': conversation,
@@ -49,6 +50,7 @@ def row(
         'knowledge_degraded_kind': knowledge_degraded_kind,
         'cited_source_ids': cited_source_ids,
         'tool_calls': tool_calls,
+        'reading_context': reading_context,
     }
 
 
@@ -216,12 +218,13 @@ def test_labels_with_no_rows_print_n_a():
     }
 
 
-def test_retrieval_prints_right_after_labels_then_tools_and_leads_last():
+def test_retrieval_prints_right_after_labels_then_tools_reading_context_and_leads_last():
     titles = [section.title for section in report([row(CONVERSATIONS[0])])]
-    assert titles[-4:] == [
+    assert titles[-5:] == [
         'Labels, set by hand in the admin',
         'Retrieval, answered messages only',
         'Tool use, per tool',
+        'Reading context, all reasons',
         'Leads against conversations',
     ]
 
@@ -290,6 +293,7 @@ def test_the_fields_hold_no_text():
         'knowledge_degraded_kind',
         'cited_source_ids',
         'tool_calls',
+        'reading_context',
     )
     for text_field in ('question', 'answer', 'error_kind', 'bad_answer_note', 'source_ids'):
         assert text_field not in baseline.METRIC_FIELDS
