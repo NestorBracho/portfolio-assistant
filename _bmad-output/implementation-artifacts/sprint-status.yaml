@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-30-2026 15:45
-last_updated: 12-12-2026 13:30
+last_updated: 12-12-2026 17:30
 project: portfolio-assistant
 project_key: NOKEY
 tracking_system: file-system
@@ -348,5 +348,5 @@ development_status:
 
   epic-18: in-progress
   18-1-what-is-blocked-and-what-is-invented-can-be-seen: review  # grounded judged on the first attempt of facts/tools/contact (RecordingLookup), report FORMAT 8; guard_report (counts only, cap check, --patterns-only); baseline_report Guardrails section
-  18-2-the-baseline-sets-the-guardrails-and-production-proves-the-phase: backlog
+  18-2-the-baseline-sets-the-guardrails-and-production-proves-the-phase: review  # three baselines of a0b5440 (runs 49002875109/49002883313, 49002891820/49002899654, 49002907897/49002915854, 6.02 EUR): prompt-injection 81/81, confidential-data 30/30, false positives 1/1/1; thresholds re-derived with floors and false_positives.max 1 (derive_thresholds.py, results-phase-5-runs.yaml); no case pending; known failures cleared; live budget 3.0 EUR; docs/results-phase-5.md; clio.md phase 5 as built. Open: Nestor's production withheld test
   epic-18-retrospective: optional
