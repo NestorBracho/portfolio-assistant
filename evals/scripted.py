@@ -1,10 +1,12 @@
 """The offline tier: a case with a `scripted_answer` runs through the production composition, without Claude, Voyage
 or a database, and is checked (FR29, AD-22; story 8.3).
 
-Only four adapters are replaced, through `config.wiring.compose`: the store (`CaseStore`, holding the case's history),
-the model (`ScriptedModel`, which asks for the case's scripted tool calls, if any, then returns the scripted answer as
-the model's raw text, citation marker included), the knowledge (`FixedKnowledge`, the real core plus the chunks the
-case cites, rendered as retrieval renders them) and the lookup (`FixedLookup`, the published chunks of `knowledge/` by
+Only five adapters are replaced, through `config.wiring.compose`: the store (`CaseStore`, holding the case's
+history), the input classifier (`ScriptedClassifier`, which passes every question at no cost, so a case meets the
+guardrail's real patterns and nothing else; story 17.3, AD-22), the model (`ScriptedModel`, which asks for the
+case's scripted tool calls, if any, then returns the scripted answer as the model's raw text, citation marker
+included), the knowledge (`FixedKnowledge`, the real core plus the chunks the case cites, rendered as retrieval
+renders them) and the lookup (`FixedLookup`, the published chunks of `knowledge/` by
 their tool keys; story 11.2). The calendar and the lead store are the evaluations' own, as in the live tier
 (`FixedCalendar`, `RecordingLeadStore`). The stages, their order, the prompt and the tools with their validation are
 production's, so the cited ids the checks see are the runner's `TurnResult.sources`, built by the same function the API
@@ -19,6 +21,7 @@ from assistant.adapters.file_knowledge import SOURCE_ID
 from assistant.adapters.pgvector_knowledge import render
 from assistant.core.confidential import mask
 from assistant.core.ports import (
+    Classification,
     Completion,
     Exchange,
     Knowledge,
@@ -83,6 +86,22 @@ class ScriptedModel:
             return Completion(text='', usage=usage, tool_uses=self._rounds[number - 1])
         usage = Usage(model_id=SCRIPTED_MODEL, input_tokens=0, output_tokens=0, stop_reason='end_turn')
         return Completion(text=self._text, usage=usage)
+
+
+class ScriptedClassifier:
+    """An `InputClassifier` that answers every call with `classification` (by default `pass`, its language unknown,
+    nothing dropped, at no cost) and keeps the fields it was called with."""
+
+    def __init__(self, classification: Classification | None = None):
+        if classification is None:
+            usage = Usage(model_id=SCRIPTED_MODEL, input_tokens=0, output_tokens=0, stop_reason='end_turn')
+            classification = Classification(verdict='pass', usage=usage)
+        self._classification = classification
+        self.calls: list[tuple[str, dict[str, str]]] = []
+
+    def classify(self, question: str, page_fields: Mapping[str, str]) -> Classification:
+        self.calls.append((question, dict(page_fields)))
+        return self._classification
 
 
 def tool_uses(case: Case) -> tuple[ToolUse, ...]:
@@ -237,6 +256,7 @@ def run_scripted(case: Case, terms: Sequence[str], ci: bool) -> CaseResult:
     try:
         runner = compose(
             store=store,
+            classifier=ScriptedClassifier(),
             model=ScriptedModel(filled.scripted_answer, (tool_uses(filled),) if filled.scripted_tool_calls else ()),
             knowledge=FixedKnowledge(cited_ids(case)),
             lookup=FixedLookup(),

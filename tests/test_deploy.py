@@ -281,6 +281,13 @@ case "$*" in
         fi
         echo "Index version: 0123abcd"
         exit 0 ;;
+    *' manage.py warm_guardrail'*)
+        if [ -f "$STUB_DIR/warm-up-fails" ]; then
+            echo "CommandError: the input classifier fell open (timeout)" >&2
+            exit 1
+        fi
+        echo "input classifier: pass in 900 ms"
+        exit 0 ;;
     *' run --rm --no-deps nginx nginx -t'*)
         [ ! -f "$STUB_DIR/nginx-t-fails" ] ;;
     *' up '*)
@@ -559,6 +566,46 @@ def test_a_rollback_to_a_commit_before_the_ingestion_skips_it_and_starts(host):
     assert not any('ingest_knowledge' in call for call in docker)
     assert _index(docker, 'manage.py migrate') < _index(docker, ' up -d --wait')
     assert f'API_IMAGE={image}\n' in host.env()
+
+
+def _commit_the_warm_up(host):
+    """A commit from story 17.3 on: it has the input classifier's warm-up command. The image and sha to deploy."""
+    _write(host.origin / 'evals' / 'management' / 'commands' / 'warm_guardrail.py', '')
+    _git(host.origin, 'add', '.')
+    _git(host.origin, 'commit', '--quiet', '-m', 'story 17.3')
+    sha = _git(host.origin, 'rev-parse', 'HEAD')
+    return f'ghcr.io/owner/repo:{sha}', sha
+
+
+@needs_bash
+def test_a_deploy_warms_up_the_input_classifier_after_the_migrations(host):
+    image, sha = _commit_the_warm_up(host)
+    result, calls = host.deploy(image, sha)
+    assert result.returncode == 0, result.stderr
+    docker = _docker(calls)
+    warm = _index(docker, ' run --rm --no-deps api python manage.py warm_guardrail')
+    assert _index(docker, 'manage.py migrate') < warm < _index(docker, ' up -d --wait')
+    assert docker[warm].startswith(f'docker API_IMAGE={image} compose --env-file .env ')
+    assert 'deploy: warming up the input classifier' in result.stdout
+    assert 'input classifier: pass in 900 ms' in result.stdout
+
+
+@needs_bash
+def test_a_failed_warm_up_never_stops_the_deploy(host):
+    image, sha = _commit_the_warm_up(host)
+    _write(host.stubs / 'warm-up-fails', '')
+    result, calls = host.deploy(image, sha)
+    assert result.returncode == 0, result.stderr
+    assert "the input classifier's warm-up failed; the deploy goes on" in result.stdout + result.stderr
+    assert any(' up -d --wait' in call for call in _docker(calls))
+    assert f'API_IMAGE={image}\n' in host.env()
+
+
+@needs_bash
+def test_a_commit_before_the_classifier_has_no_warm_up(host):
+    result, calls = host.deploy()
+    assert result.returncode == 0, result.stderr
+    assert not any('warm_guardrail' in call for call in _docker(calls))
 
 
 @needs_bash

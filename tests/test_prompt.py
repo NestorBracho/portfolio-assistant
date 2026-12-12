@@ -13,6 +13,7 @@ import pytest
 from assistant.prompts.catalog import load_catalog
 from assistant.prompts.versions import (
     GUARD_VERSION,
+    GUARDRAIL_PROMPT_PATH,
     LOG_PATH,
     RECORD_PATH,
     TEMPLATE_PATH,
@@ -349,7 +350,7 @@ def test_a_guardrail_change_without_a_version_bump_fails_naming_the_hash_to_reco
     else:
         modules['guardrails/patterns.py'] += '\n# an edited pattern\n'
         monkeypatch.setattr(wiring, 'guardrail_modules', lambda: modules)
-    expected = guard_hash(modules, None, texts)
+    expected = guard_hash(modules, read_text(GUARDRAIL_PROMPT_PATH), texts)
 
     with pytest.raises(AssertionError) as raised:
         test_the_guard_hash_is_recorded_for_its_version()

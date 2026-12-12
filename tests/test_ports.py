@@ -8,6 +8,7 @@ from tests.fakes import (
     FakeCalendar,
     FakeClock,
     FakeConversationStore,
+    FakeInputClassifier,
     FakeKnowledgeLookup,
     FakeKnowledgeSource,
     FakeLanguageModel,
@@ -22,6 +23,8 @@ FAKES = {
     ports.KnowledgeLookup: FakeKnowledgeLookup,
     ports.Calendar: FakeCalendar,
     ports.LeadStore: FakeLeadStore,
+    # Phase 5 (story 17.3, AD-2): the input classifier
+    ports.InputClassifier: FakeInputClassifier,
 }
 
 
@@ -33,7 +36,7 @@ def _protocols():
     }
 
 
-def test_phase_4_story_13_1_has_exactly_seven_ports():
+def test_phase_5_story_17_3_has_exactly_eight_ports():
     assert _protocols() == set(FAKES)
 
 

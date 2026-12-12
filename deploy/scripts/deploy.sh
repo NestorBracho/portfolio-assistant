@@ -129,6 +129,16 @@ fi
 log "migrating"
 compose run --rm api python manage.py migrate --noinput
 
+# --- One input classifier call, so the first visitor does not pay for a cold schema (story 17.3, AD-45). It never
+# stops the deploy: a classifier that is down only lets questions pass unjudged. A commit from before story 17.3 has
+# no classifier to warm ---
+
+if [ -f evals/management/commands/warm_guardrail.py ]; then
+    log "warming up the input classifier"
+    compose run --rm --no-deps api python manage.py warm_guardrail \
+        || log "the input classifier's warm-up failed; the deploy goes on"
+fi
+
 # --- The index, from the new image's knowledge/ (FR17); the running api keeps the previous one until it commits ---
 
 if [ ! -f assistant/persistence/ingestion.py ]; then

@@ -278,6 +278,21 @@ VISIT_GAP_MINUTES = _positive_int('VISIT_GAP_MINUTES', '30')
 # stage, beside each field's own limit. With today's fields (1000 + 120) the default 1500 cannot be reached: it starts
 # to bind when story 16.7 adds the section and the fragment
 VISITOR_TEXT_MAX_CHARS = _positive_int('VISITOR_TEXT_MAX_CHARS', '1500')
+# The input classifier (story 17.3, AD-12, AD-45): its model, the cheap one unless set, and its own timeout in seconds,
+# with no retry. A model other than the cheap or the strong one needs its prices, as they do: settings refuse a
+# classifier whose calls the cap could not count (ANTHROPIC_PRICE_GUARDRAIL_{INPUT,OUTPUT}_USD_PER_MTOK, defaulting to
+# the list prices only for the models in _KNOWN_PRICES)
+GUARDRAIL_MODEL = env.str('GUARDRAIL_MODEL', default='').strip() or ANTHROPIC_MODEL_CHEAP
+if GUARDRAIL_MODEL in (ANTHROPIC_MODEL_CHEAP, ANTHROPIC_MODEL_STRONG):
+    _GUARDRAIL_PRICE = _CHEAP_PRICE if GUARDRAIL_MODEL == ANTHROPIC_MODEL_CHEAP else _STRONG_PRICE
+else:
+    if GUARDRAIL_MODEL == EMBEDDING_MODEL:
+        raise ImproperlyConfigured('GUARDRAIL_MODEL names the embedding model')
+    _GUARDRAIL_PRICE = _model_price('GUARDRAIL', GUARDRAIL_MODEL)
+GUARDRAIL_TIMEOUT_S = float(_decimal('GUARDRAIL_TIMEOUT_S', '1.5', positive=True))
+if GUARDRAIL_TIMEOUT_S > 5:
+    # A turn's worst case stays under 72 s against gunicorn's 75 s only with a short classifier (AD-12)
+    raise ImproperlyConfigured(f'GUARDRAIL_TIMEOUT_S must be at most 5 seconds, not {GUARDRAIL_TIMEOUT_S}')
 
 # The booking calendar (FR43, AD-32), read through Google's Calendar MCP server with a free/busy-only grant. The
 # endpoints, the OAuth client, its refresh token and the calendar's id live only in the instance's .env, never in CI:
@@ -330,6 +345,7 @@ MODEL_PRICES = Prices(
     per_model={
         ANTHROPIC_MODEL_CHEAP: _CHEAP_PRICE,
         ANTHROPIC_MODEL_STRONG: _STRONG_PRICE,
+        GUARDRAIL_MODEL: _GUARDRAIL_PRICE,
         EMBEDDING_MODEL: ModelPrice(input_usd_per_mtok=EMBEDDING_PRICE_USD_PER_MTOK, output_usd_per_mtok=Decimal(0)),
     },
     usd_to_eur=_decimal('ANTHROPIC_USD_TO_EUR', '1.00', positive=True),

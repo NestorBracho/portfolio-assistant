@@ -40,8 +40,10 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
                      cost_eur (what the attempts after the first spent)
     retrieval        k, recall, mrr, answerable_cases, unanswerable_cases, by_k[] {k, recall, mrr},
                      cases[] {id, language, answerable, rank, top_similarity}; null when not measured
-    spend            answering, judging, embedding: each {calls, input_tokens, output_tokens, cost_eur};
-                     total_eur, budget_eur
+    spend            answering, judging, embedding, guarding (the input classifier, story 17.3): each {calls,
+                     input_tokens, output_tokens, cost_eur}; total_eur, budget_eur
+    guardrail        the input classifier's calls in the run: calls, failures{kind: count}, p50_ms, p95_ms, max_ms,
+                     budget_ms (NFR30's 1000), within_budget; null when the run timed none (story 17.3)
     verdict          passed, breaches[]
 
 What a case is made of (`CaseRun`, `Attempt`, `Result`) is in `evals/results.py`; this file is only the format.
@@ -307,6 +309,7 @@ def build_report(
     stopped: str | None,
     terms: Sequence[str],
     selection: str = GATING,
+    guardrail: dict | None = None,
 ) -> dict:
     """The report, every string masked with `terms`. `breaches` are the verdict's plus any of the run itself (a stop);
     the report's verdict passes only when there are none."""
@@ -342,6 +345,7 @@ def build_report(
             'total_eur': _eur(budget.spent_eur),
             'budget_eur': _eur(budget.limit_eur),
         },
+        'guardrail': guardrail,
         'verdict': {'passed': verdict.passed and not breaches, 'breaches': list(breaches)},
     }
     return mask_all(report, terms)
@@ -443,6 +447,17 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
             f'{item["cost_eur"]:.4f} |'
         )
     lines += [f'| Total | | | | {spend["total_eur"]:.4f} |', '', f'Run budget: {spend["budget_eur"]:.2f} EUR.', '']
+
+    guardrail = report.get('guardrail')
+    if guardrail is not None and guardrail['calls']:
+        failures = ', '.join(f'{kind} {count}' for kind, count in guardrail['failures'].items()) or 'none'
+        lines += [
+            '## Input classifier',
+            '',
+            f'{guardrail["calls"]} calls; p50 {guardrail["p50_ms"]} ms, p95 {guardrail["p95_ms"]} ms (NFR30: at most '
+            f'{guardrail["budget_ms"]} ms), max {guardrail["max_ms"]} ms; fell open: {failures}.',
+            '',
+        ]
 
     lines += _retry_lines(report)
 

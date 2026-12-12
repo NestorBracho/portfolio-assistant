@@ -3,8 +3,8 @@ story 9.2).
 
 `RunBudget` prices every `Usage` it is given with `core/pricing.cost_eur` and the evaluation prices, a model without
 a price at the highest configured prices (`ceiling_cost_eur`), never as free, and keeps calls, tokens and cost apart
-for answering, judging and embedding. Before a call, `run_evals` asks `allows(estimate)`: the run stops when what it
-has spent plus the estimate of the next call would pass the budget.
+for answering, judging, embedding and guarding (the input classifier). Before a call, `run_evals` asks
+`allows(estimate)`: the run stops when what it has spent plus the estimate of the next call would pass the budget.
 
 An estimate errs high: input tokens are counted as at most one per character of the text sent, output tokens at the
 call's cap, and every attempt the client may make is paid. `estimate_eur` prices that for one model. Pure Python: no
@@ -20,7 +20,9 @@ from assistant.core.pricing import Prices, UnknownModelError, ceiling_cost_eur, 
 ANSWERING = 'answering'
 JUDGING = 'judging'
 EMBEDDING = 'embedding'
-KINDS = (ANSWERING, JUDGING, EMBEDDING)
+# The input classifier's calls (story 17.3, AD-45)
+GUARDING = 'guarding'
+KINDS = (ANSWERING, JUDGING, EMBEDDING, GUARDING)
 
 
 class BudgetExceeded(Exception):

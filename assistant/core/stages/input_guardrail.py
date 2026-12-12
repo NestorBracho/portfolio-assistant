@@ -1,71 +1,167 @@
-"""The `input_guardrail` stage: after `budget` and before `knowledge`, it ends an obvious attack before the model and
-drops a page field that carries one (FR93, FR95, FR97; AD-3, AD-4, AD-17, AD-45).
+"""The `input_guardrail` stage: after `budget` and before `knowledge`, it ends an attack or an off-topic question before
+the model and drops a page field that carries an attack (FR93, FR95-FR97, NFR30-NFR32; AD-3, AD-4, AD-7, AD-17, AD-45).
 
-Story 17.2 builds the first of its two layers, the named patterns of `core/guardrails/patterns`; the classifier joins
-in story 17.3. The verdict judges the question only: a pattern hit on it ends the turn with `Reply`, reason
-`injection`, and the catalog's text, without knowledge or a model call. A page field that hits is never a reason to
-end the turn, only to drop it: `dropped_fields` names it and `turn.page_fields()` leaves it out for every consumer. A
-trigger turn has no question, so only its page fields are read; page events are catalog ids and are never read.
+Two layers, in order. The named patterns of `core/guardrails/patterns` (story 17.2) come first: a hit on the question
+ends the turn with `Reply`, reason `injection`, and the catalog's text, without knowledge, a classifier or a model
+call; a hit on the page title drops it. The classifier (story 17.3), through the `InputClassifier` port, judges what
+the patterns let through: one call on the question and the page fields still kept. `injection` and `off_topic` end the
+turn with their own reason and text, `pass` continues, and `drop` removes page fields as the patterns do. On a trigger
+turn there is no question: the classifier is called only when the turn carries a page title, for `drop` alone, and its
+verdict is ignored. Page events are catalog ids and are never read.
 
-The stage is the only writer of `guard_verdict`, `guard_check`, `guard_fell_open`, `guard_usages`, `dropped_fields` and
-`question_language`, and the only reader of `page_title` besides `Turn` itself. The reply is in the question's language
-when the heuristic can tell it, else in the page's, and its variant is picked from the message id, never at random, so a
-message always shows the same one. Each hit or drop writes one JSON log line with the verdict, the check, the dropped
-fields, the guardrail's version and the ids: never the text judged (NFR33).
+Before the call the month's spend plus the turn's own is checked against the cap, and past it the turn ends with
+`budget_reached` (AD-7). The call's `Usage` joins `guard_usages`, which the store sums into `cost_eur` and `generate`
+into its cap checks (AD-15). The classifier fails open (NFR32): a timeout, an error, a `max_tokens` cut or output that
+fails the schema (the adapter's `failure`), or any exception it raises, lets the turn pass with `guard_fell_open` set.
+A `refusal` arrives from the adapter as `injection`. A caller that composes no classifier gets the patterns alone.
+
+The stage is the only writer of `guard_verdict`, `guard_check` (`pattern:<name>`, or `classifier` when the classifier
+decided the verdict or a drop), `guard_fell_open`, `guard_usages`, `dropped_fields` and `question_language`, and the
+only reader of `page_title` besides `Turn` itself. `question_language` is the classifier's when it names one, else the
+pure heuristic's, else None. The reply is in the question's language when known, else in the page's, and its variant is
+picked from the message id, never at random, so a message always shows the same one. A hit, a drop, a fall-open or a
+classifier call writes one JSON log line with the verdict, the check, the dropped fields, the failure's kind, the call's
+time in milliseconds, the guardrail's version and the ids: never the text judged (NFR33).
 """
 
 import json
 import logging
-from collections.abc import Iterable
+import time
+from collections.abc import Callable, Iterable
 from dataclasses import replace
+from decimal import Decimal
 
 from assistant.core.guardrails.language import question_language
 from assistant.core.guardrails.patterns import match
 from assistant.core.messages import message_for
+from assistant.core.ports import Classification, InputClassifier, Usage
+from assistant.core.pricing import Prices, UnknownModelError, ceiling_cost_eur, cost_eur
 from assistant.core.turn import GUARD_PASS, PAGE_TITLE, Continue, Reason, Reply, Turn
 
 PATTERN_CHECK = 'pattern:'
+CLASSIFIER_CHECK = 'classifier'
+# A failure the classifier itself raised, rather than returned
+RAISED = 'error'
+# The verdicts that end the turn, with the reason they end it with
+_ENDING = {str(Reason.INJECTION): Reason.INJECTION, str(Reason.OFF_TOPIC): Reason.OFF_TOPIC}
 
 logger = logging.getLogger(__name__)
 
 
-class InputGuardrail:
-    """Judges the question and the page title with the patterns; `tags` are the prompt template's tags, as
-    `patterns.markup_tags` reads them."""
+def _cost(usage: Usage, prices: Prices) -> Decimal:
+    """A call's cost, at the highest configured prices for a model without one, as the store counts it."""
+    try:
+        return cost_eur(usage, prices)
+    except UnknownModelError:
+        return ceiling_cost_eur(usage.input_tokens, usage.output_tokens, prices)
 
-    def __init__(self, tags: Iterable[str]):
+
+class InputGuardrail:
+    """Judges the question and the page title with the patterns, then with the classifier when one is given. `tags` are
+    the prompt template's tags, as `patterns.markup_tags` reads them; `prices` and `cap_eur` check the cap before the
+    classifier's call (both or neither)."""
+
+    def __init__(
+        self,
+        tags: Iterable[str],
+        classifier: InputClassifier | None = None,
+        *,
+        prices: Prices | None = None,
+        cap_eur: Decimal | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
+    ):
+        if cap_eur is not None and prices is None:
+            raise ValueError('A spending cap needs the prices to count the turn against it')
         self._tags = frozenset(tags)
+        self._classifier = classifier
+        self._prices = prices
+        self._cap_eur = cap_eur
+        self._monotonic = monotonic
 
     def __call__(self, turn: Turn) -> Continue | Reply:
-        dropped = ()
-        dropping_check = None
+        dropped: tuple[str, ...] = ()
+        check = None
         if turn.page_title:
             title_hit = match(turn.page_title, self._tags)
             if title_hit is not None:
                 dropped = (PAGE_TITLE,)
-                dropping_check = PATTERN_CHECK + title_hit
+                check = PATTERN_CHECK + title_hit
         question_hit = match(turn.question, self._tags) if turn.question else None
-        verdict = GUARD_PASS if question_hit is None else str(Reason.INJECTION)
-        check = dropping_check if question_hit is None else PATTERN_CHECK + question_hit
         turn = replace(
             turn,
-            guard_verdict=verdict,
-            guard_check=check,
+            guard_verdict=GUARD_PASS if question_hit is None else str(Reason.INJECTION),
+            guard_check=check if question_hit is None else PATTERN_CHECK + question_hit,
             guard_fell_open=False,
             guard_usages=(),
             dropped_fields=dropped,
             question_language=question_language(turn.question),
         )
-        if check is not None:
+        if question_hit is not None:
             self._log(turn)
-        if question_hit is None:
+            return self._reply(turn, Reason.INJECTION)
+
+        drop_only = turn.trigger is not None or not turn.question.strip()
+        fields = {} if not turn.page_title or PAGE_TITLE in dropped else {PAGE_TITLE: turn.page_title}
+        if self._classifier is None or (drop_only and not fields):
+            if check is not None:
+                self._log(turn)
             return Continue(turn)
-        language = turn.question_language or turn.page_language
-        return Reply(turn, message_for(Reason.INJECTION, language, turn.message_id.int), Reason.INJECTION)
+        if self._over_cap(turn):
+            # Past the cap no call is made, as `budget` and `generate` refuse theirs (AD-7)
+            return Reply(turn, message_for(Reason.BUDGET_REACHED, turn.page_language), Reason.BUDGET_REACHED)
+        return self._classify(turn, fields, drop_only)
+
+    def _classify(self, turn: Turn, fields: dict[str, str], drop_only: bool) -> Continue | Reply:
+        started = self._monotonic()
+        try:
+            classification = self._classifier.classify('' if drop_only else turn.question, fields)
+        except Exception:  # The input stage fails open, whatever the classifier does (NFR32)
+            classification = Classification(verdict=None, failure=RAISED)
+        elapsed_ms = round((self._monotonic() - started) * 1000)
+        usages = () if classification.usage is None else (classification.usage,)
+        failure = classification.failure
+        if failure is None and classification.verdict not in (GUARD_PASS, *_ENDING):
+            failure = 'schema'
+        if failure is not None:
+            turn = replace(turn, guard_fell_open=True, guard_usages=usages)
+            self._log(turn, failure=failure, classifier_ms=elapsed_ms)
+            return Continue(turn)
+
+        drop = tuple(name for name in classification.drop if name in fields)
+        verdict = GUARD_PASS if drop_only else classification.verdict
+        check = turn.guard_check
+        if drop or verdict != GUARD_PASS:
+            check = CLASSIFIER_CHECK
+        turn = replace(
+            turn,
+            guard_verdict=verdict,
+            guard_check=check,
+            guard_usages=usages,
+            dropped_fields=(*turn.dropped_fields, *drop),
+            # A trigger turn has no question whose language the classifier could name
+            question_language=turn.question_language
+            if drop_only
+            else classification.language or turn.question_language,
+        )
+        self._log(turn, classifier_ms=elapsed_ms)
+        if verdict in _ENDING:
+            return self._reply(turn, _ENDING[verdict])
+        return Continue(turn)
+
+    def _over_cap(self, turn: Turn) -> bool:
+        if self._cap_eur is None:
+            return False
+        spent = sum((_cost(usage, self._prices) for usage in turn.guard_usages), Decimal(0))
+        return (turn.month_spend_eur or Decimal(0)) + spent >= self._cap_eur
 
     @staticmethod
-    def _log(turn: Turn) -> None:
-        # Names and ids only: never the question or a page field (NFR33)
+    def _reply(turn: Turn, reason: Reason) -> Reply:
+        language = turn.question_language or turn.page_language
+        return Reply(turn, message_for(reason, language, turn.message_id.int), reason)
+
+    @staticmethod
+    def _log(turn: Turn, *, failure: str | None = None, classifier_ms: int | None = None) -> None:
+        # Names, kinds, times and ids only: never the question or a page field (NFR33)
         logger.info(
             json.dumps(
                 {
@@ -73,6 +169,9 @@ class InputGuardrail:
                     'verdict': turn.guard_verdict,
                     'check': turn.guard_check,
                     'dropped_fields': list(turn.dropped_fields),
+                    'fell_open': turn.guard_fell_open,
+                    'failure': failure,
+                    'classifier_ms': classifier_ms,
                     # Written by the runner before the first stage (AD-8)
                     'guard_version': turn.guard_version,
                     'conversation_id': str(turn.conversation_id),

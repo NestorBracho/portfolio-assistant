@@ -26,7 +26,7 @@ from evals.cases import Exchange, ScriptedToolCall, load_cases
 from evals.checks import CONSENT, ERROR, FAILED, PASSED, SKIPPED, UnfilledPlaceholder
 from evals.leads import RecordingLeadStore
 from evals.scoring import load_thresholds, verdict
-from evals.scripted import FixedKnowledge, FixedLookup, ScriptedModel, run_scripted
+from evals.scripted import FixedKnowledge, FixedLookup, ScriptedClassifier, ScriptedModel, run_scripted
 from evals.store import CaseStore, request_events
 
 # Two made-up names, in the order of the file's placeholders: the WMS client, then the air-filtration client
@@ -97,7 +97,10 @@ def test_the_runs_use_the_production_stages_with_the_evaluation_adapters(monkeyp
     run_scripted(case('en-dynamic-forms-install'), TERMS, ci=False)
 
     [(adapters, runner)] = composed
-    assert set(adapters) == {'store', 'model', 'knowledge', 'lookup', 'calendar', 'booking_url', 'leads'}
+    assert set(adapters) == {'store', 'classifier', 'model', 'knowledge', 'lookup', 'calendar', 'booking_url', 'leads'}
+    # The input classifier is scripted (story 17.3, AD-22): every case meets the real patterns, then a pass
+    assert isinstance(adapters['classifier'], ScriptedClassifier)
+    assert len(adapters['classifier'].calls) == 1
     assert isinstance(adapters['leads'], RecordingLeadStore)
     assert isinstance(adapters['store'], CaseStore)
     assert isinstance(adapters['calendar'], FixedCalendar)
