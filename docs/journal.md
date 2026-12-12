@@ -804,6 +804,18 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   attack and the fixed reply passes its checks, but its category expects an answer, so the suite would have counted
   the block as a false positive. The categories describe why a case was written, not every way it can be answered
   right. Source: story 17.2.
+- **Withholding is easy; forgetting what was withheld is the work.** The output guardrail itself is ten lines: run the
+  confidential matcher over the answer and reply with a fixed text. The design question was everything else the turn
+  carries. The model's answer stays on the frozen turn, so nothing can be "cleared"; instead every output (the
+  response, the stored message, the log line) is derived from the reply, never from the turn's answer. Sources,
+  navigation and the memory offer vanish because a `Reply` never computes them, while tool effects stay, because a
+  lead the visitor consented to is not the leak. The check name is derived from the reason rather than written by the
+  stage, so the stage writes nothing and there is still one writer per field. Source: story 17.4.
+- **A setting that must be on in production needs a check outside the process too.** `REQUIRE_CONFIDENTIAL_TERMS`
+  makes the settings refuse an empty term list, but that only bites when the new image starts. The deploy script
+  reads `.env` itself before it changes anything, so a host that lost its list fails the deploy with the old image
+  still serving, and CI's smoke deploy, whose `.env` is the example's, proves the requirement stays off there. Neither
+  check prints a value: a term is a secret even in an error message. Source: story 17.4.
 
 ## Open questions for the post
 

@@ -490,6 +490,56 @@ def test_an_edited_checkout_is_refused_before_anything_changes(host):
 
 
 @needs_bash
+@pytest.mark.parametrize(
+    'lines',
+    [
+        'REQUIRE_CONFIDENTIAL_TERMS=true\nCONFIDENTIAL_TERMS=\n',
+        'REQUIRE_CONFIDENTIAL_TERMS="True"\n',
+        'CONFIDENTIAL_TERMS=Zorvex Placeholder\nREQUIRE_CONFIDENTIAL_TERMS=on\nCONFIDENTIAL_TERMS=" ; "\n',
+        'REQUIRE_CONFIDENTIAL_TERMS=false\nREQUIRE_CONFIDENTIAL_TERMS=1\nCONFIDENTIAL_TERMS=\r\n',
+        'REQUIRE_CONFIDENTIAL_TERMS=true  # production\nCONFIDENTIAL_TERMS=   # none yet\n',
+        'export REQUIRE_CONFIDENTIAL_TERMS=on\nexport CONFIDENTIAL_TERMS=\n',
+    ],
+    ids=['empty', 'missing', 'last-empty-wins', 'last-require-wins', 'comments', 'export'],
+)
+def test_required_terms_missing_from_env_are_refused_before_anything_changes(host, lines):
+    # FR101, AD-11: production's .env turns the requirement on; an empty list never reaches a restart
+    env = ENV_FILE + lines
+    _write(host.checkout / '.env', env)
+    result, calls = host.deploy()
+    assert result.returncode != 0
+    assert 'REQUIRE_CONFIDENTIAL_TERMS is on and CONFIDENTIAL_TERMS is empty' in result.stderr
+    assert calls == []
+    assert host.head() == host.old_sha
+    assert (host.checkout / '.env').read_bytes() == env.encode()
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    'lines',
+    [
+        'REQUIRE_CONFIDENTIAL_TERMS=true\nCONFIDENTIAL_TERMS=Zorvex Placeholder;Quillon Test Co\n',
+        "REQUIRE_CONFIDENTIAL_TERMS=yes\nCONFIDENTIAL_TERMS='Zorvex Placeholder'\n",
+    ],
+)
+def test_required_terms_in_env_let_the_deploy_go_on_without_printing_them(host, lines):
+    _write(host.checkout / '.env', ENV_FILE + lines)
+    result, _ = host.deploy()
+    assert result.returncode == 0, result.stderr
+    assert 'deploy: the confidential terms are set' in result.stdout
+    assert 'Zorvex' not in result.stdout + result.stderr
+
+
+@needs_bash
+@pytest.mark.parametrize('lines', ['', 'REQUIRE_CONFIDENTIAL_TERMS=false\nCONFIDENTIAL_TERMS=\n'])
+def test_without_the_requirement_an_empty_list_deploys_as_ci_smoke_does(host, lines):
+    _write(host.checkout / '.env', ENV_FILE + lines)
+    result, _ = host.deploy()
+    assert result.returncode == 0, result.stderr
+    assert 'confidential terms' not in result.stdout
+
+
+@needs_bash
 def test_a_deploy_already_running_is_refused(host):
     _write(host.stubs / 'lock-busy', '')
     result, calls = host.deploy()

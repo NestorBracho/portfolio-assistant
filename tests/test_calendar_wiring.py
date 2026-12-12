@@ -30,7 +30,7 @@ FREEBUSY = 'https://www.googleapis.com/auth/calendar.freebusy'
 
 
 def _slots_tool(runner):
-    *_, generate = runner._stages
+    *_, generate, _ = runner._stages
     return generate._tools[GET_AVAILABLE_SLOTS]
 
 

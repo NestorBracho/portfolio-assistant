@@ -308,7 +308,7 @@ def test_the_composed_tool_takes_a_blog_post_on_the_site_s_host(settings):
     settings.ANTHROPIC_API_KEY = 'test-key'
     settings.BLOG_FEED_URL_EN = 'https://nestorbracho.com/en/feed.xml'
     lookup = FakeKnowledgeLookup(urls=(POST_URL, 'https://example.com/en/post/other'))
-    *_, generate = wiring.compose(store=FakeConversationStore(), lookup=lookup)._stages
+    *_, generate, _ = wiring.compose(store=FakeConversationStore(), lookup=lookup)._stages
     tool = {NAVIGATE_TO: generate._tools[NAVIGATE_TO]}
 
     def go(path):
