@@ -9,8 +9,8 @@ page-event catalog, `catalog.json`, whose labels and phrases reach the model thr
 
 From phase 5 the same record holds the input guardrail's manual version, `GUARD_VERSION` (`guard-vN`), beside the
 prompt's (AD-8, AD-45). Its hash covers the core code that decides its verdicts (every module of `core/guardrails`, the
-stage `input_guardrail` and `confidential`, whose `fold` the patterns use), the classifier's prompt `guardrail.md` once
-story 17.3 adds it, and the guardrails' catalog texts. This module never imports the core (AD-1): `config/wiring` reads
+stage `input_guardrail` and `confidential`, whose `fold` the patterns use), the classifier's prompt `guardrail.md` (from
+story 17.3), and the guardrails' catalog texts. This module never imports the core (AD-1): `config/wiring` reads
 those and passes them to `guard_hash` as data.
 """
 
@@ -25,10 +25,10 @@ TEMPLATE_PATH = PROMPTS_DIR / 'clio.md'
 RECORD_PATH = PROMPTS_DIR / 'versions.json'
 LOG_PATH = PROMPTS_DIR.parent.parent / 'knowledge' / 'log.md'
 TOOLS_DIR = PROMPTS_DIR / 'tools'
-# The input classifier's prompt (story 17.3, AD-45); absent until then, and hashed as absent
+# The input classifier's prompt (story 17.3, AD-45)
 GUARDRAIL_PROMPT_PATH = PROMPTS_DIR / 'guardrail.md'
 # The input guardrail's manual version: bump it, and record the new hash, whenever `guard_hash` changes (AD-8, AD-45)
-GUARD_VERSION = 'guard-v1'
+GUARD_VERSION = 'guard-v2'
 
 _FRONT_MATTER = re.compile(r'\A---\n(?P<meta>.*?)\n---\n(?P<body>.*)\Z', re.DOTALL)
 _VERSION = re.compile(r'^version:[ \t]*(?P<version>\S+)[ \t]*$', re.MULTILINE)

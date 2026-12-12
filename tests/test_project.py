@@ -26,6 +26,10 @@ def _load_settings(monkeypatch, **variables):
         'CI',
         'MCP_RATE_LIMIT_PER_MINUTE',
         'MCP_RATE_LIMIT_PER_DAY',
+        'GUARDRAIL_MODEL',
+        'GUARDRAIL_TIMEOUT_S',
+        'ANTHROPIC_PRICE_GUARDRAIL_INPUT_USD_PER_MTOK',
+        'ANTHROPIC_PRICE_GUARDRAIL_OUTPUT_USD_PER_MTOK',
     ):
         monkeypatch.delenv(name, raising=False)
     for name, value in variables.items():

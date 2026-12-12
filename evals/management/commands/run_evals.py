@@ -43,9 +43,10 @@ Then, in order:
   3. The verdict from `evals/thresholds.yaml`, the JSON report and the Markdown summary rendered from it, every
      string masked with the confidential terms. Exit 1 when the verdict fails.
 
-Every `Usage` (answers, judgements, embeddings) is priced with `core/pricing` and `EVAL_PRICES`, a model without a
-price at the highest configured prices. Before each call the run checks that what it has spent plus an estimate of
-the call fits `EVAL_RUN_BUDGET_EUR`, and otherwise stops, writes the report so far (`status: partial`, with the
+Every `Usage` (answers, judgements, embeddings, the input classifier's calls) is priced with `core/pricing` and
+`EVAL_PRICES`, a model without a price at the highest configured prices. Before each call the run checks that what
+it has spent plus an estimate of the call fits `EVAL_RUN_BUDGET_EUR`, and otherwise stops, writes the report so far
+(`status: partial`, with the
 reason) and fails. The estimates err high, a token counted as at most one character, except where noted:
   - retrieval: the characters of every question, at the embedding model's price, for each attempt Voyage's client
     may make (`voyage_embeddings.MAX_RETRIES + 1`);
@@ -55,6 +56,8 @@ reason) and fails. The estimates err high, a token counted as at most one charac
     whose output is the answer cap (`ANTHROPIC_MAX_TOKENS`); plus, when it has judged criteria, the judgement below
     with room for an answer of twice the answer cap. The tool calls and results a later call carries are not
     counted, so for a turn that uses tools the estimate can fall short;
+  - the input classifier (story 17.3), within a case's estimate: one call (no retry) whose input is its prompt and the
+    visitor's fields and whose output is its cap;
   - a judgement, checked again before the judge is called: `ATTEMPTS` calls whose input is the judge's instructions
     and the rendered request (the personality criterion included), and whose output is the judge's cap.
 The run writes nothing to any database: the store is in memory, and only the index is read.
@@ -72,7 +75,7 @@ from pathlib import Path
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from assistant.adapters import anthropic_model
+from assistant.adapters import anthropic_classifier, anthropic_model
 from assistant.adapters.pgvector_knowledge import query_text, render
 from assistant.adapters.pgvector_lookup import PgvectorLookup
 from assistant.core.confidential import mask
@@ -87,9 +90,9 @@ from assistant.persistence.retrieval_set import RETRIEVAL_SET, RetrievalSetError
 from assistant.persistence.retrieval_set import load_cases as load_retrieval_set
 from assistant.persistence.voyage_embeddings import MAX_RETRIES as EMBEDDING_RETRIES
 from assistant.persistence.voyage_embeddings import EmbeddingError
-from assistant.prompts.versions import canonical_tools, read_log
-from config.wiring import compose, current_prompt, site_hosts, tool_definitions
-from evals.budget import ANSWERING, EMBEDDING, JUDGING, BudgetExceeded, RunBudget, estimate_eur
+from assistant.prompts.versions import GUARDRAIL_PROMPT_PATH, canonical_tools, read_log, read_text
+from config.wiring import build_classifier, compose, current_guard, current_prompt, site_hosts, tool_definitions
+from evals.budget import ANSWERING, EMBEDDING, GUARDING, JUDGING, BudgetExceeded, RunBudget, estimate_eur
 from evals.calendar import calendar_adapters
 from evals.cases import (
     CASES,
@@ -115,6 +118,7 @@ from evals.checks import (
     reason_name,
     request_checks,
 )
+from evals.guardrail_timing import TimedClassifier, latency_block
 from evals.judge import (
     ATTEMPTS,
     INSTRUCTIONS,
@@ -130,6 +134,7 @@ from evals.judge import (
 from evals.judge import MAX_TOKENS as JUDGE_MAX_TOKENS
 from evals.judge import render_request as render_judge_request
 from evals.leads import lead_adapters
+from evals.management.commands.warm_guardrail import QUESTION as WARM_UP_QUESTION
 from evals.report import build_report, render_summary, retrieval_entry
 from evals.results import Attempt, CaseRun
 from evals.scoring import (
@@ -223,6 +228,9 @@ class Command(BaseCommand):
             'answer_model': settings.ANTHROPIC_MODEL_CHEAP,
             'judge_model': settings.EVAL_JUDGE_MODEL,
             'embedding_model': settings.EMBEDDING_MODEL,
+            'guardrail_model': settings.GUARDRAIL_MODEL,
+            'guard_version': current_guard()[0],
+            'guard_hash': current_guard()[1],
             'judge_instructions_sha256': INSTRUCTIONS_SHA256,
             'k': self.k,
         }
@@ -232,6 +240,13 @@ class Command(BaseCommand):
         budget = RunBudget(settings.EVAL_RUN_BUDGET_EUR, prices)
         self.budget = budget
         judge = build_judge()
+        # The production classifier, timed for NFR30's p95 (story 17.3); every case's turn calls it. One untimed call
+        # first warms its schema, as the deploy does, so the percentiles measure a warm classifier; it is paid for
+        classifier = build_classifier()
+        warm_up = classifier.classify(WARM_UP_QUESTION, {})
+        if warm_up.usage is not None:
+            budget.add(GUARDING, (warm_up.usage,))
+        self.classifier = TimedClassifier(classifier)
         ks = tuple(sorted({*KS, self.k}))
         runs, retrieval, recall, stopped = [], None, None, None
         try:
@@ -284,6 +299,7 @@ class Command(BaseCommand):
             thresholds=thresholds,
             retrieval=retrieval,
             budget=budget,
+            guardrail=latency_block(self.classifier),
             started_at=started_at.isoformat(timespec='seconds'),
             duration_seconds=time.monotonic() - clock,
             stopped=stopped,
@@ -379,6 +395,7 @@ class Command(BaseCommand):
         # Every answer call carries the tool definitions too, as sent
         tools_chars = len(canonical_tools(definition.as_sent() for definition in tool_definitions()))
         self.prompt_chars = len(prompt.template) + len(self.knowledge_bound) + tools_chars + PROMPT_SLACK_CHARS
+        self.guard_prompt_chars = len(read_text(GUARDRAIL_PROMPT_PATH) or '') + PROMPT_SLACK_CHARS
 
     def _turn_estimate(self, case, criteria):
         history = sum(len(exchange.question) + len(exchange.answer) for exchange in case.history)
@@ -396,7 +413,14 @@ class Command(BaseCommand):
             0,
             EMBEDDING_RETRIES + 1,
         )
-        estimate = answer + embedding
+        # The input classifier: its prompt and the visitor's fields in, its cap out, one attempt (no retry)
+        guarding = estimate_eur(
+            self.prices,
+            settings.GUARDRAIL_MODEL,
+            self.guard_prompt_chars + len(asked(case)) + len(case.page_title or ''),
+            anthropic_classifier.MAX_TOKENS,
+        )
+        estimate = answer + embedding + guarding
         if criteria:
             request = JudgeRequest(asked(case), case.history, '', self.knowledge_bound, criteria)
             estimate += self._judge_estimate(request, answer_tokens=2 * settings.ANTHROPIC_MAX_TOKENS)
@@ -478,7 +502,7 @@ class Command(BaseCommand):
         store = CaseStore(filled.history)
         raised = None
         try:
-            runner = compose(store=store, **calendar_adapters(), **lead_adapters())
+            runner = compose(store=store, classifier=self.classifier, **calendar_adapters(), **lead_adapters())
             turn = runner.run(
                 filled.question,
                 filled.page_language,
@@ -498,6 +522,7 @@ class Command(BaseCommand):
         tool_calls = () if record is None else record.turn.tool_calls
         if record is not None:
             budget.add(ANSWERING, record.turn.usages)
+            budget.add(GUARDING, record.turn.guard_usages)
             if knowledge is not None:
                 budget.add(EMBEDDING, knowledge.usages)
         found = {

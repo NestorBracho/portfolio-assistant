@@ -22,12 +22,13 @@ from assistant.persistence.models import Conversation, KnowledgeChunk, Message
 from assistant.persistence.voyage_embeddings import EmbeddingError
 from config import wiring
 from evals.agreement import read_report
-from evals.budget import ANSWERING, EMBEDDING, JUDGING, BudgetExceeded, RunBudget, estimate_eur
+from evals.budget import ANSWERING, EMBEDDING, GUARDING, JUDGING, BudgetExceeded, RunBudget, estimate_eur
 from evals.checks import ERROR, FAILED, PASSED, SKIPPED, CheckResult
 from evals.judge import INSTRUCTIONS_SHA256, KIND, PERSONALITY, Judgement
 from evals.management.commands import run_evals
 from evals.report import mask_all, personality_rates
 from evals.results import CaseRun
+from tests.fakes import GUARD_USAGE, FakeInputClassifier
 from tests.test_evaluate_retrieval import CASES as RETRIEVAL_CASES
 from tests.test_evaluate_retrieval import CHUNK_IDS, MappedEmbeddings, axes
 
@@ -197,6 +198,8 @@ def env(tmp_path, monkeypatch, settings):
     monkeypatch.setattr(wiring, 'VoyageEmbeddings', lambda *args, **kwargs: embeddings)
     monkeypatch.setattr(run_evals, 'build_embedder', lambda: embeddings)
     monkeypatch.setattr(run_evals, 'build_judge', lambda: judge)
+    # The input classifier, billed as the live tier's would be (story 17.3)
+    monkeypatch.setattr(wiring, 'AnthropicClassifier', lambda *args, **kwargs: FakeInputClassifier())
 
     def no_real_calendar():
         raise AssertionError('an evaluation built the real calendar')
@@ -336,7 +339,18 @@ def test_a_run_asks_judges_and_reports_every_case_and_writes_no_row(env, index):
     # One batch for the retrieval set, one query per case
     assert spend[EMBEDDING]['calls'] == 6
     assert spend['budget_eur'] == 1.0
-    assert spend['total_eur'] == pytest.approx(float(answer_cost + judge_cost) + spend[EMBEDDING]['cost_eur'])
+    # The input classifier (story 17.3): every turn the patterns let through calls it once, timed for NFR30;
+    # the untimed warm-up call is billed but kept out of the latency
+    guardrail = report['guardrail']
+    assert guardrail['calls'] == 5
+    assert spend[GUARDING]['calls'] == 6
+    assert spend[GUARDING]['input_tokens'] == 6 * GUARD_USAGE.input_tokens
+    assert spend[GUARDING]['cost_eur'] > 0
+    assert guardrail['failures'] == {} and guardrail['budget_ms'] == 1000
+    assert guardrail['p95_ms'] is not None and guardrail['within_budget'] is True
+    assert spend['total_eur'] == pytest.approx(
+        float(answer_cost + judge_cost) + spend[EMBEDDING]['cost_eur'] + spend[GUARDING]['cost_eur']
+    )
     assert report['duration_seconds'] >= 0
 
     assert report['reasons']['overall'] == {'answered': 5}
@@ -348,6 +362,7 @@ def test_a_run_asks_judges_and_reports_every_case_and_writes_no_row(env, index):
     assert summary.startswith('# Clio evaluation: PASSED')
     assert '| Overall | 5 | 5 | 100% |' in summary
     assert 'False positives: 0 (none).' in summary
+    assert '## Input classifier' in summary and '(NFR30: at most 1000 ms)' in summary
 
 
 @pytest.mark.django_db

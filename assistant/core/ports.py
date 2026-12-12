@@ -3,7 +3,8 @@
 Phase 1 has four ports: `LanguageModel`, `ConversationStore`, `KnowledgeSource` and `Clock`. Phase 4 adds ports
 where the tools meet the outside world: `KnowledgeLookup` (the published cases and stack areas, read from the index;
 AD-30), `Calendar` (the free periods of Nestor's booking calendar; AD-32) and `LeadStore` (the leads and their limits;
-AD-33). Each has a fake in `tests/fakes.py`.
+AD-33). Phase 5 adds `InputClassifier`, the model call that judges a question the guardrail's patterns let through
+(AD-45). Each has a fake in `tests/fakes.py`.
 """
 
 from __future__ import annotations
@@ -270,6 +271,33 @@ class TurnRecord:
         if self.reason == WITHHELD_REASON:
             return CONFIDENTIAL_TERM_CHECK
         return self.turn.guard_check
+
+
+@dataclass(frozen=True)
+class Classification:
+    """What the input classifier said about a turn's visitor text (AD-45).
+
+    `verdict` is `pass`, `injection` or `off_topic`, and `language` `es`, `en` or None when it could not tell; `drop`
+    names the page fields it reads as an injection, among those it was given. `usage` is the call as billed, None when
+    no response came. `failure` names why the classifier could not judge (`timeout`, `error`, `max_tokens` or
+    `schema`): then `verdict` is None, `drop` empty, and the stage lets the turn pass (NFR32)."""
+
+    verdict: str | None
+    language: str | None = None
+    drop: tuple[str, ...] = ()
+    usage: Usage | None = None
+    failure: str | None = None
+
+
+@runtime_checkable
+class InputClassifier(Protocol):
+    """The model call that judges a question the patterns let through, and the page fields beside it (AD-2, AD-45).
+    A port of its own, apart from `LanguageModel`, so its timeout and its fall-open never touch `generate`'s."""
+
+    def classify(self, question: str, page_fields: Mapping[str, str]) -> Classification:
+        """One call, with no retry, on `question` (empty on a trigger turn) and `page_fields` (by the names a message
+        records, such as `page_title`). Never raises for the call's own failures: it returns them as `failure`."""
+        ...
 
 
 @runtime_checkable

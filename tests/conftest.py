@@ -29,6 +29,27 @@ def blog_feeds_off(settings):
     settings.BLOG_FEED_URL_EN = ''
 
 
+@pytest.fixture(autouse=True)
+def classifier_scripted(monkeypatch):
+    """No test calls the Claude API through the input classifier (story 17.3): the production composition gets a
+    fake one that passes every question without a usage, so no message's cost changes, kept in the list the fixture
+    returns for a test to read. A test of the adapter builds it directly, or puts the real class back."""
+    from assistant.core.ports import Classification
+    from config import wiring
+    from tests.fakes import FakeInputClassifier
+
+    built = []
+
+    def fake(*args, **kwargs):
+        classifier = FakeInputClassifier(Classification(verdict='pass'))
+        classifier.built_with = (args, kwargs)
+        built.append(classifier)
+        return classifier
+
+    monkeypatch.setattr(wiring, 'AnthropicClassifier', fake)
+    return built
+
+
 def _reload_urls():
     importlib.reload(config.urls)
     clear_url_caches()

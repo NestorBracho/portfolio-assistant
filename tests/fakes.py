@@ -10,6 +10,7 @@ from decimal import Decimal
 import httpx2
 
 from assistant.core.ports import (
+    Classification,
     Completion,
     Exchange,
     Knowledge,
@@ -25,6 +26,24 @@ from assistant.core.turn import Reason
 
 LEAD_ID = uuid.UUID('0e1ead00-0000-4000-8000-000000000001')
 DEFAULT_USAGE = Usage(model_id='fake-model', input_tokens=10, output_tokens=5, stop_reason='end_turn')
+
+
+GUARD_USAGE = Usage(model_id='fake-guard', input_tokens=400, output_tokens=20, stop_reason='end_turn')
+
+
+class FakeInputClassifier:
+    """Answers every call with `outcome` (a `Classification`, or an exception to raise); by default `pass`, its
+    language unknown, billed as `GUARD_USAGE`. Keeps the question and the page fields of every call."""
+
+    def __init__(self, outcome=None):
+        self.outcome = Classification(verdict='pass', usage=GUARD_USAGE) if outcome is None else outcome
+        self.calls = []
+
+    def classify(self, question, page_fields):
+        self.calls.append((question, dict(page_fields)))
+        if isinstance(self.outcome, BaseException):
+            raise self.outcome
+        return self.outcome
 
 
 class FakeLanguageModel:

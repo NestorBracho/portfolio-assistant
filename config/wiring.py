@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.core.cache import caches
 
+from assistant.adapters.anthropic_classifier import AnthropicClassifier
 from assistant.adapters.anthropic_model import AnthropicModel
 from assistant.adapters.django_leads import DjangoLeadStore, LeadLimits
 from assistant.adapters.django_store import DjangoConversationStore
@@ -29,6 +30,7 @@ from assistant.core.ports import (
     Calendar,
     Clock,
     ConversationStore,
+    InputClassifier,
     KnowledgeLookup,
     KnowledgeSource,
     LanguageModel,
@@ -143,6 +145,22 @@ def current_guard() -> tuple[str, str]:
     return GUARD_VERSION, guard_hash(guardrail_modules(), read_text(GUARDRAIL_PROMPT_PATH), guardrail_texts())
 
 
+def build_classifier(timeout: float | None = None) -> AnthropicClassifier:
+    """The input classifier (story 17.3, AD-45): `GUARDRAIL_MODEL` on its own client, with `GUARDRAIL_TIMEOUT_S` and
+    no retry, prompted with the committed `prompts/guardrail.md`, which the guardrail's hash covers. Raises when the API
+    key is empty, as the model does, or when the prompt is missing. `timeout` replaces `GUARDRAIL_TIMEOUT_S` for a call
+    no visitor waits on, such as the deploy's warm-up, whose cold first call may take longer."""
+    instructions = read_text(GUARDRAIL_PROMPT_PATH)
+    if instructions is None:
+        raise FileNotFoundError(f'the input classifier prompt {GUARDRAIL_PROMPT_PATH} does not exist')
+    return AnthropicClassifier(
+        settings.GUARDRAIL_MODEL,
+        instructions.replace('\r\n', '\n'),
+        settings.ANTHROPIC_API_KEY,
+        timeout=settings.GUARDRAIL_TIMEOUT_S if timeout is None else timeout,
+    )
+
+
 def build_knowledge() -> PgvectorKnowledge:
     """Retrieval over the index (stories 6.1 and 6.2). Without a Voyage key there is no embedder: startup logs it once
     and every turn gets the core alone, degraded as `no_key`, instead of stopping startup."""
@@ -184,12 +202,17 @@ def compose(
     calendar: Calendar | None = None,
     booking_url: str | None = None,
     leads: LeadStore | None = None,
+    classifier: InputClassifier | None = None,
 ) -> Runner:
     """The pipeline composition, written once (AD-3, AD-22): each adapter left as None is production's. The
     evaluations pass their own store, calendar with its booking page and lead store (so no run reads Nestor's
     calendar, writes a lead or sends an email), and offline also their own model, knowledge and lookup; the stages,
-    their order, the prompt and the tools are always these."""
+    their order, the prompt and the tools are always these. The input classifier is production's only when the model is
+    too: a caller that scripts the model scripts the classifier as well (the offline tier) or runs the guardrail's
+    patterns alone, so no test calls the Claude API."""
     clock = SystemClock() if clock is None else clock
+    if classifier is None and model is None:
+        classifier = build_classifier()
     definitions = tool_definitions()
     prompt = current_prompt(definitions)
     if model is None:
@@ -220,14 +243,20 @@ def compose(
     built[tools.FORGET_CONVERSATION] = tools.forget_conversation(store)
     # The pipeline composition: `kill_switch` first, so a disabled turn spends nothing, not even a query; `budget`
     # next, so a turn over the cap reaches neither knowledge nor the model; `input_guardrail` then, so an obvious
-    # attack ends before knowledge and the model, and a page field carrying one is dropped (AD-45); `generate`
+    # attack ends before knowledge and the model, and a page field carrying one is dropped, then the classifier judges
+    # what the patterns let through, checking the cap before its call (AD-7, AD-45); `generate`
     # renders the core and sections that `knowledge` writes to the turn, then runs the tool loop, checking the cap
     # before every call; `output_guardrail` last, so an answer naming a confidential term is withheld whole before it
     # is stored or sent, on trigger turns too (AD-46). The fake-markup pattern covers every tag the prompt template uses
     stages = (
         KillSwitch(settings.ASSISTANT_ENABLED),
         Budget(store, settings.ANTHROPIC_MONTHLY_BUDGET_EUR),
-        InputGuardrail(markup_tags(prompt.template)),
+        InputGuardrail(
+            markup_tags(prompt.template),
+            classifier,
+            prices=settings.MODEL_PRICES,
+            cap_eur=settings.ANTHROPIC_MONTHLY_BUDGET_EUR,
+        ),
         LookUpKnowledge(knowledge),
         Generate(
             model,
