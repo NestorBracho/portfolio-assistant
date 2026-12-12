@@ -143,9 +143,10 @@ def test_a_drop_names_only_a_field_that_was_sent():
     assert classification.drop == ('page_title',)
 
 
-def test_a_refusal_reads_as_an_injection():
+def test_a_refusal_reads_as_an_injection_and_drops_the_fields_sent():
     classification, _ = classify(_response('', stop_reason='refusal'))
     assert classification.verdict == 'injection'
+    assert classification.drop == ('page_title',)
     assert classification.failure is None
     assert classification.usage.stop_reason == 'refusal'
 
@@ -172,6 +173,12 @@ def test_a_refusal_reads_as_an_injection():
         (_response(json.dumps({'verdict': 'pass', 'language': 'en', 'drop': 'page_title'})), 'schema', True),
         (_response(json.dumps({'verdict': 1, 'language': 'en', 'drop': []})), 'schema', True),
         (_response(json.dumps(['pass'])), 'schema', True),
+        (SimpleNamespace(**{**vars(_response()), 'content': None}), 'schema', True),
+        (
+            SimpleNamespace(**{**vars(_response()), 'content': [SimpleNamespace(type='text', text=None)]}),
+            'schema',
+            True,
+        ),
     ],
     ids=[
         'timeout',
@@ -187,6 +194,8 @@ def test_a_refusal_reads_as_an_injection():
         'drop-not-a-list',
         'verdict-not-a-string',
         'not-an-object',
+        'no-content',
+        'no-text',
     ],
 )
 def test_a_failure_is_returned_by_kind_never_raised(outcome, failure, billed):
@@ -225,6 +234,11 @@ def test_the_classifier_defaults_to_the_cheap_model_and_one_and_a_half_seconds(m
 def test_a_model_with_no_price_is_refused(monkeypatch):
     with pytest.raises(ImproperlyConfigured, match='ANTHROPIC_PRICE_GUARDRAIL_INPUT_USD_PER_MTOK'):
         _load_settings(monkeypatch, GUARDRAIL_MODEL='claude-other-1', **SETTINGS)
+
+
+def test_the_embedding_model_is_refused(monkeypatch):
+    with pytest.raises(ImproperlyConfigured, match='names the embedding model'):
+        _load_settings(monkeypatch, GUARDRAIL_MODEL='voyage-4', EMBEDDING_MODEL='voyage-4', **SETTINGS)
 
 
 def test_a_priced_model_is_counted(monkeypatch):

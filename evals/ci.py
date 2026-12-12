@@ -37,7 +37,8 @@ WORKFLOW = '.github/workflows/evals.yml'
 # `assistant/api/` stays: the wiring imports its MCP module, and the settings load its middleware and log formatter);
 # of `evals/`, what asks Clio, judges her and scores the run (the
 # cases and their checks, the judge and its instructions, the scoring, the thresholds, the retrieval set, the
-# results the verdict reads, the run's budget, its in-memory adapters and `run_evals`), and this module, which decides
+# results the verdict reads, the run's budget, its in-memory adapters, `run_evals` and, from story 17.3, the input
+# classifier's timing and warm-up, which wrap and warm its calls), and this module, which decides
 # whether the tier runs. Tests, docs, the report's format (`evals/report.py`), the judge-review files and the offline
 # tier's own files cannot change either, so they call no provider
 LIVE_PATHS = (
@@ -53,12 +54,14 @@ LIVE_PATHS = (
     'evals/cases.yaml',
     'evals/checks.py',
     'evals/ci.py',
+    'evals/guardrail_timing.py',
     'evals/judge.py',
     'evals/judge-instructions.md',
     'evals/leads.py',
     'evals/management/__init__.py',
     'evals/management/commands/__init__.py',
     'evals/management/commands/run_evals.py',
+    'evals/management/commands/warm_guardrail.py',
     'evals/results.py',
     'evals/retrieval.yaml',
     'evals/scoring.py',

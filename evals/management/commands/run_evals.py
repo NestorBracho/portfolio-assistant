@@ -90,7 +90,7 @@ from assistant.persistence.retrieval_set import load_cases as load_retrieval_set
 from assistant.persistence.voyage_embeddings import MAX_RETRIES as EMBEDDING_RETRIES
 from assistant.persistence.voyage_embeddings import EmbeddingError
 from assistant.prompts.versions import GUARDRAIL_PROMPT_PATH, canonical_tools, read_log, read_text
-from config.wiring import build_classifier, compose, current_prompt, site_hosts, tool_definitions
+from config.wiring import build_classifier, compose, current_guard, current_prompt, site_hosts, tool_definitions
 from evals.budget import ANSWERING, EMBEDDING, GUARDING, JUDGING, BudgetExceeded, RunBudget, estimate_eur
 from evals.calendar import calendar_adapters
 from evals.cases import (
@@ -133,6 +133,7 @@ from evals.judge import (
 from evals.judge import MAX_TOKENS as JUDGE_MAX_TOKENS
 from evals.judge import render_request as render_judge_request
 from evals.leads import lead_adapters
+from evals.management.commands.warm_guardrail import QUESTION as WARM_UP_QUESTION
 from evals.report import build_report, render_summary, retrieval_entry
 from evals.results import Attempt, CaseRun
 from evals.scoring import (
@@ -226,6 +227,9 @@ class Command(BaseCommand):
             'answer_model': settings.ANTHROPIC_MODEL_CHEAP,
             'judge_model': settings.EVAL_JUDGE_MODEL,
             'embedding_model': settings.EMBEDDING_MODEL,
+            'guardrail_model': settings.GUARDRAIL_MODEL,
+            'guard_version': current_guard()[0],
+            'guard_hash': current_guard()[1],
             'judge_instructions_sha256': INSTRUCTIONS_SHA256,
             'k': self.k,
         }
@@ -235,8 +239,13 @@ class Command(BaseCommand):
         budget = RunBudget(settings.EVAL_RUN_BUDGET_EUR, prices)
         self.budget = budget
         judge = build_judge()
-        # The production classifier, timed for NFR30's p95 (story 17.3); every case's turn calls it
-        self.classifier = TimedClassifier(build_classifier())
+        # The production classifier, timed for NFR30's p95 (story 17.3); every case's turn calls it. One untimed call
+        # first warms its schema, as the deploy does, so the percentiles measure a warm classifier; it is paid for
+        classifier = build_classifier()
+        warm_up = classifier.classify(WARM_UP_QUESTION, {})
+        if warm_up.usage is not None:
+            budget.add(GUARDING, (warm_up.usage,))
+        self.classifier = TimedClassifier(classifier)
         ks = tuple(sorted({*KS, self.k}))
         runs, retrieval, recall, stopped = [], None, None, None
         try:

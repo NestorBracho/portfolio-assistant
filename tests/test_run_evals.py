@@ -332,10 +332,12 @@ def test_a_run_asks_judges_and_reports_every_case_and_writes_no_row(env, index):
     # One batch for the retrieval set, one query per case
     assert spend[EMBEDDING]['calls'] == 6
     assert spend['budget_eur'] == 1.0
-    # The input classifier (story 17.3): every turn the patterns let through calls it once, timed for NFR30
+    # The input classifier (story 17.3): every turn the patterns let through calls it once, timed for NFR30;
+    # the untimed warm-up call is billed but kept out of the latency
     guardrail = report['guardrail']
-    assert spend[GUARDING]['calls'] == guardrail['calls'] == 5
-    assert spend[GUARDING]['input_tokens'] == 5 * GUARD_USAGE.input_tokens
+    assert guardrail['calls'] == 5
+    assert spend[GUARDING]['calls'] == 6
+    assert spend[GUARDING]['input_tokens'] == 6 * GUARD_USAGE.input_tokens
     assert spend[GUARDING]['cost_eur'] > 0
     assert guardrail['failures'] == {} and guardrail['budget_ms'] == 1000
     assert guardrail['p95_ms'] is not None and guardrail['within_budget'] is True

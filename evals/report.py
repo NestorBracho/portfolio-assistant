@@ -10,7 +10,8 @@ case produced none) and `judged` items of `criterion`, `verdict` (`pass`, `fail`
 Report layout (`report_version.format` is bumped when a key changes meaning or goes away):
 
     report_version   format, commit, worktree_clean, prompt_version, prompt_hash, index_version, answer_model,
-                     judge_model, embedding_model, judge_instructions_sha256, k
+                     judge_model, embedding_model, guardrail_model, guard_version, guard_hash (story 17.3),
+                     judge_instructions_sha256, k
     selection        gating | pending: which cases the run asked (`run_evals --cases`, AD-27)
     status           complete | partial; stopped: why a partial run stopped, else null
     started_at, duration_seconds
@@ -383,7 +384,13 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
         f'- Commit `{_short(version["commit"])}` ({clean}), prompt `{_cell(version["prompt_version"])}` '
         f'(`{_short(version["prompt_hash"])}`), index `{_short(version["index_version"])}`',
         f'- Models: answers `{_cell(version["answer_model"])}`, judge `{_cell(version["judge_model"])}` (instructions '
-        f'`{_short(version["judge_instructions_sha256"])}`), embeddings `{_cell(version["embedding_model"])}`; '
+        f'`{_short(version["judge_instructions_sha256"])}`), embeddings `{_cell(version["embedding_model"])}`'
+        + (
+            f', input classifier `{_cell(version["guardrail_model"])}` (`{_cell(version.get("guard_version"))}`)'
+            if version.get('guardrail_model')
+            else ''
+        )
+        + '; '
         f'k = {version["k"]}',
         f'- {len(report["cases"])} cases in {report["duration_seconds"]:.0f} s: '
         + (

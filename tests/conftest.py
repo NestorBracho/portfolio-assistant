@@ -42,6 +42,7 @@ def classifier_scripted(monkeypatch):
 
     def fake(*args, **kwargs):
         classifier = FakeInputClassifier(Classification(verdict='pass'))
+        classifier.built_with = (args, kwargs)
         built.append(classifier)
         return classifier
 

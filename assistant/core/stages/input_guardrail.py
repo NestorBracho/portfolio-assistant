@@ -44,6 +44,7 @@ CLASSIFIER_CHECK = 'classifier'
 RAISED = 'error'
 # The verdicts that end the turn, with the reason they end it with
 _ENDING = {str(Reason.INJECTION): Reason.INJECTION, str(Reason.OFF_TOPIC): Reason.OFF_TOPIC}
+_LANGUAGES = ('es', 'en')
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +109,8 @@ class InputGuardrail:
             return Continue(turn)
         if self._over_cap(turn):
             # Past the cap no call is made, as `budget` and `generate` refuse theirs (AD-7)
+            if turn.guard_check is not None:
+                self._log(turn)
             return Reply(turn, message_for(Reason.BUDGET_REACHED, turn.page_language), Reason.BUDGET_REACHED)
         return self._classify(turn, fields, drop_only)
 
@@ -117,6 +120,8 @@ class InputGuardrail:
             classification = self._classifier.classify('' if drop_only else turn.question, fields)
         except Exception:  # The input stage fails open, whatever the classifier does (NFR32)
             classification = Classification(verdict=None, failure=RAISED)
+        if not isinstance(classification, Classification):
+            classification = Classification(verdict=None, failure='schema')
         elapsed_ms = round((self._monotonic() - started) * 1000)
         usages = () if classification.usage is None else (classification.usage,)
         failure = classification.failure
@@ -128,6 +133,8 @@ class InputGuardrail:
             return Continue(turn)
 
         drop = tuple(name for name in classification.drop if name in fields)
+        # Only a language the catalog has; anything else leaves the heuristic's
+        language = classification.language if classification.language in _LANGUAGES else None
         verdict = GUARD_PASS if drop_only else classification.verdict
         check = turn.guard_check
         if drop or verdict != GUARD_PASS:
@@ -139,9 +146,7 @@ class InputGuardrail:
             guard_usages=usages,
             dropped_fields=(*turn.dropped_fields, *drop),
             # A trigger turn has no question whose language the classifier could name
-            question_language=turn.question_language
-            if drop_only
-            else classification.language or turn.question_language,
+            question_language=turn.question_language if drop_only else language or turn.question_language,
         )
         self._log(turn, classifier_ms=elapsed_ms)
         if verdict in _ENDING:

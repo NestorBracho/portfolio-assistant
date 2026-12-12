@@ -278,10 +278,11 @@ VISIT_GAP_MINUTES = _positive_int('VISIT_GAP_MINUTES', '30')
 # stage, beside each field's own limit. With today's fields (1000 + 120) the default 1500 cannot be reached: it starts
 # to bind when story 16.7 adds the section and the fragment
 VISITOR_TEXT_MAX_CHARS = _positive_int('VISITOR_TEXT_MAX_CHARS', '1500')
-# The input classifier (story 17.3, AD-12, AD-45): its model, the cheap one unless set, and its own timeout in seconds,
-# with no retry. A model other than the cheap or the strong one needs its prices, as they do: settings refuse a
-# classifier whose calls the cap could not count (ANTHROPIC_PRICE_GUARDRAIL_{INPUT,OUTPUT}_USD_PER_MTOK, defaulting to
-# the list prices only for the models in _KNOWN_PRICES)
+# The input classifier (story 17.3, AD-12, AD-45): its model, the cheap one unless set, and its own timeout in
+# seconds, with no retry, applied by the SDK to each phase of the call (connect, write, read). A model other than the
+# cheap or the strong one needs its prices, as they do: settings refuse a classifier whose calls the cap could not
+# count (ANTHROPIC_PRICE_GUARDRAIL_{INPUT,OUTPUT}_USD_PER_MTOK, defaulting to the list prices only for the models in
+# _KNOWN_PRICES)
 GUARDRAIL_MODEL = env.str('GUARDRAIL_MODEL', default='').strip() or ANTHROPIC_MODEL_CHEAP
 if GUARDRAIL_MODEL in (ANTHROPIC_MODEL_CHEAP, ANTHROPIC_MODEL_STRONG):
     _GUARDRAIL_PRICE = _CHEAP_PRICE if GUARDRAIL_MODEL == ANTHROPIC_MODEL_CHEAP else _STRONG_PRICE

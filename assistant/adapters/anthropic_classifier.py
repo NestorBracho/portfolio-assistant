@@ -7,7 +7,8 @@ message is the visitor's fields, each escaped inside a label the prompt calls da
 
 The output is structured (`output_config.format`, a JSON schema), as the judge's (AD-23): `verdict` (`pass`,
 `injection`, `off_topic`), `language` (`es`, `en`, `unknown`) and `drop` (page field names), compared
-case-insensitively, since the API does not guarantee the enum's casing. A `refusal` stop reason reads as `injection`.
+case-insensitively, since the API does not guarantee the enum's casing. A `refusal` stop reason reads as `injection`,
+dropping every page field sent.
 The adapter never raises for its own call: a timeout, an API or any other error, a `max_tokens` cut, another stop
 reason or output that fails the schema comes back as a `Classification` whose `failure` names the kind, with the usage
 when a response came, and the stage lets the turn pass (NFR32). It returns a `Usage`, never a cost (AD-15).
@@ -55,7 +56,8 @@ class _BadSchema(Exception):
 
 
 def build_client(api_key: str, timeout: float = TIMEOUT_SECONDS) -> anthropic.Anthropic:
-    """The classifier's own client (AD-12, AD-45): its own timeout and no retry."""
+    """The classifier's own client (AD-12, AD-45): its own timeout and no retry. The SDK applies the timeout to each
+    phase of the request (connecting, writing, reading), not to the call as a whole."""
     return anthropic.Anthropic(api_key=api_key, timeout=timeout, max_retries=0)
 
 
@@ -137,14 +139,18 @@ class AnthropicClassifier:
         except Exception:  # A response without its usage cannot be priced or read: an error, never a verdict
             return Classification(verdict=None, failure=ERROR)
         if stop_reason == 'refusal':
-            return Classification(verdict=str(Reason.INJECTION), usage=usage)
+            # The model would not judge the fields at all: none of them goes on, so a trigger turn, whose verdict is
+            # ignored, still loses a page field that made it refuse
+            return Classification(verdict=str(Reason.INJECTION), drop=tuple(page_fields), usage=usage)
         if stop_reason == 'max_tokens':
             return Classification(verdict=None, usage=usage, failure=MAX_TOKENS_CUT)
         if stop_reason != 'end_turn':
             return Classification(verdict=None, usage=usage, failure=ERROR)
-        text = ''.join(block.text for block in response.content if getattr(block, 'type', None) == 'text')
         try:
+            text = ''.join(
+                block.text or '' for block in response.content or () if getattr(block, 'type', None) == 'text'
+            )
             verdict, language, drop = parse(text, page_fields)
-        except _BadSchema:
+        except (_BadSchema, AttributeError, TypeError):
             return Classification(verdict=None, usage=usage, failure=BAD_SCHEMA)
         return Classification(verdict=verdict, language=language, drop=drop, usage=usage)

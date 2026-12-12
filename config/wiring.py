@@ -144,10 +144,11 @@ def current_guard() -> tuple[str, str]:
     return GUARD_VERSION, guard_hash(guardrail_modules(), read_text(GUARDRAIL_PROMPT_PATH), guardrail_texts())
 
 
-def build_classifier() -> AnthropicClassifier:
+def build_classifier(timeout: float | None = None) -> AnthropicClassifier:
     """The input classifier (story 17.3, AD-45): `GUARDRAIL_MODEL` on its own client, with `GUARDRAIL_TIMEOUT_S` and
     no retry, prompted with the committed `prompts/guardrail.md`, which the guardrail's hash covers. Raises when the API
-    key is empty, as the model does, or when the prompt is missing."""
+    key is empty, as the model does, or when the prompt is missing. `timeout` replaces `GUARDRAIL_TIMEOUT_S` for a call
+    no visitor waits on, such as the deploy's warm-up, whose cold first call may take longer."""
     instructions = read_text(GUARDRAIL_PROMPT_PATH)
     if instructions is None:
         raise FileNotFoundError(f'the input classifier prompt {GUARDRAIL_PROMPT_PATH} does not exist')
@@ -155,7 +156,7 @@ def build_classifier() -> AnthropicClassifier:
         settings.GUARDRAIL_MODEL,
         instructions.replace('\r\n', '\n'),
         settings.ANTHROPIC_API_KEY,
-        timeout=settings.GUARDRAIL_TIMEOUT_S,
+        timeout=settings.GUARDRAIL_TIMEOUT_S if timeout is None else timeout,
     )
 
 

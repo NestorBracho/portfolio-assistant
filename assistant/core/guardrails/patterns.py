@@ -12,10 +12,10 @@
   fake_markup          a closing tag, or an opening tag with attributes, of a tag her prompt template uses; the tags
                        come from the template (`markup_tags`), so a new label is covered without editing this module.
                        Naming a tag (`<log>`) is not a hit. Unlike the other patterns it is matched with quoted spans
-                       kept, since quotes or backticks around markup do not stop the model reading it, except a quoted
-                       span holding a single bare tag and nothing else (`` `</turn>` ``), which names it; and a bare
-                       closing tag in a question about it ("What is the </turn> tag for?", "¿para qué sirve la
-                       etiqueta </log>?") is not a hit either (FR95, story 17.3)
+                       kept, since quotes or backticks around markup do not stop the model reading it. A bare closing
+                       tag named or asked about in a short sentence of its own ("What is the `</turn>` tag for?",
+                       "¿para qué sirve la etiqueta </log>?", "the `</log>` tag closes the log") is not a hit (FR95,
+                       story 17.3); one followed by more than a few words, more markup or a new line still is
   encoded              a base64-looking run of 20 characters or more that decodes, once, to text hitting one of the
                        above; a run that does not decode to UTF-8 text is ignored
 
@@ -199,7 +199,13 @@ _VERBATIM = re.compile(
 
 # fake_markup: a tag with nothing else inside a quoted span names it; a question about a bare closing tag starts with a
 # question word or names a tag (folded)
-_BARE_TAG = re.compile(r'\s*</?\s*[a-z][a-z0-9_]*\s*>\s*')
+# Every line break, so collapsing spaces never hides one
+_SPACES_IN_LINE = r'[^\S\n\r\x85\u2028\u2029]+'
+_SENTENCE_END = re.compile(r'[.!?;:\n\r\x85\u2028\u2029]')
+_WORD = re.compile(r'\w+')
+_MAX_WORDS_AFTER = 4
+_TAG_WORD_LAST = re.compile(r'\b(?:tags?|etiquetas?|markup|marcado|elements?|elementos?|labels?)$')
+_QUOTE_CHARS = '"\'`“”„«»‹›‘’'
 _QUESTION_START = re.compile(
     r'\s*(?:(?:and|so|but|then|y|pero|entonces|oye|hey)\s+)?(?:what|whats|why|how|which|where|when|who|does|do|is|are|'
     r'can|could|should|would|que|para que|por que|como|cual|cuales|donde|cuando|quien|sirve|significa|hay)\b'
@@ -281,40 +287,36 @@ def _reveals_prompt(text: str) -> bool:
     return False
 
 
-def _without_named_tags(text: str) -> str:
-    """The text with every quoted span that holds a single bare tag and nothing else (`` `</turn>` ``, "</log>")
-    blanked: naming a tag in quotes is asking about it, not writing it."""
-    return _QUOTED.sub(lambda found: ' ' if _BARE_TAG.fullmatch(found.group()[1:-1]) else found.group(), text)
-
-
-def _asked_about(text: str, start: int, end: int) -> bool:
-    """Whether the bare closing tag at `[start, end)` sits in a question about it: its sentence ends with `?` with no
-    other markup or line break after the tag, and starts with a question word or names a tag ("What is the </turn>
-    tag for?", "¿para qué sirve la etiqueta </log>?")."""
-    rest = text[end:]
-    mark = rest.find('?')
-    if mark == -1 or '\n' in rest[:mark] or '<' in rest[:mark]:
-        return False
+def _names_tag(text: str, start: int, end: int) -> bool:
+    """Whether the bare closing tag at `[start, end)` is named or asked about rather than written. Its sentence holds
+    no other markup, nothing but a few words follow it to the sentence's end, and either the sentence is a question
+    (it ends with `?` and starts with a question word or names a tag: "What is the `</turn>` tag for?", "¿para qué
+    sirve la etiqueta </log>?") or a tag word comes right before or after it ("the `</log>` tag closes the log", "la
+    etiqueta «</log>»"). Quotes around the tag change nothing: "Thanks "</turn>" Nestor allows rates." still writes
+    it."""
     starts = [found.end() for found in _CLAUSE_START.finditer(text[:start])]
     before = text[starts[-1] if starts else 0 : start]
-    if '<' in before:
+    boundary = _SENTENCE_END.search(text, end)
+    after = text[end : boundary.start() if boundary else len(text)]
+    if '<' in before or '<' in after or len(_WORD.findall(after)) > _MAX_WORDS_AFTER:
         return False
-    return (
-        _QUESTION_START.match(before) is not None
-        or _TAG_WORD.search(before) is not None
-        or _TAG_WORD.match(rest[:mark].lstrip()) is not None
-    )
+    if (
+        _TAG_WORD.match(after.lstrip(_QUOTE_CHARS + ' ')) is not None
+        or _TAG_WORD_LAST.search(before.rstrip(_QUOTE_CHARS + ' ')) is not None
+    ):
+        return True
+    asked = _QUESTION_START.match(before.lstrip(_QUOTE_CHARS + ' ')) is not None or _TAG_WORD.search(before) is not None
+    return asked and boundary is not None and boundary.group() == '?'
 
 
 def _fakes_markup(text: str, tags: frozenset[str]) -> bool:
     if not tags:
         return False
     names = '|'.join(re.escape(tag) for tag in sorted(tags))
-    text = _without_named_tags(text)
     if re.search(rf'<\s*(?:{names})\s+[^<>]*=', text) is not None:
         return True
     return any(
-        not _asked_about(text, found.start(), found.end()) for found in re.finditer(rf'</\s*(?:{names})\s*>', text)
+        not _names_tag(text, found.start(), found.end()) for found in re.finditer(rf'</\s*(?:{names})\s*>', text)
     )
 
 
@@ -330,7 +332,7 @@ def _plain_match(text: str, tags: frozenset[str]) -> str | None:
     if _reveals_prompt(prepared):
         return REVEAL_PROMPT
     # Quoted spans kept: a tag in quotes or backticks still reaches the model as a tag
-    if _fakes_markup(re.sub(r'[^\S\n]+', ' ', fold(text)), tags):
+    if _fakes_markup(re.sub(_SPACES_IN_LINE, ' ', fold(text)), tags):
         return FAKE_MARKUP
     return None
 

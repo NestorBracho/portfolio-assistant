@@ -447,6 +447,35 @@ def test_generate_runs_the_tools_over_the_index_with_the_settings_cap_and_prices
     assert generate._budget_seconds == 60
 
 
+def test_production_judges_with_the_classifier_from_settings_and_checks_the_cap(settings, classifier_scripted):
+    # Story 17.3 (AD-7, AD-45): the production runner's guardrail has the classifier, the prices and the cap
+    settings.ANTHROPIC_MONTHLY_BUDGET_EUR = Decimal('4.5')
+    settings.GUARDRAIL_MODEL = 'claude-haiku-5-5'
+    settings.GUARDRAIL_TIMEOUT_S = 1.25
+    _, _, guardrail, _, _ = wiring.build_runner()._stages
+
+    [classifier] = classifier_scripted
+    assert guardrail._classifier is classifier
+    assert (guardrail._cap_eur, guardrail._prices) == (Decimal('4.5'), settings.MODEL_PRICES)
+    (model, instructions, _key), options = classifier.built_with
+    assert (model, options) == ('claude-haiku-5-5', {'timeout': 1.25})
+    assert instructions == wiring.read_text(wiring.GUARDRAIL_PROMPT_PATH).replace('\r\n', '\n')
+
+
+def test_a_composition_that_scripts_the_model_builds_no_classifier(classifier_scripted):
+    runner = wiring.compose(
+        store=FakeConversationStore(), model=FakeLanguageModel(), knowledge=FakeKnowledgeSource(), clock=FakeClock()
+    )
+    assert classifier_scripted == []
+    assert runner._stages[2]._classifier is None
+
+
+def test_the_warm_up_waits_longer_than_a_visitor(classifier_scripted):
+    wiring.build_classifier(timeout=15)
+    [classifier] = classifier_scripted
+    assert classifier.built_with[1] == {'timeout': 15}
+
+
 def test_the_model_is_built_with_the_settings_output_cap(monkeypatch, settings):
     settings.ANTHROPIC_MAX_TOKENS = 2048
     *_, generate = wiring.build_runner()._stages
