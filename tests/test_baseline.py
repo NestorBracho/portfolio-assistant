@@ -35,6 +35,7 @@ def row(
     guard_check=None,
     dropped_fields=None,
     guard_fell_open=None,
+    reading_context=None,
 ):
     return {
         'conversation_id': conversation,
@@ -55,6 +56,7 @@ def row(
         'guard_check': guard_check,
         'dropped_fields': dropped_fields,
         'guard_fell_open': guard_fell_open,
+        'reading_context': reading_context,
     }
 
 
@@ -222,13 +224,14 @@ def test_labels_with_no_rows_print_n_a():
     }
 
 
-def test_retrieval_prints_right_after_labels_then_tools_guardrails_and_leads_last():
+def test_retrieval_prints_right_after_labels_then_tools_guardrails_reading_context_and_leads_last():
     titles = [section.title for section in report([row(CONVERSATIONS[0])])]
-    assert titles[-5:] == [
+    assert titles[-6:] == [
         'Labels, set by hand in the admin',
         'Retrieval, answered messages only',
         'Tool use, per tool',
         'Guardrails, all reasons (nearest rank)',
+        'Reading context, all reasons',
         'Leads against conversations',
     ]
 
@@ -300,6 +303,7 @@ def test_the_fields_hold_no_text():
         'guard_check',
         'dropped_fields',
         'guard_fell_open',
+        'reading_context',
     )
     for text_field in ('question', 'answer', 'error_kind', 'bad_answer_note', 'source_ids'):
         assert text_field not in baseline.METRIC_FIELDS

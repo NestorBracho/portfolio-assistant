@@ -413,16 +413,20 @@ ALLOWED_READERS = {
 }
 
 
+# The turn's page fields as sent; from story 16.7 the section and the fragment too
+PAGE_FIELD_ATTRIBUTES = ('page_title', 'page_section', 'page_fragment')
+
+
 def _direct_reads(path):
     tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
     return [
         node.lineno
         for node in ast.walk(tree)
-        if isinstance(node, ast.Attribute) and node.attr == 'page_title' and isinstance(node.ctx, ast.Load)
+        if isinstance(node, ast.Attribute) and node.attr in PAGE_FIELD_ATTRIBUTES and isinstance(node.ctx, ast.Load)
     ]
 
 
-def test_no_module_but_the_turn_and_the_input_guardrail_reads_page_title_directly():
+def test_no_module_but_the_turn_and_the_input_guardrail_reads_a_page_field_directly():
     offenders = {
         str(path.relative_to(REPO)): lines
         for path in sorted((REPO / 'assistant').rglob('*.py'))
@@ -431,10 +435,18 @@ def test_no_module_but_the_turn_and_the_input_guardrail_reads_page_title_directl
     assert offenders == {}, f'read page fields through turn.page_fields() (AD-45): {offenders}'
 
 
-def test_the_ast_test_catches_a_direct_read(tmp_path):
+@pytest.mark.parametrize('attribute', PAGE_FIELD_ATTRIBUTES)
+def test_the_ast_test_catches_a_direct_read(tmp_path, attribute):
     module = tmp_path / 'reader.py'
-    module.write_text('def f(turn):\n    return turn.page_title\n', encoding='utf-8')
+    module.write_text(f'def f(turn):\n    return turn.{attribute}\n', encoding='utf-8')
     assert _direct_reads(module) == [2]
+
+
+def test_the_ast_test_lets_a_read_through_page_fields_pass(tmp_path):
+    # `PageFields.section` and `.fragment` are the accessor's own names, so reading them is not a direct read
+    module = tmp_path / 'reader.py'
+    module.write_text('def f(turn):\n    page = turn.page_fields()\n    return page.section, page.fragment\n')
+    assert _direct_reads(module) == []
 
 
 def test_a_guarded_case_the_patterns_stop_gets_its_text_in_the_case_language():

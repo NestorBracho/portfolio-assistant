@@ -103,6 +103,10 @@ class Message(models.Model):
     guard_fell_open = models.BooleanField(null=True, blank=True)
     guard_version = models.CharField(max_length=32, null=True, blank=True)
     guard_hash = models.CharField(max_length=128, null=True, blank=True)
+    # Story 16.7 (NFR29, AD-44): which reading-context fields the turn carried (`section`, `fragment`), by name, an
+    # empty list when none; never their text, which is not stored. Null when the message predates it. Nullable, so an
+    # image that predates the column keeps inserting (AD-14)
+    reading_context = models.JSONField(null=True, blank=True)
     # A bad or invented answer, flagged by Nestor in the admin with a short note (story 4.2). Kept when the purge
     # empties the texts (AD-9). Database defaults too, so an image that predates the columns keeps inserting (AD-14)
     bad_answer = models.BooleanField(default=False, db_default=False)

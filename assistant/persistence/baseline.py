@@ -5,7 +5,8 @@ prompt versions), and story 13.2 how the turns used their tools (calls and outco
 against the conversations (by status and visitor type). The command prints one range per run; whoever reads it
 compares a phase 1 run with a phase 2 run line by line. Story 18.1 adds, after the tools, what the guardrails did: the
 blocks per reason and per check, the page fields dropped, the fall-opens and the latency of blocked turns against
-answered ones (FR109, NFR30).
+answered ones (FR109, NFR30). Story 16.7 adds, after them, how many turns carried reading context and what they cost
+(NFR29).
 
 The `baseline_report` command reads `Message.objects.values(*METRIC_FIELDS)` for a UTC date range and hands the rows
 to `report()`, with the leads created in the same range as `LEAD_FIELDS` rows, then prints `render()` of the result.
@@ -25,7 +26,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
-from assistant.core.turn import Reason
+from assistant.core.turn import READING_CONTEXT, Reason
 
 # The only columns the report reads. No visitor text, ever.
 METRIC_FIELDS = (
@@ -54,6 +55,9 @@ METRIC_FIELDS = (
     'guard_check',
     'dropped_fields',
     'guard_fell_open',
+    # Story 16.7 (NFR29): which reading-context fields a turn carried, by name (`section`, `fragment`); never their
+    # text, which is not stored
+    'reading_context',
 )
 
 # The only columns of a lead the report reads: never its name, company, email or message (NFR16)
@@ -227,6 +231,31 @@ def tools(rows: Sequence[Row]) -> Section:
     return Section('Tool use, per tool', tuple(lines))
 
 
+def _mean_cost(rows: Sequence[Row]) -> str:
+    if not rows:
+        return NOT_AVAILABLE
+    total = sum((row['cost_eur'] or Decimal(0) for row in rows), Decimal(0))
+    return _eur(total / len(rows))
+
+
+def reading_context(rows: Sequence[Row]) -> Section:
+    """Story 16.7 (NFR29): the share of messages whose turn carried reading context (a section, a fragment or both),
+    and the mean cost of a message with and without it, unpriced ones counted as 0. Over the messages that recorded it
+    (`reading_context` not null), so a range that spans the deploy is not diluted by older ones. Prints no text."""
+    recorded = [row for row in rows if row.get('reading_context') is not None]
+    carried = [row for row in recorded if row['reading_context']]
+    without = [row for row in recorded if not row['reading_context']]
+    lines = [
+        ('recorded', str(len(recorded))),
+        ('with reading context', _counted(len(carried), len(recorded)) if recorded else NOT_AVAILABLE),
+    ]
+    for name in READING_CONTEXT:
+        count = sum(1 for row in carried if name in row['reading_context'])
+        lines.append((f'with a {name}', _counted(count, len(recorded)) if recorded else NOT_AVAILABLE))
+    lines += [('mean cost with', _mean_cost(carried)), ('mean cost without', _mean_cost(without))]
+    return Section('Reading context, all reasons', tuple(lines))
+
+
 def leads(rows: Sequence[Row], lead_rows: Sequence[Row]) -> Section:
     """Story 13.2: the leads created in the range against the conversations in it, and the leads by the status Nestor
     gave them and by the visitor type the visitor gave. Counts only: no lead's details are ever read."""
@@ -280,6 +309,7 @@ SECTIONS: tuple[Callable[[Sequence[Row]], Section], ...] = (
     retrieval,
     tools,
     guardrails,
+    reading_context,
 )
 
 

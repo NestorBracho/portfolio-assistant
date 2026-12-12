@@ -832,6 +832,22 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   questions would write 200 lines that read as visitors' turns in the logs Nestor reads for incidents. The command
   silences that logger while it runs and prints only counts, check names and its own cost: the questions are where
   they always were, in the admin, filtered by reason. Source: story 18.1.
+- **A rule enforced by reading the code needs names the code cannot confuse.** "Read page fields only through
+  `turn.page_fields()`" is held by a test that walks every module's syntax tree for a read of `page_title`. Story
+  16.7 adds the section and the fragment, and the obvious attribute, `turn.section`, would have collided with
+  `found.section`, which the tools already read on a lookup hit: the test would fail on innocent code or, loosened,
+  miss a real read. The turn's attributes became `page_section` and `page_fragment`, while the names the API takes,
+  the classifier's labels and the message's `dropped_fields` stay `section` and `fragment`. Source: story 16.7.
+- **"Never stored" and "measured" meet at the field's name.** The phase's report must say how many turns carried
+  reading context and what they cost, and the same story says the section and the fragment are never stored. Both
+  hold when the message records which fields came, by name (`["section", "fragment"]`), and nothing of what they
+  said: the baseline counts names, as `dropped_fields` already does for the guardrail. Source: story 16.7.
+- **A selection is visitor text like a question, so it is judged like one, but it loses differently.** A question the
+  input guardrail reads as an attack ends the turn; a fragment only drops itself, and the question goes on without it.
+  The fragment is meant to be Nestor's own page text, so an attack in it costs the visitor a little context rather
+  than the answer. The price is that a passage quoting an attack, from a post about prompt injection, is dropped too:
+  the patterns cannot tell a quote from an order once the text has no question around it. Recorded as deferred work,
+  to be measured on real traffic. Source: story 16.7.
 
 ## Open questions for the post
 

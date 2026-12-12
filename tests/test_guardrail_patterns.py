@@ -182,7 +182,8 @@ def test_every_pattern_has_a_hit_in_both_languages():
 
 def test_the_markup_tags_are_read_from_the_template():
     # Closed, opened with attributes, or named as tags or a note; `<date>`, `<time>` and `<id>` are placeholders
-    assert TAGS == {'log', 'section', 'turn', 'page_trigger', 'page_event'}
+    # From story 16.7 the selected text's own block, `<selected_text>`, so a fake one in visitor text is a hit too
+    assert TAGS == {'log', 'section', 'turn', 'page_trigger', 'page_event', 'selected_text'}
 
 
 def test_a_new_label_in_the_template_is_covered_without_editing_the_patterns():

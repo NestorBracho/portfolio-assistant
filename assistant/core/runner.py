@@ -25,6 +25,12 @@ Every message records the guardrail's version and hash, given to the runner at w
 log line carries the guardrail's fields, never the text it judged. A turn the output guardrail ends (`withheld`)
 reports and stores the reply's text only, like every `Reply`: the answer `generate` wrote stays on the turn but is
 never the record's `answer`, and the record derives the check `confidential_term` from the reason (AD-46).
+
+From story 16.7 (AD-44) a question may carry what the visitor is reading: the section's heading and the text they
+selected, blank meaning not given. A trigger never carries them (AD-38): the runner raises `ValueError` before it opens
+anything, as the API refuses the request first. Both ride on the turn for the input guardrail and, through
+`turn.page_fields()`, the prompt; neither is stored or logged, only which of the two the turn carried, by name
+(`turn.reading_context()`), on the message and on the record's fallback log line (NFR29).
 """
 
 import json
@@ -121,9 +127,20 @@ class Runner:
         events: Iterable[PageEvent] = (),
         trigger: str | None = None,
         memory: str | None = None,
+        section: str | None = None,
+        fragment: str | None = None,
     ) -> TurnResult:
         if memory is not None and memory not in MEMORY_STATES:
             raise ValueError(f'The memory state must be one of {", ".join(MEMORY_STATES)}')
+        # Story 16.7 (AD-44): reading context is text or nothing; blank is not given
+        for name, value in (('section', section), ('fragment', fragment)):
+            if value is not None and not isinstance(value, str):
+                raise ValueError(f'The {name} must be text')
+        section = section if section and section.strip() else None
+        fragment = fragment if fragment and fragment.strip() else None
+        # Before anything is opened: a trigger turn reads only the page it happened on (AD-38, AD-45)
+        if trigger is not None and (section or fragment):
+            raise ValueError('A trigger turn carries no section or fragment')
         # Before anything is opened or stored: the page language reaches the system prompt verbatim (FR99, AD-45)
         if page_language not in PAGE_LANGUAGES:
             raise ValueError(f'The page language must be one of {", ".join(PAGE_LANGUAGES)}')
@@ -153,6 +170,8 @@ class Runner:
             history=tuple(history),
             page_path=page_path,
             page_title=page_title,
+            page_section=section,
+            page_fragment=fragment,
             visitor_key=visitor_key,
             history_events=history_events,
             catalog_version=self._catalog.version,
@@ -366,6 +385,8 @@ def _loggable_fields(record, save_error_kind):
         'started_at': turn.started_at.isoformat(),
         'page_language': turn.page_language,
         'page_path': turn.page_path,
+        # Story 16.7 (NFR29): which reading-context fields the turn carried, by name, never their text
+        'reading_context': list(turn.reading_context()),
         'reason': str(record.reason),
         'latency_ms': record.latency_ms,
         'error_kind': record.error_kind,

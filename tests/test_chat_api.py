@@ -54,6 +54,8 @@ class RecordingRunner:
         events=(),
         trigger=None,
         memory='off',
+        section=None,
+        fragment=None,
     ):
         self.calls.append((question, page_language, conversation_id))
         self.pages.append((page_path, page_title))

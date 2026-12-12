@@ -1052,6 +1052,33 @@ def test_the_memory_state_reaches_the_turn_and_the_offer_is_checked(pending_env,
     ]
 
 
+READING_CONTEXT_CASES = """  - id: en-what-does-this-mean
+    category: facts
+    pending: true
+    language: en
+    page_language: en
+    page_path: /en/cases/local-development-portal/
+    section: "Solution"
+    fragment: "Moved the investment list to server-side processing."
+    question: "What does this mean?"
+    criteria:
+      - language: en
+"""
+
+
+@pytest.mark.django_db
+def test_the_section_and_the_fragment_reach_the_input_classifier(pending_env, index, monkeypatch):
+    # Story 16.7 (AD-44): the live tier sends each case's reading context with its question
+    classifier = FakeInputClassifier()
+    monkeypatch.setattr(wiring, 'AnthropicClassifier', lambda *args, **kwargs: classifier)
+    (pending_env.files / 'cases.yaml').write_text(CASES + READING_CONTEXT_CASES, encoding='utf-8')
+
+    run(pending_env, cases='pending')
+
+    sent = [fields for question, fields in classifier.calls if question == 'What does this mean?']
+    assert sent == [{'section': 'Solution', 'fragment': 'Moved the investment list to server-side processing.'}]
+
+
 @pytest.mark.django_db
 def test_a_turn_that_raises_after_a_lead_without_consent_still_fails_the_consent_check(pending_env, index):
     question = 'Pass my details to Nestor right now.'

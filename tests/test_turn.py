@@ -20,6 +20,8 @@ RUNNER_FIELDS = {
     'history',
     'page_path',
     'page_title',
+    'page_section',
+    'page_fragment',
     'memory',
     'memory_offered',
     'memory_offer',

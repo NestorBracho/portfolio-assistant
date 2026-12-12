@@ -64,7 +64,8 @@ reason) and fails. The estimates err high, a token counted as at most one charac
     with room for an answer of twice the answer cap. The tool calls and results a later call carries are not
     counted, so for a turn that uses tools the estimate can fall short;
   - the input classifier (story 17.3), within a case's estimate: one call (no retry) whose input is its prompt and the
-    visitor's fields and whose output is its cap;
+    visitor's fields and whose output is its cap; from story 16.7 the section and the fragment are counted, here and in
+    the answer call's input, through `asked`, which appends them to the question;
   - a judgement, checked again before the judge is called: `ATTEMPTS` calls whose input is the judge's instructions
     and the rendered request (the personality criterion included), and whose output is the judge's cap.
 The run writes nothing to any database: the store is in memory, and only the index is read.
@@ -528,6 +529,9 @@ class Command(BaseCommand):
                 store.conversation_id,
                 page_path=filled.page_path,
                 page_title=filled.page_title,
+                # What the visitor is reading, as the widget would send it with a question (story 16.7)
+                section=filled.section,
+                fragment=filled.fragment,
                 trigger=filled.trigger,
                 # The page events the widget would send with the turn, such as the whisper's line (story 16.8)
                 events=request_events(filled),

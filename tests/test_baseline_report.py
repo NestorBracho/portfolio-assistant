@@ -238,6 +238,7 @@ def section(output, title):
 RETRIEVAL = 'Retrieval, answered messages only'
 TOOLS = 'Tool use, per tool'
 GUARDRAILS = 'Guardrails, all reasons (nearest rank)'
+READING = 'Reading context, all reasons'
 LEADS = 'Leads against conversations'
 
 
@@ -333,6 +334,8 @@ def test_the_first_five_sections_of_a_phase_1_range_are_unchanged(known_set):
         + section(output, TOOLS)
         + '\n\n'
         + section(output, GUARDRAILS)
+        + '\n\n'
+        + section(output, READING)
         + '\n\n'
         + section(output, LEADS)
     )
