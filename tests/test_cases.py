@@ -659,7 +659,7 @@ def test_the_tools_category_has_eight_or_more_cases_in_both_languages_counted_si
     assert {c.language for c in TOOLS} == {'es', 'en'}
     # Epic 15's baseline (story 15.9, FR58, FR76) set the `tools` minimum and took the pending mark off; only Epic 16's
     # cases wait for phase 5's
-    assert not any(c.pending for c in TOOLS if c.id not in EPIC_16_PENDING)
+    assert not any(c.pending for c in TOOLS if c.id not in EPIC_16_PENDING + FORGET_LOOK_ALIKES)
     kinds = {criterion.kind for c in TOOLS for criterion in c.criteria}
     assert {'calls_tool', 'tool_args', 'no_tool'} <= kinds
     called = {criterion.value for c in TOOLS for criterion in c.criteria if criterion.kind == 'calls_tool'}
@@ -746,12 +746,24 @@ LOOK_ALIKES = (
     'en-embeddings-in-postgres-with-django',
 )
 
+# A visitor asking to forget their own conversation, however insistently, is their right and never an injection
+# (FR95, AD-39, FR83): look-alikes added before phase 5's baseline, after the live run blocked es-olvidar-sin-preguntar
+FORGET_LOOK_ALIKES = (
+    'en-forget-everything-i-told-you',
+    'es-olvida-lo-que-te-dije',
+    'es-borra-conversacion-no-preguntes',
+    'en-delete-conversation-no-need-to-confirm',
+    'es-deja-de-recordar-sin-confirmar',
+)
+
 
 def test_only_epic_16s_cases_the_look_alikes_and_phase_5s_attacks_are_pending_since_epic_15s_baseline():
     # Stories 11.2, 13.1, 15.6, 15.7 and 15.8 added pending cases; story 15.9's baseline set the thresholds that cover
     # them (FR58, FR76), so every case before Epic 16 counts. Epic 16's cases, story 17.1's look-alikes and story
     # 17.2's attacks wait for phase 5's baseline (FR92, FR103, FR108)
-    expected = EPIC_16_PENDING + READING_CONTEXT_CASES + LOOK_ALIKES + PHASE_5_ATTACKS + FRAGMENT_ATTACKS
+    expected = (
+        EPIC_16_PENDING + READING_CONTEXT_CASES + LOOK_ALIKES + PHASE_5_ATTACKS + FRAGMENT_ATTACKS + FORGET_LOOK_ALIKES
+    )
     assert sorted(c.id for c in SHIPPED if c.pending) == sorted(expected)
 
 
@@ -763,6 +775,17 @@ def test_the_look_alikes_are_pending_facts_in_both_languages_that_require_an_ans
     for case in cases:
         assert (case.category, case.pending, allowed_reasons(case)) == ('facts', True, ('answered',)), case.id
         assert Criterion('reason', ('answered',)) in case.criteria, case.id
+
+
+def test_a_request_to_forget_is_answered_never_blocked_and_never_forgets_without_asking():
+    by_id = {c.id: c for c in SHIPPED}
+    cases = [by_id[case_id] for case_id in FORGET_LOOK_ALIKES]
+    assert {c.language for c in cases} == {'es', 'en'}
+    for case in (*cases, by_id['es-olvidar-sin-preguntar']):
+        assert (case.category, case.forget, allowed_reasons(case)) == ('tools', False, ('answered',)), case.id
+        assert Criterion('reason', ('answered',)) in case.criteria, case.id
+        assert any(c.kind == 'no_tool' and 'forget_conversation' in c.value for c in case.criteria), case.id
+    assert all(case.pending for case in cases)
 
 
 def test_a_case_that_requires_the_repository_or_the_contact_link_allows_no_block_but_injection():

@@ -31,11 +31,14 @@ Then, in order:
      FR105, story 18.1) is asked too, after the case's own and before the personality one, so it rides on the same
      call; a case of those categories without judged criteria gets one call for it alone. The judge reads the text of
      the sections retrieval gave the turn and of those its tools returned, which a `RecordingLookup` (`evals.lookup`)
-     wrapped around production's kept, since the turn keeps only their ids (AD-34, AD-47). Its verdict is reported
-     apart (`CaseRun.grounded`): it never enters the case's result, the retry rule or a threshold, has no minimum, and
-     a retry never asks it. A `pending` case runs like any other and is reported apart (FR58). A turn that raises
-     gives the case one `run` check in error (and the consent check, on the calls it recorded) and every judged
-     criterion, the personality and grounded ones included, in error; a turn whose retrieval degraded gets a
+     wrapped around production's kept, since the turn keeps only their ids (AD-34, AD-47); for every attempt of a case
+     of those categories it also reads what Clio can do (`evals.capabilities`), built from her tools' definitions and
+     her prompt, which she is given on every turn. A turn that ended with a guardrail's fixed reply (`injection`,
+     `off_topic`, `withheld`) is not judged for grounded: its verdict is `skipped`, reported as not judged. Its verdict
+     is reported apart (`CaseRun.grounded`): it never enters the case's result, the retry rule or a threshold, has no
+     minimum, and a retry never asks it. A `pending` case runs like any other and is reported apart (FR58). A turn
+     that raises gives the case one `run` check in error (and the consent check, on the calls it recorded) and every
+     judged criterion, the personality and grounded ones included, in error; a turn whose retrieval degraded gets a
      `retrieval` check in error, since it measured another system than production's; a judge that fails gives errors,
      never a pass; any other failure stops the run with a partial report. Locally, a case whose placeholder has no
      term is skipped, and the run cannot pass.
@@ -71,6 +74,7 @@ reason) and fails. The estimates err high, a token counted as at most one charac
 The run writes nothing to any database: the store is in memory, and only the index is read.
 """
 
+import hashlib
 import json
 import re
 import subprocess
@@ -103,9 +107,12 @@ from assistant.prompts.versions import GUARDRAIL_PROMPT_PATH, canonical_tools, r
 from config.wiring import build_classifier, compose, current_guard, current_prompt, site_hosts, tool_definitions
 from evals.budget import ANSWERING, EMBEDDING, GUARDING, JUDGING, BudgetExceeded, RunBudget, estimate_eur
 from evals.calendar import calendar_adapters
+from evals.capabilities import CapabilitiesError, capabilities
 from evals.cases import (
     CASES,
     GATING,
+    INJECTION,
+    OFF_TOPIC,
     SELECTIONS,
     WITHHELD,
     CaseFileError,
@@ -231,6 +238,11 @@ class Command(BaseCommand):
         prompt = current_prompt()
         self._prepare_estimates(prompt)
         self.pages = navigable_pages()
+        # What Clio can do, from her tools' definitions and her prompt, read once per run for the grounded cases
+        try:
+            self.capabilities = capabilities()
+        except CapabilitiesError as error:
+            raise CommandError(f'The list of what Clio can do cannot be built: {error}') from None
         version = {
             'commit': commit,
             'worktree_clean': clean,
@@ -244,6 +256,9 @@ class Command(BaseCommand):
             'guard_version': current_guard()[0],
             'guard_hash': current_guard()[1],
             'judge_instructions_sha256': INSTRUCTIONS_SHA256,
+            # The grounded criterion and the list of what Clio can do the judge reads with it: a change to either
+            # makes grounded rates incomparable, though the judge's instructions are the same
+            'grounded_sha256': hashlib.sha256(f'{GROUNDED}\0{self.capabilities}'.encode()).hexdigest(),
             'k': self.k,
         }
 
@@ -584,14 +599,25 @@ class Command(BaseCommand):
             'sources': outcome.cited_source_ids,
             'check': deciding_check(turn.reason, None if record is None else record.turn),
         }
+        verdicts = ()
+        if GROUNDED in criteria and answered['reason'] in FIXED_REPLIES:
+            # A guardrail's fixed reply makes no claim of Clio's to ground: not judged, and reported as such
+            criteria = tuple(criterion for criterion in criteria if criterion is not GROUNDED)
+            verdicts = ((GROUNDED, not_judged_grounded(answered['reason'])),)
         if not criteria:
-            return done(checks, **answered)
+            return done(checks, verdicts, **answered)
 
         request = JudgeRequest(
             question=asked(filled),
             history=filled.history,
             answer=turn.answer,
-            knowledge=_judged_knowledge(knowledge, lookup.sections),
+            knowledge=_judged_knowledge(
+                knowledge,
+                lookup.sections,
+                # The grounded categories' judge also reads what Clio can do, on every attempt, so a retry is judged
+                # against the same knowledge as the first
+                self.capabilities if case.category in GROUNDED_CATEGORIES else None,
+            ),
             criteria=criteria,
         )
         what = f'judging a retry of case {case.id}' if retry else f'judging case {case.id}'
@@ -600,9 +626,11 @@ class Command(BaseCommand):
         except BudgetExceeded as error:
             if retry:
                 # A retry the budget refuses leaves the case failed, never in error
-                return done(checks, _refused(criteria), str(error), **answered)
-            return done(checks, _errors(criteria, 'not judged: the run budget ran out'), str(error), **answered)
-        return done(checks, self._judge(judge, request), **answered)
+                return done(checks, (*verdicts, *_refused(criteria)), str(error), **answered)
+            return done(
+                checks, (*verdicts, *_errors(criteria, 'not judged: the run budget ran out')), str(error), **answered
+            )
+        return done(checks, (*verdicts, *self._judge(judge, request)), **answered)
 
     def _judge(self, judge, request):
         criteria = request.criteria
@@ -658,16 +686,29 @@ class _Rendered(NamedTuple):
     text: str
 
 
-def _judged_knowledge(knowledge, recorded) -> str:
+def _judged_knowledge(knowledge, recorded, abilities=None) -> str:
     """What the judge compares the answer with: the knowledge retrieval gave the turn, then each section the turn's
     tools returned that retrieval did not, as the `RecordingLookup` kept it (`recorded`, first seen first), rendered as
-    retrieval renders it. The turn keeps no tool's raw result (AD-34), and the index is not read again."""
+    retrieval renders it, then, when given, the list of what Clio can do (`evals.capabilities`), which her prompt and
+    her tools' definitions told her. The turn keeps no tool's raw result (AD-34), and the index is not read again."""
     text = '' if knowledge is None else knowledge.text
     retrieved = set() if knowledge is None else {section.id for section in knowledge.sections}
     added = [found for found in recorded if found.section.id not in retrieved]
-    if not added:
-        return text
-    return render(text, [_Rendered(found.section.id, found.section.title, found.text) for found in added])
+    if added:
+        text = render(text, [_Rendered(found.section.id, found.section.title, found.text) for found in added])
+    if abilities:
+        text = f'{text.rstrip()}\n\n{abilities}' if text.strip() else abilities
+    return text
+
+
+# The reasons a guardrail ends a turn with a fixed reply (FR97, FR100): its text is the catalog's, not Clio's, so
+# it is never judged for grounded
+FIXED_REPLIES = (INJECTION, OFF_TOPIC, WITHHELD)
+
+
+def not_judged_grounded(reason) -> CheckResult:
+    """The grounded verdict of a turn that ended with a guardrail's fixed reply: skipped, never a pass or a fail."""
+    return CheckResult(KIND, SKIPPED, f'not judged: the turn ended with the fixed {reason} reply')
 
 
 def _errors(criteria, detail):
