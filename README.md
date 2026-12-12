@@ -4,7 +4,7 @@
 [![Evaluations](https://github.com/NestorBracho/portfolio-assistant/actions/workflows/evals.yml/badge.svg)](https://github.com/NestorBracho/portfolio-assistant/actions/workflows/evals.yml)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-![Status: phase 4 in progress](https://img.shields.io/badge/status-phase%204%20in%20progress-yellow)
+![Status: phase 5 in progress](https://img.shields.io/badge/status-phase%205%20in%20progress-yellow)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 The backend of Clio, the AI assistant on my site, **[nestorbracho.com](https://nestorbracho.com)**: a chat on the
@@ -26,8 +26,8 @@ before and after.
 | What is being built and why      | [`docs/brief.md`](docs/brief.md): goals, constraints, phases (in Spanish)       |
 | How it is built                  | [`docs/architecture.md`](docs/architecture.md): the architecture explained, and the [spine](docs/architecture-spine.md) with its binding rules |
 | Why it is built this way         | [`docs/adr/`](docs/adr): architecture decision records                          |
-| What each phase delivers         | The PRDs for [phase 1](docs/prd-phase-1.md), [phase 2](docs/prd-phase-2.md), [phase 3](docs/prd-phase-3.md), [phase 4](docs/prd-phase-4.md), [Clio's character](docs/prd-clio-character.md), an epic between phases 4 and 5, and [Clio lives in the page](docs/prd-clio-on-the-page.md), an epic around phase 5 |
-| How each phase is broken down    | The epics and stories for [phase 1](docs/epics-phase-1.md), [phase 2](docs/epics-phase-2.md), [phase 3](docs/epics-phase-3.md), [phase 4](docs/epics-phase-4.md), [Clio's character](docs/epics-clio-character.md) and [Clio lives in the page](docs/epics-clio-on-the-page.md) |
+| What each phase delivers         | The PRDs for [phase 1](docs/prd-phase-1.md), [phase 2](docs/prd-phase-2.md), [phase 3](docs/prd-phase-3.md), [phase 4](docs/prd-phase-4.md), [Clio's character](docs/prd-clio-character.md), an epic between phases 4 and 5, [Clio lives in the page](docs/prd-clio-on-the-page.md), an epic around phase 5, and [phase 5](docs/prd-phase-5.md) |
+| How each phase is broken down    | The epics and stories for [phase 1](docs/epics-phase-1.md), [phase 2](docs/epics-phase-2.md), [phase 3](docs/epics-phase-3.md), [phase 4](docs/epics-phase-4.md), [Clio's character](docs/epics-clio-character.md), [Clio lives in the page](docs/epics-clio-on-the-page.md) and [phase 5](docs/epics-phase-5.md) |
 | How phase 1 is measured          | [`docs/baseline-phase-1.md`](docs/baseline-phase-1.md): an offline run of phase 1 and phase 2 on one question set, since phase 1 was never deployed |
 | How the evaluations are doing    | [`docs/results-phase-3.md`](docs/results-phase-3.md): the judge's agreement with me, the baseline and its thresholds, and a regression the gate blocked; [`docs/results-clio-character.md`](docs/results-clio-character.md): Epic 15's baseline, today's thresholds and what regressed |
 | What phase 2 changed             | [`docs/results-phase-2.md`](docs/results-phase-2.md): the offline before and after, the bad answers judged again, and a template for phase 2's first production range, not recorded yet |
@@ -59,6 +59,7 @@ before and after.
 8. [Retrieval with Voyage embeddings, Markdown sections and pgvector](docs/adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md)
 9. [An evaluation suite that blocks regressions](docs/adr/0009-an-evaluation-suite-that-blocks-regressions.md)
 10. [Tools, and MCP on both sides](docs/adr/0010-tools-and-mcp-on-both-sides.md)
+11. [Layered guardrails outside the model](docs/adr/0011-layered-guardrails-outside-the-model.md)
 
 ## Architecture
 
@@ -75,7 +76,8 @@ flowchart LR
 ```
 
 Phase 1 ships the kill switch, the spending cap, the knowledge stage and the model; phase 2 turns the knowledge stage
-into retrieval; phase 4 gives the model tools, in a bounded loop. Later phases add the rest.
+into retrieval; phase 4 gives the model tools, in a bounded loop; phase 5 adds the input and output guardrails.
+Later phases add the rest.
 
 ```mermaid
 flowchart LR
@@ -100,7 +102,9 @@ flowchart LR
 
 - **Backend:** Python 3.12, Django 6.1, Django REST framework
 - **LLM:** the Claude API, with Claude Haiku in phase 1 ([ADR 7](docs/adr/0007-claude-haiku-and-the-system-prompt.md))
-  and tool use in a bounded loop from phase 4; a router between Haiku and Sonnet comes in phase 6
+  and tool use in a bounded loop from phase 4; from phase 5 Claude Haiku also classifies what the input guardrail's
+  patterns let through ([ADR 11](docs/adr/0011-layered-guardrails-outside-the-model.md)); a router between Haiku
+  and Sonnet comes in phase 6
 - **MCP:** the official Python SDK, both to serve Clio's read-only tools at `/mcp` and to read free slots from
   Google Calendar's MCP server ([ADR 10](docs/adr/0010-tools-and-mcp-on-both-sides.md))
 - **Retrieval:** Voyage embeddings in PostgreSQL 18 with pgvector, so the vectors live in the same database as
@@ -127,8 +131,8 @@ Each phase is done only when it meets its definition of done and its metrics are
 | 3 | Evaluations                  | A suite of evaluation cases in CI that blocks regressions                    | done: a required check on `main`, [measured](docs/results-phase-3.md); see [Evaluations](#evaluations) |
 | 4 | Tools and access control     | `get_case_study`, `get_stack`, free slots from the calendar, `create_contact_request`, a public MCP server, an admin for leads | in progress: in production since 2026-12-09 with the tools, their evaluation cases, the [MCP server](#mcp-server), the calendar slots, contact requests and the leads admin; the tools' baseline and the production proofs (story 14.1) are next |
 | – | Clio's character (Epic 15)   | A new voice, a presence on the site (tab, theme, owls, error pages), memory between visits with consent, navigation on request | done: in production since 2026-12-10, [measured](docs/results-clio-character.md): 82.3 % of 79 cases pooled over three runs, the personality criterion 28.9 %; answers over 80 words rose, left for phase 5 |
-| – | Clio lives in the page (Epic 16) | The owl as the only way to Clio, a chat without paperwork, memory offered in character, an owl that reacts, questions asked from the content | planned: block A before phase 5, blocks B and C beside and after it ([proposal](docs/sprint-change-proposal-2026-12-11.md)) |
-| 5 | Guardrails                   | Prompt injection and off-topic detection, checks on confidential data        | planned     |
+| – | Clio lives in the page (Epic 16) | The owl as the only way to Clio, a chat without paperwork, memory offered in character, an owl that reacts, questions asked from the content | done: in production since 2026-12-12, the last piece Clio knowing what the visitor is reading (story 16.7); its new cases are measured in phase 5's baseline ([proposal](docs/sprint-change-proposal-2026-12-11.md)) |
+| 5 | Guardrails                   | Prompt injection and off-topic detection, checks on confidential data        | in progress: in production since 2026-12-12 with the input guardrail (patterns, then a Claude Haiku classifier), the output guardrail that withholds an answer naming confidential data, and a `grounded` measure of invented claims ([ADR 11](docs/adr/0011-layered-guardrails-outside-the-model.md)); the baseline and the production proofs (story 18.2) are next |
 | 6 | Cache and router             | Redis cache and a cheap/strong model router                                  | planned     |
 | 7 | Observability                | Langfuse traces, evaluation scores over time, user feedback and alerts       | planned     |
 

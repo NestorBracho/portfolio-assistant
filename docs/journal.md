@@ -23,6 +23,8 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 | 2 Dec          | Both phases run offline on 31 questions and the phase 2 results recorded; phase 3 starts (story 8.1) |
 | 3 Dec          | The judge decides the criteria no rule can check (story 9.1)                           |
 | 9 Dec          | Phase 4 in production: tools, the public MCP server, calendar slots and leads           |
+| 11 Dec         | Phase 5 (guardrails) planned: PRD, ADR 11, epics 17 and 18; story 17.1 built            |
+| 12 Dec         | Both guardrails and the `grounded` measure in production; Epic 17 and Epic 16 closed    |
 
 ## Before the code: the decisions first
 
@@ -767,17 +769,20 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   she must continue the line she already said. `returning-visitor` had needed its own exception for the same reason.
   A new trigger is a moment to reread the general rule, not only to add a label. Source: story 16.8.
 
+- **The language the model answers in follows the conversation, not the rule.** The prompt said "a trigger note: answer
+  in the language of the page", and the page's language sat at the end of a long system prompt as `es`. Trigger notes
+  and labels are English, so after an exchange in English a poke on a Spanish page came back in English, in
+  production. Fresh conversations were fine, which is why the evals never saw it: their trigger cases had no history.
+  The fix puts the language in the note itself, built by the server. Source: clio-v32.
+
+## Phase 5: guardrails
+
 - **A new layer is checked against what the old layers already promise.** The first draft of phase 5's PRD had the
   input guardrail answer an attack with a short fixed reply, and the existing attack cases would have failed it: they
   require the repository's URL and the contact link, which the prompt's rule 8 already asks for, and a failed check in
   those categories blocks. The same review found that a blocked question, stored like any other, would come back to
   the model on the next turn as recalled history. Neither showed up reading the guardrail on its own; both showed up
   reconciling the PRD with the cases and the memory design it sits on. Source: phase 5 PRD.
-- **The language the model answers in follows the conversation, not the rule.** The prompt said "a trigger note: answer
-  in the language of the page", and the page's language sat at the end of a long system prompt as `es`. Trigger notes
-  and labels are English, so after an exchange in English a poke on a Spanish page came back in English, in
-  production. Fresh conversations were fine, which is why the evals never saw it: their trigger cases had no history.
-  The fix puts the language in the note itself, built by the server. Source: clio-v32.
 
 - **The one-writer rule finds its own breaches.** Phase 5's first spine draft had the classifier's cost "join
   `turn.usages`" and the output stage set the deciding check: two fields with a second writer, which AD-17 forbids.
@@ -869,6 +874,35 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   Clio's: judging it for `grounded` measured the catalog against an empty knowledge, and a false positive then showed
   up twice, once as a block and once as an invention. Such a turn is now reported as not judged, counted apart.
   Source: fixes before story 18.2.
+
+- **A fixed reply is still Clio talking.** Story 17.2's first texts for a blocked attack were correct and neutral,
+  and the live run failed on the personality criterion: below its minimum, because every attack case now got a text
+  that sounded like any assistant. Rewritten in her voice, the archivist whose rules "stay on their shelf", they
+  passed. A guardrail that ends the turn speaks for the character, so its texts are part of the voice, reviewed like
+  the prompt. Source: story 17.2, "the injection texts carry the archivist".
+- **One cold call is not a latency figure.** The deploy warms the classifier up with one call, and its log prints how
+  long it took: above the 1 s target on one deploy, under it on the next, with the same code path. The warm-up is
+  there so the first visitor does not pay the cold start, not to measure it; NFR30 is a p95 over many turns, which the
+  baseline measures. Source: story 17.3, the deploy runs of 12 December.
+- **A deploy gate that checks the artifact catches the flaky build.** Twice the CI job that builds and smoke-tests the
+  image failed, once on `main`, because port 443 was already taken on GitHub's runner, after every test had passed. The
+  manual deploy then refused to start: it checks that an image tagged with the commit is published before it touches
+  the host. Rerunning the job fixed it; nothing untested could have reached production meanwhile. Source: PR #112 and
+  the deploy of PR #117.
+- **Parallel stories need their order written down, not remembered.** Phase 5 ran as one session per story, each in
+  its own worktree: 17.3 and 17.4 side by side once 17.2 had put the stage in the pipeline, 16.7 only after the
+  classifier existed, since its reading context goes through it. The order lived in the epics and in a comment of the
+  sprint status, so each session could check what it was allowed to assume. The one file every session touched was
+  the sprint status, and each changed only its own line, so their merges did not conflict. Source: docs/epics-phase-5.md.
+- **"Merged" did not write "done".** Every story ended in a pull request that Nestor reviewed and merged, which is
+  the review, yet three stories stayed in `review` in the sprint status after they were in production: the session
+  that set `review` had ended, and the merge happens outside any session. Closing the epic was a separate step. Worth
+  a line in each story's definition of done, or a check at the next story's start. Source: the sprint status's close
+  of Epic 17.
+- **A draft pull request is free; a ready one costs a run.** The live tier asks the real model about every case,
+  about 1 EUR a run (results-clio-character.md), and it runs only on a pull request marked ready. Sessions opened
+  their pull requests as drafts while they iterated on the free offline tier and marked them ready when done, so a
+  story paid for its live runs only once its code had settled. Source: .github/workflows/evals.yml.
 
 ## Open questions for the post
 
