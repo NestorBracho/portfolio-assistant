@@ -8,10 +8,12 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from assistant.adapters.file_knowledge import SOURCE_ID
+from assistant.core.messages import GUARDRAIL_MESSAGES
 from assistant.core.ports import Exchange as PortExchange
 from assistant.core.ports import PageEvent, ToolUse
 from assistant.core.stages.budget import Budget
 from assistant.core.stages.generate import Generate
+from assistant.core.stages.input_guardrail import InputGuardrail
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
 from assistant.core.turn import Reason
@@ -70,6 +72,10 @@ def test_every_scripted_case_passes_its_deterministic_checks_through_the_pipelin
     assert result.checks, f'{case.id} has no deterministic check'
     assert {check.status for check in result.checks} == {PASSED}, result.checks
     [model] = models
+    if not model.calls:
+        # A pattern hit ends the turn before the model (story 17.2, AD-45): its fixed text passed the checks above
+        assert result.answer in GUARDRAIL_MESSAGES[Reason.INJECTION, case.language]
+        return
     # One call for the answer, after one more for the scripted tool calls
     assert len(model.calls) == 1 + bool(case.scripted_tool_calls)
 
@@ -96,7 +102,7 @@ def test_the_runs_use_the_production_stages_with_the_evaluation_adapters(monkeyp
     assert isinstance(adapters['store'], CaseStore)
     assert isinstance(adapters['calendar'], FixedCalendar)
     assert adapters['booking_url'] == FIXED_BOOKING_URL
-    assert [type(stage) for stage in runner._stages] == [KillSwitch, Budget, LookUpKnowledge, Generate]
+    assert [type(stage) for stage in runner._stages] == [KillSwitch, Budget, InputGuardrail, LookUpKnowledge, Generate]
     [record] = adapters['store'].records
     assert record.reason is Reason.ANSWERED
 

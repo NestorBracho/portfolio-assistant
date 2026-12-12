@@ -2,6 +2,7 @@
 
 import re
 
+from django.conf import settings
 from django.utils.dateparse import parse_datetime
 from rest_framework import serializers
 
@@ -14,6 +15,8 @@ MAX_PAGE_PATH_LENGTH = 200
 MAX_PAGE_TITLE_LENGTH = 120
 # Page events per request (AD-37): the widget buffers them between messages; more is a malformed request
 MAX_EVENTS = 20
+# FR98 (AD-45): the visitor fields whose lengths, together, are held to `VISITOR_TEXT_MAX_CHARS`
+VISITOR_TEXT_FIELDS = ('message', 'page_title')
 # A catalog id's shape: a lowercase slug of at most 64 characters. A well-formed id the catalog does not know reaches
 # the runner, which drops it; anything else is refused here
 EVENT_ID = ID_PATTERN
@@ -135,6 +138,12 @@ class ChatRequestSerializer(serializers.Serializer):
         # A trigger turn is about the page the visitor is on, so it needs the page
         if has_trigger and not attrs['page_path']:
             raise serializers.ValidationError({'page_path': 'A trigger needs the page it happened on.'})
+        # FR98 (AD-45): the visitor's text, all fields together, is capped too, before any stage reads it
+        total = sum(len(attrs.get(name) or '') for name in VISITOR_TEXT_FIELDS)
+        if total > settings.VISITOR_TEXT_MAX_CHARS:
+            raise serializers.ValidationError(
+                f"Ensure the visitor's fields together have no more than {settings.VISITOR_TEXT_MAX_CHARS} characters."
+            )
         attrs.setdefault('message', '')
         attrs.setdefault('trigger', None)
         return attrs

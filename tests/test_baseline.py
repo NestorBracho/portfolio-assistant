@@ -102,6 +102,9 @@ def test_the_known_set():
         ('messages budget_reached', '0'),
         ('messages rate_limited', '0'),
         ('messages tool_limit', '0'),
+        ('messages injection', '0'),
+        ('messages off_topic', '0'),
+        ('messages withheld', '0'),
         ('messages error', '0'),
     ]
     latency = numbers['Latency, answered messages only (nearest rank)']

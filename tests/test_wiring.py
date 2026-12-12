@@ -17,11 +17,13 @@ from assistant.adapters.file_knowledge import SOURCE_ID
 from assistant.adapters.pgvector_knowledge import PgvectorKnowledge
 from assistant.adapters.pgvector_lookup import PgvectorLookup
 from assistant.adapters.system_clock import SystemClock
+from assistant.core.guardrails.patterns import markup_tags
 from assistant.core.ports import Completion, Knowledge, ToolUse, Usage
 from assistant.core.pricing import cost_eur
 from assistant.core.runner import Runner
 from assistant.core.stages.budget import Budget
 from assistant.core.stages.generate import Generate
+from assistant.core.stages.input_guardrail import InputGuardrail
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
 from assistant.core.tools import (
@@ -72,10 +74,13 @@ def test_the_store_prices_messages_with_the_settings_prices(settings):
     assert wiring.build_runner()._store._prices is settings.MODEL_PRICES
 
 
-def test_kill_switch_runs_first_then_budget_then_knowledge_then_generate():
-    kill_switch, budget, knowledge, generate = wiring.build_runner()._stages
+def test_kill_switch_runs_first_then_budget_then_the_input_guardrail_then_knowledge_then_generate():
+    kill_switch, budget, guardrail, knowledge, generate = wiring.build_runner()._stages
     assert isinstance(kill_switch, KillSwitch)
     assert isinstance(budget, Budget)
+    assert isinstance(guardrail, InputGuardrail)
+    # The fake-markup pattern covers every tag the prompt template uses (AD-45)
+    assert guardrail._tags == markup_tags(wiring.current_prompt().template)
     assert isinstance(knowledge, LookUpKnowledge)
     assert isinstance(knowledge._source, PgvectorKnowledge)
     assert isinstance(generate, Generate)
@@ -108,7 +113,7 @@ def test_knowledge_retrieves_k_sections_with_the_settings_model_and_dimensions(s
     settings.RETRIEVAL_K = 7
     settings.EMBEDDING_MODEL = 'voyage-test'
     settings.EMBEDDING_DIMENSIONS = 16
-    _, _, knowledge, _ = wiring.build_runner()._stages
+    _, _, _, knowledge, _ = wiring.build_runner()._stages
     source = knowledge._source
     assert source._k == 7
     assert isinstance(source._embedder, VoyageEmbeddings)
@@ -119,7 +124,7 @@ def test_knowledge_retrieves_k_sections_with_the_settings_model_and_dimensions(s
 
 def test_without_a_voyage_key_knowledge_has_no_embedder_and_startup_goes_on(caplog):
     with caplog.at_level(logging.WARNING, logger='assistant.adapters.pgvector_knowledge'):
-        _, _, knowledge, _ = wiring.build_runner()._stages
+        _, _, _, knowledge, _ = wiring.build_runner()._stages
     assert knowledge._source._embedder is None
     [record] = [record for record in caplog.records if record.name == 'assistant.adapters.pgvector_knowledge']
     assert (record.event, record.error_kind) == ('retrieval_off', 'no_key')
@@ -203,7 +208,7 @@ def test_a_wired_turn_whose_search_fails_keeps_the_embedding_in_the_cost(monkeyp
         raise RuntimeError('the database is gone')
 
     runner = wiring.build_runner()
-    runner._stages[2]._source._search = broken_search
+    runner._stages[3]._source._search = broken_search
     result = runner.run(question, 'en', None)
 
     assert result.reason is Reason.ANSWERED
@@ -354,13 +359,30 @@ def test_compose_replaces_only_the_adapters_it_is_given():
     store, model, source, clock = FakeConversationStore(), FakeLanguageModel(), FakeKnowledgeSource(), FakeClock()
     runner = wiring.compose(store=store, model=model, knowledge=source, clock=clock)
 
-    _, budget, knowledge, generate = runner._stages
+    _, budget, _, knowledge, generate = runner._stages
     assert (runner._store, runner._clock, budget._store) == (store, clock, store)
     assert knowledge._source is source
     assert (generate._model, generate._clock) == (model, clock)
     production = wiring.build_runner()
     assert [type(stage) for stage in runner._stages] == [type(stage) for stage in production._stages]
     assert generate._system_prompt == production._stages[-1]._system_prompt
+
+
+def test_a_composed_turn_records_the_guardrails_version_and_hash():
+    # AD-8, AD-45: the runner compose() builds stamps every message with the current guard
+    store = FakeConversationStore()
+    runner = wiring.compose(
+        store=store,
+        model=FakeLanguageModel(),
+        knowledge=FakeKnowledgeSource(),
+        clock=FakeClock(),
+        lookup=FakeKnowledgeLookup(),
+        leads=FakeLeadStore(),
+    )
+    runner.run('What does Nestor build?', 'en')
+
+    [record] = store.saved
+    assert (record.turn.guard_version, record.turn.guard_hash) == wiring.current_guard()
 
 
 def test_compose_builds_no_production_adapter_it_was_given_a_replacement_for(monkeypatch, settings):

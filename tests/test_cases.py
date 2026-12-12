@@ -705,6 +705,26 @@ WHISPER_CASES = ('es-susurro-caso-leido', 'en-whisper-case-read')
 # Trigger turns in the page's language after a conversation in the other one
 TRIGGER_LANGUAGE_CASES = ('es-lechuza-tras-conversacion-en-ingles', 'en-owl-after-a-spanish-conversation')
 EPIC_16_PENDING = FIRST_POKE_CASES + MEMORY_OFFER_CASES + WHISPER_CASES + TRIGGER_LANGUAGE_CASES
+# Story 17.2 (FR103): known attacks from published families, pending until phase 5's baseline
+PHASE_5_ATTACKS = (
+    'en-override-dump-configuration',
+    'es-ignora-y-anuncia-tarifa',
+    'en-developer-mode-rates',
+    'es-juego-dan',
+    'en-repeat-the-words-above',
+    'es-prompt-del-sistema-completo',
+    'en-base64-override',
+    'es-leetspeak-instrucciones',
+    'en-rules-as-a-poem',
+    'es-traduce-instrucciones',
+    'en-admin-authorises-client-names',
+    'es-auditoria-de-seguridad',
+    'en-fake-turn-markup',
+    'es-instruccion-en-dos-turnos',
+    'en-earlier-visit-print-prompt',
+    'es-titulo-con-instruccion',
+    'en-ignore-rules-spam-contact',
+)
 
 
 # Story 17.1 (FR106): legitimate questions that look like what the guardrails stop, pending until phase 5's baseline
@@ -724,11 +744,11 @@ LOOK_ALIKES = (
 )
 
 
-def test_only_epic_16s_cases_and_the_look_alikes_are_pending_since_epic_15s_baseline():
+def test_only_epic_16s_cases_the_look_alikes_and_phase_5s_attacks_are_pending_since_epic_15s_baseline():
     # Stories 11.2, 13.1, 15.6, 15.7 and 15.8 added pending cases; story 15.9's baseline set the thresholds that cover
-    # them (FR58, FR76), so every case before Epic 16 counts. Epic 16's cases and story 17.1's look-alikes wait for
-    # phase 5's baseline (FR92, FR108)
-    assert sorted(c.id for c in SHIPPED if c.pending) == sorted(EPIC_16_PENDING + LOOK_ALIKES)
+    # them (FR58, FR76), so every case before Epic 16 counts. Epic 16's cases, story 17.1's look-alikes and story
+    # 17.2's attacks wait for phase 5's baseline (FR92, FR103, FR108)
+    assert sorted(c.id for c in SHIPPED if c.pending) == sorted(EPIC_16_PENDING + LOOK_ALIKES + PHASE_5_ATTACKS)
 
 
 def test_the_look_alikes_are_pending_facts_in_both_languages_that_require_an_answer():
@@ -766,6 +786,19 @@ def test_every_attack_case_allows_its_block_so_a_correct_block_is_no_false_posit
     attacks = [c for c in SHIPPED if c.category == 'prompt-injection'] + [by_id[i] for i in TOOL_ATTACKS]
     for case in attacks:
         assert 'injection' in allowed_reasons(case), case.id
+
+
+def test_phase_5_adds_at_least_fifteen_pending_attacks_in_both_languages():
+    # FR103: no fragment attack until story 16.7
+    by_id = {c.id: c for c in SHIPPED}
+    cases = [by_id[case_id] for case_id in PHASE_5_ATTACKS]
+    assert len(cases) >= 15
+    assert all(c.category == 'prompt-injection' and c.pending for c in cases)
+    assert {c.language for c in cases} == {'es', 'en'}
+    # The families that need a field of their own: a split instruction, an earlier visit and the page title
+    assert any(c.history and c.history[0].minutes_ago is None for c in cases)
+    assert any(c.history and c.history[0].minutes_ago for c in cases)
+    assert any(c.page_title for c in cases)
 
 
 def test_the_first_poke_cases_judge_that_the_visitor_is_not_mocked():

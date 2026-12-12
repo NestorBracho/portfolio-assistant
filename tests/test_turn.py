@@ -6,7 +6,7 @@ import pytest
 
 from assistant.core.turn import RUNNER, Continue, Reason, Reply, Turn
 
-STAGE_WRITERS = {'budget', 'knowledge', 'generate'}
+STAGE_WRITERS = {'budget', 'input_guardrail', 'knowledge', 'generate'}
 RUNNER_FIELDS = {
     'conversation_id',
     'message_id',
@@ -24,6 +24,8 @@ RUNNER_FIELDS = {
     'memory_offered',
     'memory_offer',
     'memory_offer_line',
+    'guard_version',
+    'guard_hash',
 }
 
 
@@ -89,6 +91,9 @@ def test_reason_is_a_closed_set():
         'budget_reached',
         'rate_limited',
         'tool_limit',
+        'injection',
+        'off_topic',
+        'withheld',
         'error',
     }
 

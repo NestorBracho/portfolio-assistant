@@ -125,13 +125,15 @@ class Generate:
         self._monotonic = monotonic
 
     def render(self, turn: Turn) -> str:
+        # The page title as every consumer reads it: "not given" when the input guardrail dropped it (AD-45)
+        page_title = turn.page_fields().title
         return Template(self._system_prompt.template).substitute(
             log='' if turn.knowledge is None else turn.knowledge.text,
             current_datetime=render_datetime(self._clock.now()),
             page_language=turn.page_language,
             # As the browser reported them: the API validated both, and both are escaped so they read as data
             page_path=escape(turn.page_path) if turn.page_path else NOT_GIVEN,
-            page_title=escape(turn.page_title) if turn.page_title else NOT_GIVEN,
+            page_title=escape(page_title) if page_title else NOT_GIVEN,
             memory=render_memory(turn.memory),
         )
 
@@ -139,7 +141,10 @@ class Generate:
         if self._cap_eur is None:
             return False
         knowledge_usages = () if turn.knowledge is None else turn.knowledge.usages
-        spent = sum((_cost(usage, self._prices) for usage in (*usages, *knowledge_usages)), Decimal(0))
+        # From phase 5 the input guardrail's own calls count too (AD-7, AD-45)
+        spent = sum(
+            (_cost(usage, self._prices) for usage in (*usages, *knowledge_usages, *turn.guard_usages)), Decimal(0)
+        )
         return (turn.month_spend_eur or Decimal(0)) + spent >= self._cap_eur
 
     def __call__(self, turn: Turn) -> Continue | Reply:

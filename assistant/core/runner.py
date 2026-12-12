@@ -18,6 +18,11 @@ chain. The conversation id is the only identity: nothing more is stored about th
 From Epic 16 (AD-43) a turn carries the visitor's memory state as the request said it (`on`, `off` or `declined`, or
 None when it did not report one), never stored, and whether the conversation already holds an answer that showed the
 offer. A failure reading that never fails the turn: it reads as already offered, so Clio does not offer twice.
+
+From phase 5 (AD-45) the page language is checked before anything is opened or stored: it is the one request field
+rendered verbatim in the system prompt, so anything but `es` or `en` raises `ValueError` (the API refuses it first).
+Every message records the guardrail's version and hash, given to the runner at wiring time (AD-8), and the record's
+log line carries the guardrail's fields, never the text it judged.
 """
 
 import json
@@ -43,6 +48,8 @@ HISTORY_EVENT_LIMIT = 5
 VISIT_GAP = timedelta(minutes=30)
 # The languages a page path starts with; any other path shows the phrase in the turn's language
 _PATH_LANGUAGES = ('es', 'en')
+# FR99 (AD-45): the page languages a turn may carry, since the page language reaches the system prompt verbatim
+PAGE_LANGUAGES = ('es', 'en')
 
 logger = logging.getLogger(__name__)
 
@@ -87,9 +94,12 @@ class Runner:
         catalog: Catalog | None = None,
         *,
         visit_gap: timedelta = VISIT_GAP,
+        guard: tuple[str, str] | None = None,
     ):
         if visit_gap <= timedelta(0):
             raise ValueError('The visit gap must be positive')
+        # The guardrail's version and hash (AD-8, AD-45); without them no message records a guardrail
+        self._guard_version, self._guard_hash = (None, None) if guard is None else guard
         self._store = store
         self._visit_gap = visit_gap
         self._clock = clock
@@ -112,6 +122,9 @@ class Runner:
     ) -> TurnResult:
         if memory is not None and memory not in MEMORY_STATES:
             raise ValueError(f'The memory state must be one of {", ".join(MEMORY_STATES)}')
+        # Before anything is opened or stored: the page language reaches the system prompt verbatim (FR99, AD-45)
+        if page_language not in PAGE_LANGUAGES:
+            raise ValueError(f'The page language must be one of {", ".join(PAGE_LANGUAGES)}')
         # Before anything is opened: a refused trigger leaves no conversation and no record (AD-38)
         entry = None
         if trigger is not None:
@@ -144,6 +157,8 @@ class Runner:
             trigger=entry,
             memory=memory,
             memory_offered=memory_offered,
+            guard_version=self._guard_version,
+            guard_hash=self._guard_hash,
         )
 
         try:
@@ -161,8 +176,9 @@ class Runner:
                     raise NoAnswerError('The stages ran out without an answer')
                 answer, reason = turn.answer, Reason.ANSWERED
                 sources = _sources(turn)
+                # The page title as every consumer reads it: without it when the input guardrail dropped it (AD-45)
                 absence = absence_line_for(
-                    self._catalog, turn.page_language, FALLBACK_LANGUAGE, sources, turn.page_title
+                    self._catalog, turn.page_language, FALLBACK_LANGUAGE, sources, turn.page_fields().title
                 )
                 navigation = turn.navigation
                 turn = self._with_memory_offer(turn)
@@ -369,6 +385,15 @@ def _loggable_fields(record, save_error_kind):
         'forgotten': turn.forgotten,
         # The memory state is a hint and never stored; whether this turn offered is in its tool calls (AD-43)
         'memory_offer': turn.memory_offer,
+        # The input guardrail's fields (AD-45): names, never the text it judged
+        'guard_verdict': turn.guard_verdict,
+        'guard_check': turn.guard_check,
+        'guard_fell_open': turn.guard_fell_open,
+        'guard_usages': [_loggable_usage(usage) for usage in turn.guard_usages],
+        'dropped_fields': list(turn.dropped_fields),
+        'question_language': turn.question_language,
+        'guard_version': turn.guard_version,
+        'guard_hash': turn.guard_hash,
     }
 
 

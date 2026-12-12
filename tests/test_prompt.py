@@ -1,5 +1,6 @@
 """AD-8: Clio's system prompt has a manual version, and its hash is recorded for every version shipped. From phase 4
-the hash also covers each tool's full definition as the model receives it (name, description and input schema)."""
+the hash also covers each tool's full definition as the model receives it (name, description and input schema). From
+phase 5 the same record holds the input guardrail's version (`guard-vN`) and hash (AD-45)."""
 
 import json
 import re
@@ -11,16 +12,19 @@ import pytest
 
 from assistant.prompts.catalog import load_catalog
 from assistant.prompts.versions import (
+    GUARD_VERSION,
     LOG_PATH,
     RECORD_PATH,
     TEMPLATE_PATH,
     TOOLS_DIR,
+    guard_hash,
     prompt_hash,
     read_log,
     read_template,
     read_text,
     read_tool_descriptions,
 )
+from config import wiring
 from config.wiring import CLIO_TOOLS, tool_definitions
 
 REPO = Path(__file__).resolve().parent.parent
@@ -129,17 +133,24 @@ def test_the_version_is_clio_v_and_a_number():
     assert re.fullmatch(r'clio-v[1-9]\d*', version), f'{version!r} is not of the form clio-v<N>'
 
 
+RECORDED = r'(clio|guard)-v[1-9]\d*'
+
+
 def test_the_record_maps_versions_to_sha256_hashes():
     record = _record()
     assert record
     for version, digest in record.items():
-        assert re.fullmatch(r'clio-v[1-9]\d*', version), f'{version!r} is not of the form clio-v<N>'
+        assert re.fullmatch(RECORDED, version), f'{version!r} is not of the form clio-v<N> or guard-v<N>'
         assert re.fullmatch(r'[0-9a-f]{64}', digest), f'{version}: {digest!r} is not a 64-character hex SHA-256'
+
+
+def _highest(prefix):
+    return max((v for v in _record() if v.startswith(prefix)), key=lambda v: int(v.removeprefix(prefix)))
 
 
 def test_the_version_is_the_highest_recorded():
     version, _ = read_template(read_text(TEMPLATE_PATH))
-    highest = max(_record(), key=lambda v: int(v.removeprefix('clio-v')))
+    highest = _highest('clio-v')
     assert version == highest, f'{version} is not the highest recorded version ({highest}); never reuse or roll back'
 
 
@@ -292,3 +303,65 @@ def test_a_catalog_edited_without_a_version_bump_fails_naming_the_hash_to_record
         test_the_hash_of_the_template_log_and_tools_is_recorded_for_the_version()
 
     assert expected in str(raised.value)
+
+
+# The input guardrail's version and hash (AD-8, AD-45)
+
+
+def test_the_guard_hash_is_recorded_for_its_version():
+    version, actual = wiring.current_guard()
+    record = _record()
+    assert version == GUARD_VERSION
+    assert version in record, (
+        f'{version} has no entry in {RECORD_PATH.name}. Add "{version}": "{actual}" to the record '
+        '(one entry per version, never edit or remove an old one).'
+    )
+    expected = record[version]
+    assert actual == expected, (
+        f'The input guardrail changed but its version did not (AD-8, AD-45).\n'
+        f'  version:  {version}\n  expected: {expected}\n  actual:   {actual}\n'
+        f'Bump GUARD_VERSION in versions.py and add the new version with hash {actual} to {RECORD_PATH.name}.'
+    )
+
+
+def test_the_guard_version_is_guard_v_and_a_number_and_the_highest_recorded():
+    assert re.fullmatch(r'guard-v[1-9]\d*', GUARD_VERSION)
+    assert GUARD_VERSION == _highest('guard-v')
+
+
+def test_the_guard_hash_covers_the_code_that_decides_the_verdicts():
+    modules = wiring.guardrail_modules()
+    assert set(modules) == {
+        'guardrails/__init__.py',
+        'guardrails/patterns.py',
+        'guardrails/language.py',
+        'stages/input_guardrail.py',
+        'confidential.py',
+    }
+
+
+@pytest.mark.parametrize('part', ['text', 'module'])
+def test_a_guardrail_change_without_a_version_bump_fails_naming_the_hash_to_record(monkeypatch, part):
+    modules, texts = wiring.guardrail_modules(), wiring.guardrail_texts()
+    if part == 'text':
+        texts['injection']['en'] = [texts['injection']['en'][0] + ' Edited.', *texts['injection']['en'][1:]]
+        monkeypatch.setattr(wiring, 'guardrail_texts', lambda: texts)
+    else:
+        modules['guardrails/patterns.py'] += '\n# an edited pattern\n'
+        monkeypatch.setattr(wiring, 'guardrail_modules', lambda: modules)
+    expected = guard_hash(modules, None, texts)
+
+    with pytest.raises(AssertionError) as raised:
+        test_the_guard_hash_is_recorded_for_its_version()
+
+    assert expected in str(raised.value)
+
+
+def test_the_guard_hash_labels_its_parts():
+    modules, texts = {'patterns.py': 'x = 1\n'}, {'injection': {'en': ['a']}}
+    base = guard_hash(modules, None, texts)
+    assert guard_hash(modules, '', texts) != base
+    assert guard_hash({'patterns.py': 'x = 1\r\n'}, None, texts) == base
+    assert guard_hash({'other.py': 'x = 1\n'}, None, texts) != base
+    assert guard_hash(modules, None, {'injection': {'en': ['b']}}) != base
+    assert re.fullmatch(r'[0-9a-f]{64}', base)

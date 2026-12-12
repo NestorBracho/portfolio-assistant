@@ -286,8 +286,9 @@ def test_a_phase_1_range_prints_n_a_for_retrieval_but_counts_prompt_versions(kno
 
 
 def test_the_first_five_sections_of_a_phase_1_range_are_unchanged(known_set):
-    # As the report printed them before story 7.1, byte for byte, but for phase 4's `tool_limit` count; the retrieval
-    # section follows them, then story 13.2's tool use and leads
+    # As the report printed them before story 7.1, byte for byte, but for phase 4's `tool_limit` count and phase 5's
+    # `injection`, `off_topic` and `withheld` counts; the retrieval section follows them, then story 13.2's tool use
+    # and leads
     output = baseline_report('--start', '2026-11-01', '--end', '2026-11-30')
     assert output.split('\n\n', 1)[1].rstrip('\n') == (
         'Volume\n'
@@ -298,6 +299,9 @@ def test_the_first_five_sections_of_a_phase_1_range_are_unchanged(known_set):
         '  messages budget_reached: 0\n'
         '  messages rate_limited:   0\n'
         '  messages tool_limit:     0\n'
+        '  messages injection:      0\n'
+        '  messages off_topic:      0\n'
+        '  messages withheld:       0\n'
         '  messages error:          0\n'
         '\n'
         'Latency, answered messages only (nearest rank)\n'

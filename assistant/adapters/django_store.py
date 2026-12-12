@@ -32,6 +32,8 @@ class DjangoConversationStore:
         return Conversation.objects.create().id
 
     def recent_exchanges(self, conversation_id: UUID, limit: int) -> tuple[Exchange, ...]:
+        # `answered` only (AD-16): a turn that ended in `injection`, `off_topic` or `withheld` is never recalled, so a
+        # stopped attack never reaches the answering model as history (FR94); its question is still stored
         rows = (
             Message.objects.filter(conversation_id=conversation_id, reason=Reason.ANSWERED)
             # A trigger turn's question is empty by design (AD-38); any other empty question was purged
@@ -108,9 +110,9 @@ class DjangoConversationStore:
             output_tokens=sum(usage.output_tokens for usage in usages) if usages else None,
             latency_ms=record.latency_ms,
             # Fixed now, never recomputed: a later price change does not rewrite past spend (AD-15). It includes the
-            # calls spent finding the knowledge (a question's embedding); the model and tokens above stay the
-            # answering model's
-            cost_eur=self._cost_eur(turn.conversation_id, (*usages, *knowledge_usages)),
+            # calls spent finding the knowledge (a question's embedding) and, from phase 5, the input guardrail's own
+            # calls; the model and tokens above stay the answering model's
+            cost_eur=self._cost_eur(turn.conversation_id, (*usages, *knowledge_usages, *turn.guard_usages)),
             cut_off=turn.cut_off,
             prompt_version=turn.prompt_version,
             prompt_hash=turn.prompt_hash,
@@ -128,6 +130,13 @@ class DjangoConversationStore:
             trigger=None if turn.trigger is None else turn.trigger.id,
             # Only an answered turn shows the offer (AD-43)
             memory_offer=turn.memory_offer and record.reason == Reason.ANSWERED,
+            # Phase 5 (AD-8, AD-45): the deciding check and the dropped fields by name, never the text judged; null
+            # when the input guardrail never ran (kill switch, budget)
+            guard_check=turn.guard_check,
+            dropped_fields=list(turn.dropped_fields) if turn.guard_verdict is not None else None,
+            guard_fell_open=turn.guard_fell_open,
+            guard_version=turn.guard_version,
+            guard_hash=turn.guard_hash,
         )
 
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:

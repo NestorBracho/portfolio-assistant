@@ -6,6 +6,12 @@ without a version bump is caught by CI against the committed record in versions.
 says it is not indexed (story 5.1); it never reaches the model and is not hashed. The tool descriptions live in
 `tools/`, one Markdown file per tool, under the prompt's version (AD-29). From Epic 15 the hash also covers the
 page-event catalog, `catalog.json`, whose labels and phrases reach the model through the history (AD-37).
+
+From phase 5 the same record holds the input guardrail's manual version, `GUARD_VERSION` (`guard-vN`), beside the
+prompt's (AD-8, AD-45). Its hash covers the core code that decides its verdicts (every module of `core/guardrails`, the
+stage `input_guardrail` and `confidential`, whose `fold` the patterns use), the classifier's prompt `guardrail.md` once
+story 17.3 adds it, and the guardrails' catalog texts. This module never imports the core (AD-1): `config/wiring` reads
+those and passes them to `guard_hash` as data.
 """
 
 import hashlib
@@ -19,6 +25,10 @@ TEMPLATE_PATH = PROMPTS_DIR / 'clio.md'
 RECORD_PATH = PROMPTS_DIR / 'versions.json'
 LOG_PATH = PROMPTS_DIR.parent.parent / 'knowledge' / 'log.md'
 TOOLS_DIR = PROMPTS_DIR / 'tools'
+# The input classifier's prompt (story 17.3, AD-45); absent until then, and hashed as absent
+GUARDRAIL_PROMPT_PATH = PROMPTS_DIR / 'guardrail.md'
+# The input guardrail's manual version: bump it, and record the new hash, whenever `guard_hash` changes (AD-8, AD-45)
+GUARD_VERSION = 'guard-v1'
 
 _FRONT_MATTER = re.compile(r'\A---\n(?P<meta>.*?)\n---\n(?P<body>.*)\Z', re.DOTALL)
 _VERSION = re.compile(r'^version:[ \t]*(?P<version>\S+)[ \t]*$', re.MULTILINE)
@@ -72,6 +82,20 @@ def prompt_hash(template_text, log_text, tools=None, catalog=None):
         data += b'\0tools\0' + canonical_tools(tools).encode('utf-8')
     if catalog is not None:
         data += b'\0catalog\0' + canonical_catalog(catalog).encode('utf-8')
+    return hashlib.sha256(data).hexdigest()
+
+
+def guard_hash(modules, classifier_prompt, texts):
+    """SHA-256 hex of the input guardrail (AD-45): `modules` maps each module that decides its verdicts, by its path
+    under `assistant/core`, to its source, `classifier_prompt` is the classifier's prompt (None before story 17.3) and
+    `texts` the guardrails' catalog texts as JSON-ready data, by reason and language. Modules are hashed in name order
+    with LF line endings; each part is labelled, so a missing classifier prompt and an empty one hash differently."""
+    data = b'guard'
+    for name in sorted(modules):
+        data += b'\0module\0' + name.encode('utf-8') + b'\0' + _to_lf(modules[name]).encode('utf-8')
+    if classifier_prompt is not None:
+        data += b'\0classifier\0' + _to_lf(classifier_prompt).encode('utf-8')
+    data += b'\0texts\0' + json.dumps(texts, sort_keys=True, ensure_ascii=False).encode('utf-8')
     return hashlib.sha256(data).hexdigest()
 
 

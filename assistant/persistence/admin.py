@@ -8,7 +8,9 @@ can never rewrite a question, an answer, a metric or a lead's details, nor bring
 runner, through the store, and leads only by the `django_leads` adapter.
 
 A message shows the tools its turn called and their outcomes, from `tool_calls`, which holds no lead's details
-(AD-34), and the cost of the turn's model calls, `cost_eur`, fixed when it was saved (AD-15).
+(AD-34), and the cost of the turn's model calls, `cost_eur`, fixed when it was saved (AD-15). From phase 5 the message
+list shows the guardrail's deciding check and filters by it, beside the reasons `injection`, `off_topic` and
+`withheld` (FR109, AD-45).
 """
 
 from django.contrib import admin
@@ -125,6 +127,7 @@ class MessageAdmin(NoAddNoDeleteMixin, TurnDisplayMixin, admin.ModelAdmin):
         'created_at',
         'conversation',
         'reason',
+        'guard_check',
         'model_id',
         'tools',
         'latency_ms',
@@ -135,6 +138,7 @@ class MessageAdmin(NoAddNoDeleteMixin, TurnDisplayMixin, admin.ModelAdmin):
     list_filter = (
         'bad_answer',
         'reason',
+        'guard_check',
         'page_language',
         'cut_off',
         'prompt_version',
