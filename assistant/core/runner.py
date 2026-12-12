@@ -22,7 +22,9 @@ offer. A failure reading that never fails the turn: it reads as already offered,
 From phase 5 (AD-45) the page language is checked before anything is opened or stored: it is the one request field
 rendered verbatim in the system prompt, so anything but `es` or `en` raises `ValueError` (the API refuses it first).
 Every message records the guardrail's version and hash, given to the runner at wiring time (AD-8), and the record's
-log line carries the guardrail's fields, never the text it judged.
+log line carries the guardrail's fields, never the text it judged. A turn the output guardrail ends (`withheld`)
+reports and stores the reply's text only, like every `Reply`: the answer `generate` wrote stays on the turn but is
+never the record's `answer`, and the record derives the check `confidential_term` from the reason (AD-46).
 """
 
 import json
@@ -387,7 +389,8 @@ def _loggable_fields(record, save_error_kind):
         'memory_offer': turn.memory_offer,
         # The input guardrail's fields (AD-45): names, never the text it judged
         'guard_verdict': turn.guard_verdict,
-        'guard_check': turn.guard_check,
+        # The check as the message records it: `confidential_term` for a withheld turn, derived from its reason (AD-46)
+        'guard_check': record.guard_check,
         'guard_fell_open': turn.guard_fell_open,
         'guard_usages': [_loggable_usage(usage) for usage in turn.guard_usages],
         'dropped_fields': list(turn.dropped_fields),

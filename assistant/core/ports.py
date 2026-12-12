@@ -19,6 +19,11 @@ from uuid import UUID
 if TYPE_CHECKING:
     from assistant.core.turn import Reason, Turn
 
+# Phase 5 (AD-46): the check a `withheld` turn records, by name only. `turn` imports this module, so the reason is
+# compared by its value here
+CONFIDENTIAL_TERM_CHECK = 'confidential_term'
+WITHHELD_REASON = 'withheld'
+
 
 @dataclass(frozen=True)
 class Exchange:
@@ -244,13 +249,27 @@ class LeadCreation:
 
 @dataclass(frozen=True)
 class TurnRecord:
-    """A finished turn as the runner saves it (AD-5). `error_kind` is set only when `reason` is `error`."""
+    """A finished turn as the runner saves it (AD-5). `error_kind` is set only when `reason` is `error`.
+
+    `answer` is what the visitor was sent, never `turn.answer`: a turn that ended in `Reply` stores the reply's text,
+    so an answer the output guardrail withheld is never saved (AD-46)."""
 
     turn: Turn
     reason: Reason
     answer: str | None
     latency_ms: int
     error_kind: str | None
+
+    @property
+    def guard_check(self) -> str | None:
+        """The guardrail check that ended or changed the turn, as the message records it (AD-45, AD-46). The output
+        guardrail writes no turn field, so its check, `confidential_term`, is derived from the reason `withheld`,
+        and never names the term; any other turn keeps the input guardrail's `turn.guard_check`. The other guard
+        fields stay the input guardrail's: a withheld turn's `guard_verdict` is still its verdict on the question
+        (`pass`), since the question was fine and the answer was not."""
+        if self.reason == WITHHELD_REASON:
+            return CONFIDENTIAL_TERM_CHECK
+        return self.turn.guard_check
 
 
 @runtime_checkable

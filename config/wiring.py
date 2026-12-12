@@ -41,6 +41,7 @@ from assistant.core.stages.generate import Generate, SystemPrompt
 from assistant.core.stages.input_guardrail import InputGuardrail
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
+from assistant.core.stages.output_guardrail import OutputGuardrail
 from assistant.persistence.voyage_embeddings import VoyageEmbeddings
 from assistant.prompts.catalog import load_catalog, public_catalog
 from assistant.prompts.versions import (
@@ -221,7 +222,8 @@ def compose(
     # next, so a turn over the cap reaches neither knowledge nor the model; `input_guardrail` then, so an obvious
     # attack ends before knowledge and the model, and a page field carrying one is dropped (AD-45); `generate`
     # renders the core and sections that `knowledge` writes to the turn, then runs the tool loop, checking the cap
-    # before every call. The fake-markup pattern covers every tag the prompt template uses
+    # before every call; `output_guardrail` last, so an answer naming a confidential term is withheld whole before it
+    # is stored or sent, on trigger turns too (AD-46). The fake-markup pattern covers every tag the prompt template uses
     stages = (
         KillSwitch(settings.ASSISTANT_ENABLED),
         Budget(store, settings.ANTHROPIC_MONTHLY_BUDGET_EUR),
@@ -236,6 +238,7 @@ def compose(
             prices=settings.MODEL_PRICES,
             cap_eur=settings.ANTHROPIC_MONTHLY_BUDGET_EUR,
         ),
+        OutputGuardrail(settings.CONFIDENTIAL_TERMS),
     )
     return Runner(
         store,

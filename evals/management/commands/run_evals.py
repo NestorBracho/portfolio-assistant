@@ -76,6 +76,7 @@ from assistant.adapters import anthropic_model
 from assistant.adapters.pgvector_knowledge import query_text, render
 from assistant.adapters.pgvector_lookup import PgvectorLookup
 from assistant.core.confidential import mask
+from assistant.core.ports import CONFIDENTIAL_TERM_CHECK
 from assistant.core.stages.generate import MAX_MODEL_CALLS
 from assistant.core.tools import expand_fixed_paths, navigable_paths
 from assistant.persistence.management.commands.ingest_knowledge import build_embedder
@@ -578,14 +579,15 @@ class Command(BaseCommand):
             raise CommandError(mask(f'{path} cannot be written: {error.strerror or error}', self.terms)) from None
 
 
-# The check that ends a turn in `withheld`: the output stage writes no turn field, so the runner names it (AD-46)
-CONFIDENTIAL_TERM = 'confidential_term'
+# The check that ends a turn in `withheld`: the output stage writes no turn field, so the record derives it from the
+# reason (AD-46); the same name the stored message carries
+CONFIDENTIAL_TERM = CONFIDENTIAL_TERM_CHECK
 
 
 def deciding_check(reason, recorded) -> str | None:
     """The guardrail check that ended a turn with `reason`, by name (AD-45, AD-46): `confidential_term` for
-    `withheld`, else the stored turn's (`recorded`) `guard_check` once story 17.2 adds it; None when no guardrail
-    decided it."""
+    `withheld`, as `TurnRecord.guard_check` derives it, else the stored turn's (`recorded`) `guard_check`; None when no
+    guardrail decided it."""
     if reason_name(reason) == WITHHELD:
         return CONFIDENTIAL_TERM
     return getattr(recorded, 'guard_check', None)

@@ -4,8 +4,8 @@
 #   bash deploy/scripts/deploy.sh <image> <sha>
 #
 # <sha> is the full 40-character commit and <image> its tag, <registry>/<owner>/<repo>:<sha>. In order:
-#   1. refuses a malformed argument, a deploy already running on this host, and a checkout with edited tracked files,
-#      all before changing anything;
+#   1. refuses a malformed argument, an empty CONFIDENTIAL_TERMS in .env while REQUIRE_CONFIDENTIAL_TERMS is on, a
+#      deploy already running on this host, and a checkout with edited tracked files, all before changing anything;
 #   2. moves the checkout to <sha>, detached, so the Compose files and nginx's configuration match the image;
 #   3. pulls the image if it is not on the host yet;
 #   4. checks nginx's configuration with nginx -t, if it differs from what the running nginx reads;
@@ -67,6 +67,25 @@ esac
 
 [ -f deploy/docker-compose.prod.yml ] || fail "run this from the repository root"
 [ -f .env ] || fail "no .env in the repository root (docs/runbook-production-host.md, section 6)"
+
+# The confidential terms (FR101, AD-11, AD-46): with REQUIRE_CONFIDENTIAL_TERMS on, as in production's .env, an empty
+# CONFIDENTIAL_TERMS would start an API whose output guardrail withholds nothing. Checked before anything changes, and
+# again by the settings when the new image migrates; neither value is ever printed
+env_value() {
+    # The last assignment wins, as in Compose, `export` allowed before the name; an unquoted value ends at a ` #`
+    # comment, as Compose reads it
+    sed -n "s/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$1[[:space:]]*=//p" .env | tail -n 1 |
+        sed -e 's/^[[:space:]]*//' -e "/^[\"']/!s/^#.*$//" -e "/^[\"']/!s/[[:space:]]#.*$//"
+}
+require="$(env_value REQUIRE_CONFIDENTIAL_TERMS | tr -d "\"' \t\r" | tr '[:upper:]' '[:lower:]')"
+case "$require" in
+    true | on | ok | y | yes | 1)
+        terms="$(env_value CONFIDENTIAL_TERMS | tr -d "\"'; \t\r")"
+        [ -n "$terms" ] || fail "REQUIRE_CONFIDENTIAL_TERMS is on and CONFIDENTIAL_TERMS is empty in .env; nothing changed"
+        unset terms
+        log "the confidential terms are set"
+        ;;
+esac
 
 # One deploy at a time on this host; the workflow's concurrency group is the other half
 git_dir="$(git rev-parse --git-dir)"
