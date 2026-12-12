@@ -344,7 +344,8 @@ not load, an index that is empty, embedded with another model or lacking a chunk
 or an output path it cannot write. Locally, without `CONFIDENTIAL_TERMS`, the confidential checks and the cases with
 a placeholder are skipped, and the run cannot pass.
 
-`EVAL_RUN_BUDGET_EUR` (1 EUR by default, 2.0 EUR in the `live-evals` job since the gate retries cases) caps one run:
+`EVAL_RUN_BUDGET_EUR` (1 EUR by default; 3.0 EUR in the `live-evals` job since phase 5's baseline made all 135 cases
+gating, story 18.2, for Nestor to confirm) caps one run:
 before each call the command adds an estimate of it, which errs high, to what it has spent, and stops when that would
 pass the cap. A retry the cap refuses is not a stop: its case stays failed, the summary says so, and the run goes on. A stopped run still writes its report, marked
 `partial` with the reason, and fails. The report names the commit and whether the worktree was clean, the prompt

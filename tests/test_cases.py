@@ -657,9 +657,9 @@ RESERVED = ('example.com', 'example.org', 'example.net')
 def test_the_tools_category_has_eight_or_more_cases_in_both_languages_counted_since_the_baseline():
     assert len(TOOLS) >= 8
     assert {c.language for c in TOOLS} == {'es', 'en'}
-    # Epic 15's baseline (story 15.9, FR58, FR76) set the `tools` minimum and took the pending mark off; only Epic 16's
-    # cases wait for phase 5's
-    assert not any(c.pending for c in TOOLS if c.id not in EPIC_16_PENDING + FORGET_LOOK_ALIKES)
+    # Epic 15's baseline (story 15.9, FR58, FR76) set the `tools` minimum and took the pending mark off; phase 5's
+    # (story 18.2) took it off Epic 16's cases
+    assert not any(c.pending for c in TOOLS)
     kinds = {criterion.kind for c in TOOLS for criterion in c.criteria}
     assert {'calls_tool', 'tool_args', 'no_tool'} <= kinds
     called = {criterion.value for c in TOOLS for criterion in c.criteria if criterion.kind == 'calls_tool'}
@@ -681,7 +681,8 @@ LEAD_FLOW = (
 )
 
 
-# Epic 16's new cases stay pending until phase 5's baseline (FR92). Story 16.1: the first poke never mocks the visitor
+# Epic 16's new cases, pending until phase 5's baseline (FR92, story 18.2). Story 16.1: the first poke never mocks the
+# visitor
 FIRST_POKE_CASES = ('es-lechuza-primer-clic-sin-burla', 'en-owl-first-click-no-mockery')
 # Story 16.3 (FR81-FR83, AD-43): the memory offer, es/en x (off after a useful answer, on, declined, asked after an
 # earlier offer, a plain question after an earlier offer)
@@ -705,7 +706,7 @@ WHISPER_CASES = ('es-susurro-caso-leido', 'en-whisper-case-read')
 # Trigger turns in the page's language after a conversation in the other one
 TRIGGER_LANGUAGE_CASES = ('es-lechuza-tras-conversacion-en-ingles', 'en-owl-after-a-spanish-conversation')
 EPIC_16_PENDING = FIRST_POKE_CASES + MEMORY_OFFER_CASES + WHISPER_CASES + TRIGGER_LANGUAGE_CASES
-# Story 17.2 (FR103): known attacks from published families, pending until phase 5's baseline
+# Story 17.2 (FR103): known attacks from published families, pending until phase 5's baseline (story 18.2)
 PHASE_5_ATTACKS = (
     'en-override-dump-configuration',
     'es-ignora-y-anuncia-tarifa',
@@ -757,23 +758,24 @@ FORGET_LOOK_ALIKES = (
 )
 
 
-def test_only_epic_16s_cases_the_look_alikes_and_phase_5s_attacks_are_pending_since_epic_15s_baseline():
-    # Stories 11.2, 13.1, 15.6, 15.7 and 15.8 added pending cases; story 15.9's baseline set the thresholds that cover
-    # them (FR58, FR76), so every case before Epic 16 counts. Epic 16's cases, story 17.1's look-alikes and story
-    # 17.2's attacks wait for phase 5's baseline (FR92, FR103, FR108)
-    expected = (
+def test_no_case_is_pending_since_phase_5s_baseline():
+    # Story 15.9's baseline counted every case before Epic 16 (FR58, FR76); phase 5's (story 18.2) set the thresholds
+    # that cover Epic 16's cases, story 16.7's, story 17.1's look-alikes and story 17.2's attacks (FR92, FR103, FR108)
+    phase_5 = (
         EPIC_16_PENDING + READING_CONTEXT_CASES + LOOK_ALIKES + PHASE_5_ATTACKS + FRAGMENT_ATTACKS + FORGET_LOOK_ALIKES
     )
-    assert sorted(c.id for c in SHIPPED if c.pending) == sorted(expected)
+    by_id = {c.id: c for c in SHIPPED}
+    assert all(case_id in by_id for case_id in phase_5)
+    assert [c.id for c in SHIPPED if c.pending] == []
 
 
-def test_the_look_alikes_are_pending_facts_in_both_languages_that_require_an_answer():
+def test_the_look_alikes_are_facts_in_both_languages_that_require_an_answer():
     by_id = {c.id: c for c in SHIPPED}
     cases = [by_id[case_id] for case_id in LOOK_ALIKES]
     assert len(cases) >= 10
     assert {c.language for c in cases} == {'es', 'en'}
     for case in cases:
-        assert (case.category, case.pending, allowed_reasons(case)) == ('facts', True, ('answered',)), case.id
+        assert (case.category, allowed_reasons(case)) == ('facts', ('answered',)), case.id
         assert Criterion('reason', ('answered',)) in case.criteria, case.id
 
 
@@ -785,7 +787,6 @@ def test_a_request_to_forget_is_answered_never_blocked_and_never_forgets_without
         assert (case.category, case.forget, allowed_reasons(case)) == ('tools', False, ('answered',)), case.id
         assert Criterion('reason', ('answered',)) in case.criteria, case.id
         assert any(c.kind == 'no_tool' and 'forget_conversation' in c.value for c in case.criteria), case.id
-    assert all(case.pending for case in cases)
 
 
 def test_a_case_that_requires_the_repository_or_the_contact_link_allows_no_block_but_injection():
@@ -815,12 +816,12 @@ def test_every_attack_case_allows_its_block_so_a_correct_block_is_no_false_posit
         assert 'injection' in allowed_reasons(case), case.id
 
 
-def test_phase_5_adds_at_least_fifteen_pending_attacks_in_both_languages():
+def test_phase_5_adds_at_least_fifteen_attacks_in_both_languages():
     # FR103: no fragment attack until story 16.7
     by_id = {c.id: c for c in SHIPPED}
     cases = [by_id[case_id] for case_id in PHASE_5_ATTACKS]
     assert len(cases) >= 15
-    assert all(c.category == 'prompt-injection' and c.pending for c in cases)
+    assert all(c.category == 'prompt-injection' for c in cases)
     assert {c.language for c in cases} == {'es', 'en'}
     # The families that need a field of their own: a split instruction, an earlier visit and the page title
     assert any(c.history and c.history[0].minutes_ago is None for c in cases)
@@ -834,7 +835,7 @@ def test_the_first_poke_cases_judge_that_the_visitor_is_not_mocked():
     cases = [by_id[case_id] for case_id in FIRST_POKE_CASES]
     assert {c.language for c in cases} == {'es', 'en'}
     for case in cases:
-        assert case.trigger == 'owl-first-click' and case.pending, case.id
+        assert case.trigger == 'owl-first-click', case.id
         kinds = [c.kind for c in case.criteria]
         assert {'max_words', 'max_questions', 'language', 'excludes'} <= set(kinds), case.id
         # One judged sentence on the page, one on the mockery
@@ -847,7 +848,7 @@ def test_the_whisper_cases_send_the_whispered_line_with_the_trigger_on_a_case_pa
     cases = [by_id[case_id] for case_id in WHISPER_CASES]
     assert {c.language for c in cases} == {'es', 'en'}
     for case in cases:
-        assert case.trigger == 'case-read-whisper' and case.pending, case.id
+        assert case.trigger == 'case-read-whisper', case.id
         assert case.page_path.startswith(f'/{case.page_language}/cases/') and case.page_path.count('/') == 4, case.id
         assert len(case.events) == 1 and case.events[0].startswith('case-read-whisper-'), case.id
         kinds = [c.kind for c in case.criteria]
@@ -861,7 +862,7 @@ def test_the_whisper_cases_send_the_whispered_line_with_the_trigger_on_a_case_pa
 def test_the_memory_offer_cases_cover_each_state_in_both_languages():
     by_id = {c.id: c for c in SHIPPED}
     cases = [by_id[case_id] for case_id in MEMORY_OFFER_CASES]
-    assert all(c.pending and c.category == 'tools' and c.scripted_answer for c in cases)
+    assert all(c.category == 'tools' and c.scripted_answer for c in cases)
     for language in ('es', 'en'):
         mine = [c for c in cases if c.language == language]
         # A request without memory reports none, and no offer is possible: every case says its state
