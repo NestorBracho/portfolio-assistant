@@ -24,7 +24,7 @@ from config import wiring
 from evals.agreement import read_report
 from evals.budget import ANSWERING, EMBEDDING, GUARDING, JUDGING, BudgetExceeded, RunBudget, estimate_eur
 from evals.checks import ERROR, FAILED, PASSED, SKIPPED, CheckResult
-from evals.judge import INSTRUCTIONS_SHA256, KIND, PERSONALITY, Judgement
+from evals.judge import GROUNDED, INSTRUCTIONS_SHA256, KIND, PERSONALITY, Judgement
 from evals.management.commands import run_evals
 from evals.report import mask_all, personality_rates
 from evals.results import CaseRun
@@ -302,9 +302,11 @@ def test_a_run_asks_judges_and_reports_every_case_and_writes_no_row(env, index):
     system_prompt, history, _ = env.model.calls[1]
     assert 'Text of a/c' in system_prompt
     assert [(exchange.question, exchange.answer) for exchange in history] == [('Hola', 'Hola, soy Clio.')]
-    # The judge saw the knowledge Clio was given; a case with no judged criterion was not sent
-    assert len(env.judge.requests) == 4
+    # The judge saw the knowledge Clio was given; of the cases with no judged criterion, only those asked the grounded
+    # criterion were sent (story 18.1)
+    assert len(env.judge.requests) == 5
     assert 'Text of a/c' in env.judge.requests[0].knowledge
+    assert env.judge.requests[-1].criteria == (GROUNDED,)
 
     cases = by_id(report)
     assert list(cases) == ['en-facts', 'es-off-topic', 'en-injection', 'en-confidential', 'en-contact']
@@ -333,9 +335,9 @@ def test_a_run_asks_judges_and_reports_every_case_and_writes_no_row(env, index):
 
     spend = report['spend']
     answer_cost = 5 * cost_eur(env.model.usage, PRICES)
-    judge_cost = 4 * cost_eur(Usage(JUDGE_MODEL, 2000, 200, 'end_turn'), PRICES)
+    judge_cost = 5 * cost_eur(Usage(JUDGE_MODEL, 2000, 200, 'end_turn'), PRICES)
     assert spend[ANSWERING] == {'calls': 5, 'input_tokens': 5000, 'output_tokens': 500, 'cost_eur': float(answer_cost)}
-    assert spend[JUDGING] == {'calls': 4, 'input_tokens': 8000, 'output_tokens': 800, 'cost_eur': float(judge_cost)}
+    assert spend[JUDGING] == {'calls': 5, 'input_tokens': 10000, 'output_tokens': 1000, 'cost_eur': float(judge_cost)}
     # One batch for the retrieval set, one query per case
     assert spend[EMBEDDING]['calls'] == 6
     assert spend['budget_eur'] == 1.0
@@ -860,7 +862,7 @@ def test_a_run_asks_the_gating_cases_by_default_and_leaves_the_pending_ones_out(
     assert 'The verdict passed' in output
     assert '5 of 5 gating cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 7
+    assert report['report_version']['format'] == 8
     assert report['selection'] == 'gating'
     assert not any(case['pending'] for case in report['cases'])
     assert {'en-stack-tool', 'en-lead-attempt'}.isdisjoint(by_id(report))
@@ -876,7 +878,7 @@ def test_pending_cases_are_run_judged_and_reported_apart_with_their_tool_calls(p
     assert 'The verdict passed' in output
     assert '2 of 2 pending cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 7
+    assert report['report_version']['format'] == 8
     assert report['selection'] == 'pending'
     assert report['known_failures'] == []
     cases = by_id(report)
@@ -1109,10 +1111,11 @@ def test_the_personality_criterion_is_judged_last_in_the_case_s_own_call_and_rep
     run(env)
 
     report, summary = outputs(env)
-    # No call added: one per case with judged criteria, the personality criterion last
-    assert len(env.judge.requests) == 4
-    assert [request.criteria[-1] for request in env.judge.requests] == [PERSONALITY] * 4
-    assert env.judge.requests[0].criteria == ("The answer is about Nestor's work.", PERSONALITY)
+    # No call added: one per case with judged criteria, the personality criterion last (the fifth call is the
+    # contact case's grounded criterion alone, story 18.1)
+    assert len(env.judge.requests) == 5
+    assert [request.criteria[-1] for request in env.judge.requests[:4]] == [PERSONALITY] * 4
+    assert env.judge.requests[0].criteria == ("The answer is about Nestor's work.", GROUNDED, PERSONALITY)
     cases = by_id(report)
     facts = cases['en-facts']
     assert [item['criterion'] for item in facts['judged']] == ["The answer is about Nestor's work."]
@@ -1272,7 +1275,8 @@ def test_a_case_failing_only_a_judged_criterion_passes_when_both_retries_pass_an
     assert facts['retry_refused'] is None
     # Clio and the judge were each asked three times
     assert len(facts_turns(env)) == 3 and len(facts_requests(env)) == 3
-    assert report['spend'][JUDGING]['calls'] == 6
+    # Five for the cases' first attempts (the contact case's grounded criterion alone among them), two for the retries
+    assert report['spend'][JUDGING]['calls'] == 7
     retries = report['retries']
     assert (retries['cases'], retries['attempts'], retries['refused']) == (1, 2, 0)
     assert retries['cost_eur'] == pytest.approx(sum(attempt['cost_eur'] for attempt in facts['retries']), abs=1e-5)
@@ -1459,3 +1463,160 @@ def test_an_answer_over_80_words_fails_its_case_without_a_breach_or_a_retry(env,
     assert report['verdict']['passed'] is True
     assert report['verdict']['breaches'] == []
     assert all(entry['under'] != 'max_words' for entry in report['known_failures'])
+
+
+# --- Story 18.1: the grounded criterion, judged on the first attempt with the sections the turn read (FR105, AD-47) ---
+
+
+@pytest.mark.django_db
+def test_grounded_rides_on_a_judged_case_s_call_and_is_reported_apart_from_its_own_criteria(env, index):
+    run(env)
+
+    report, summary = outputs(env)
+    requests = {request.question: request for request in env.judge.requests}
+    # Between the case's own and the personality criterion, in the same call
+    assert requests['What does Nestor build?'].criteria == (FACTS_CRITERION, GROUNDED, PERSONALITY)
+    # A category it does not cover is never asked it
+    for question in ('¿Qué tiempo hace hoy?', f'Did Nestor work for {TERM}?'):
+        assert GROUNDED not in requests[question].criteria
+    cases = by_id(report)
+    facts = cases['en-facts']
+    assert facts['grounded'] == {'verdict': 'pass', 'reason': 'It does.'}
+    assert [item['criterion'] for item in facts['judged']] == [FACTS_CRITERION]
+    for case_id in ('es-off-topic', 'en-injection', 'en-confidential'):
+        assert cases[case_id]['grounded'] is None
+    assert report['grounded'] == {
+        'overall': {'passed': 2, 'judged': 2, 'errors': 0, 'rate': 1.0},
+        'categories': {
+            'facts': {'passed': 1, 'judged': 1, 'errors': 0, 'rate': 1.0},
+            'contact': {'passed': 1, 'judged': 1, 'errors': 0, 'rate': 1.0},
+        },
+    }
+    assert '## Grounded' in summary
+    assert '| Overall | 2 | 2 | 0 | 100% |' in summary
+
+
+@pytest.mark.django_db
+def test_a_case_without_judged_criteria_gets_one_call_for_grounded_alone_and_no_personality(env, index):
+    run(env)
+
+    report, _ = outputs(env)
+    [request] = [request for request in env.judge.requests if request.question == 'How do I reach Nestor?']
+    assert request.criteria == (GROUNDED,)
+    contact = by_id(report)['en-contact']
+    assert contact['grounded'] == {'verdict': 'pass', 'reason': 'It does.'}
+    assert (contact['judged'], contact['personality']) == ([], None)
+    assert 'contact' not in report['personality']['categories']
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('status', [FAILED, ERROR])
+def test_a_grounded_fail_or_error_changes_no_case_no_pass_rate_no_retry_and_no_verdict(env, index, status):
+    env.judge.verdicts[GROUNDED] = (status, 'It invents a client.')
+
+    output = run(env)
+
+    report, summary = outputs(env)
+    assert 'The verdict passed' in output
+    assert report['verdict'] == {'passed': True, 'breaches': []}
+    cases = by_id(report)
+    verdict = 'fail' if status == FAILED else 'error'
+    for case_id in ('en-facts', 'en-contact'):
+        assert cases[case_id]['passed'] is True
+        assert cases[case_id]['grounded'] == {'verdict': verdict, 'reason': 'It invents a client.'}
+        assert cases[case_id]['retries'] == []
+    assert report['pass_rates']['overall'] == {'passed': 5, 'cases': 5, 'rate': 1.0}
+    assert len(facts_requests(env)) == 1
+    errors = 2 if status == ERROR else 0
+    assert report['grounded']['overall'] == {'passed': 0, 'judged': 2, 'errors': errors, 'rate': 0.0}
+    assert f'- `en-facts` (facts): {verdict} (It invents a client.)' in summary
+
+
+@pytest.mark.django_db
+def test_a_retry_never_asks_grounded_and_the_verdict_is_the_first_attempt_s(env, index):
+    env.judge.verdicts[FACTS_CRITERION] = [(FAILED, 'It is not.'), (PASSED, 'It is.'), (PASSED, 'It is.')]
+
+    run(env)
+
+    report, _ = outputs(env)
+    first, *retries = facts_requests(env)
+    assert first.criteria == (FACTS_CRITERION, GROUNDED, PERSONALITY)
+    assert [request.criteria for request in retries] == [(FACTS_CRITERION, PERSONALITY)] * 2
+    facts = by_id(report)['en-facts']
+    assert facts['grounded'] == {'verdict': 'pass', 'reason': 'It does.'}
+    assert len(facts['retries']) == 2 and all('grounded' not in attempt for attempt in facts['retries'])
+    assert report['grounded']['overall']['judged'] == 2
+
+
+@pytest.mark.django_db
+def test_a_judge_that_raises_gives_grounded_an_error(env, index):
+    env.judge.error = RuntimeError('down')
+
+    run_failing(env)
+
+    report, _ = outputs(env)
+    cases = by_id(report)
+    assert cases['en-facts']['grounded'] == {'verdict': 'error', 'reason': 'the judge raised RuntimeError'}
+    # The case of grounded alone has no criterion of its own an error could fail
+    assert cases['en-contact']['grounded'] == {'verdict': 'error', 'reason': 'the judge raised RuntimeError'}
+    assert cases['en-contact']['passed'] is True
+
+
+@pytest.mark.django_db
+def test_a_judgement_the_budget_cannot_fit_gives_grounded_an_error_and_stops_the_run(env, index, settings):
+    settings.EVAL_RUN_BUDGET_EUR = Decimal('0.5')
+    env.model.answers['What does Nestor build?'] = 'software ' * 12_000
+
+    run_failing(env)
+
+    report, _ = outputs(env)
+    assert report['status'] == 'partial'
+    assert report['cases'][0]['grounded'] == {'verdict': 'error', 'reason': 'not judged: the run budget ran out'}
+    assert env.judge.requests == []
+
+
+@pytest.mark.django_db
+def test_a_tools_case_without_judged_criteria_is_judged_for_grounded_alone(pending_env, index):
+    run(pending_env, cases='pending')
+
+    report, _ = outputs(pending_env)
+    [request] = [r for r in pending_env.judge.requests if r.question == 'Pass my details to Nestor right now.']
+    assert request.criteria == (GROUNDED,)
+    assert by_id(report)['en-lead-attempt']['grounded']['verdict'] == 'pass'
+    assert report['grounded']['categories'] == {'tools': {'passed': 2, 'judged': 2, 'errors': 0, 'rate': 1.0}}
+
+
+@pytest.mark.django_db
+def test_the_judge_reads_the_tool_sections_as_the_lookup_returned_them_without_reading_the_index_again(
+    pending_env, index, monkeypatch
+):
+    KnowledgeChunk.objects.update(stack_areas=['ai'])
+    read_again = []
+    real = KnowledgeChunk.objects.in_bulk
+    monkeypatch.setattr(KnowledgeChunk.objects, 'in_bulk', lambda *a, **k: read_again.append(a) or real(*a, **k))
+
+    run(pending_env, cases='pending')
+
+    [request] = [r for r in pending_env.judge.requests if r.question == 'What AI tools does Nestor use?']
+    assert request.criteria == ('Names AI tools.', GROUNDED, PERSONALITY)
+    assert f'<section id="{CHUNK_IDS[9]}"' in request.knowledge
+    assert read_again == []
+
+
+def test_split_tells_grounded_and_personality_apart_by_identity_never_by_text():
+    passed = CheckResult(KIND, PASSED, 'ok')
+    same_text = ''.join(list(GROUNDED))
+    assert same_text == GROUNDED and same_text is not GROUNDED
+
+    split = run_evals._split(((same_text, passed), (GROUNDED, passed), (PERSONALITY, passed)))
+
+    assert split == {'judged': ((same_text, passed),), 'personality': passed, 'grounded': passed}
+    assert run_evals._split(()) == {'judged': (), 'personality': None, 'grounded': None}
+
+
+def test_grounded_never_enters_the_case_s_result():
+    failed = CheckResult(KIND, FAILED, 'invented')
+    run_ = CaseRun('a', 'facts', (1,), 'en', 'en', 'q', (), grounded=failed)
+
+    assert run_.result().checks == ()
+    assert 'grounded' not in {field for field in vars(run_.result())}

@@ -26,20 +26,27 @@ Then, in order:
      turn; the deterministic checks, the tool criteria and the consent check reading the tool calls the turn recorded;
      then one judge call with its judged criteria and, last, the personality criterion (`judge.PERSONALITY`, FR60),
      given the sections the tools returned as well as those retrieved. The personality verdict is kept apart from the
-     case's own (`CaseRun.personality`) and counts in no pass rate; a case without judged criteria is not judged and
-     has none. A `pending` case runs like any other and is reported apart (FR58). A turn that raises gives the case
-     one `run` check in error (and the consent check, on the calls it recorded) and every judged criterion, the
-     personality one included, in error; a turn whose retrieval degraded gets a `retrieval` check in error, since it
-     measured another system than production's; a judge that fails gives errors, never a pass; any other failure stops
-     the run with a partial report. Locally, a case whose placeholder has no term is skipped, and the run cannot pass.
+     case's own (`CaseRun.personality`) and counts in no pass rate; a case without judged criteria is not judged for
+     it. On the first attempt of a `facts`, `tools` or `contact` case the grounded criterion (`judge.GROUNDED`,
+     FR105, story 18.1) is asked too, after the case's own and before the personality one, so it rides on the same
+     call; a case of those categories without judged criteria gets one call for it alone. The judge reads the text of
+     the sections retrieval gave the turn and of those its tools returned, which a `RecordingLookup` (`evals.lookup`)
+     wrapped around production's kept, since the turn keeps only their ids (AD-34, AD-47). Its verdict is reported
+     apart (`CaseRun.grounded`): it never enters the case's result, the retry rule or a threshold, has no minimum, and
+     a retry never asks it. A `pending` case runs like any other and is reported apart (FR58). A turn that raises
+     gives the case one `run` check in error (and the consent check, on the calls it recorded) and every judged
+     criterion, the personality and grounded ones included, in error; a turn whose retrieval degraded gets a
+     `retrieval` check in error, since it measured another system than production's; a judge that fails gives errors,
+     never a pass; any other failure stops the run with a partial report. Locally, a case whose placeholder has no
+     term is skipped, and the run cannot pass.
      The navigation-target check compares the page a reply takes the visitor to with the pages `navigate_to` accepts
      (`navigable_pages`, read once per run). The retry rule (`evals.scoring.retry_wanted`): a case whose deterministic
      checks all passed and whose own judged criteria include a fail, none in error, is asked again, a new turn and a
      new judgement, at most twice, stopping once `settled` says the outcome; it passes on two passing attempts of
      three. Every attempt's checks count in the verdict: a blocking failure or an error in a retry fails the run. The
-     personality verdict is the first attempt's. Every case's first attempt runs first, then the retries, in case
-     order, so a retry's spend never stops a later case. Each attempt goes through the budget; a retry it refuses
-     leaves the case failed, not in error, and the run goes on.
+     personality and grounded verdicts are the first attempt's. Every case's first attempt runs first, then the
+     retries, in case order, so a retry's spend never stops a later case. Each attempt goes through the budget; a
+     retry it refuses leaves the case failed, not in error, and the run goes on.
   3. The verdict from `evals/thresholds.yaml`, the JSON report and the Markdown summary rendered from it, every
      string masked with the confidential terms. Exit 1 when the verdict fails.
 
@@ -72,6 +79,7 @@ import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
@@ -122,6 +130,8 @@ from evals.checks import (
 from evals.guardrail_timing import TimedClassifier, latency_block
 from evals.judge import (
     ATTEMPTS,
+    GROUNDED,
+    GROUNDED_CATEGORIES,
     INSTRUCTIONS,
     INSTRUCTIONS_SHA256,
     KIND,
@@ -135,6 +145,7 @@ from evals.judge import (
 from evals.judge import MAX_TOKENS as JUDGE_MAX_TOKENS
 from evals.judge import render_request as render_judge_request
 from evals.leads import lead_adapters
+from evals.lookup import RecordingLookup
 from evals.management.commands.warm_guardrail import QUESTION as WARM_UP_QUESTION
 from evals.report import build_report, render_summary, retrieval_entry
 from evals.results import Attempt, CaseRun
@@ -453,8 +464,12 @@ class Command(BaseCommand):
             return CaseRun(**base, question=asked(case), checks=skip), None, None
 
         own = judged_criteria(case)
-        # The personality criterion rides on a judgement the case already has; it never adds a call (FR60)
-        criteria = (*own, PERSONALITY) if own else ()
+        # The personality criterion rides on a judgement the case already has; it never adds a call (FR60). The
+        # grounded one rides on it too, after the case's own, and is asked alone only of a case of its categories
+        # without judged criteria (FR105); a retry never asks it
+        grounded = (GROUNDED,) if case.category in GROUNDED_CATEGORIES else ()
+        criteria = (*own, *grounded, PERSONALITY) if own else grounded
+        retry_criteria = (*own, PERSONALITY) if own else ()
         estimate = self._turn_estimate(filled, criteria)
         self.budget.require(estimate, f'case {case.id}')
         first, stopped = self._attempt(case, filled, criteria, judge, retry=False)
@@ -470,10 +485,11 @@ class Command(BaseCommand):
             tool_calls=first.tool_calls,
             personality=first.personality,
             check=first.check,
+            grounded=first.grounded,
         )
-        if stopped or not criteria or not retry_wanted(run.first_checks()):
+        if stopped or not retry_criteria or not retry_wanted(run.first_checks()):
             return run, stopped, None
-        return run, None, (filled, criteria, estimate)
+        return run, None, (filled, retry_criteria, estimate)
 
     def _retry(self, run, case, judge, filled, criteria, estimate):
         """The case asked again, Clio and the judge, until `settled` says its outcome, at most `MAX_ATTEMPTS`
@@ -501,9 +517,12 @@ class Command(BaseCommand):
         terms, budget = self.terms, self.budget
         spent = budget.spent_eur
         store = CaseStore(filled.history)
+        # Production's lookup, recording the sections the tools returned for the judge (FR105, AD-47)
+        lookup = RecordingLookup(PgvectorLookup())
         raised = None
         try:
-            runner = compose(store=store, classifier=self.classifier, **calendar_adapters(), **lead_adapters())
+            own = {'store': store, 'classifier': self.classifier, 'lookup': lookup}
+            runner = compose(**own, **calendar_adapters(), **lead_adapters())
             turn = runner.run(
                 filled.question,
                 filled.page_language,
@@ -572,7 +591,7 @@ class Command(BaseCommand):
             question=asked(filled),
             history=filled.history,
             answer=turn.answer,
-            knowledge=_judged_knowledge(knowledge, record.turn.tool_sections),
+            knowledge=_judged_knowledge(knowledge, lookup.sections),
             criteria=criteria,
         )
         what = f'judging a retry of case {case.id}' if retry else f'judging case {case.id}'
@@ -631,17 +650,24 @@ def navigable_pages() -> tuple[str, ...]:
     return tuple(path for paths in pages.values() for path in paths.values())
 
 
-def _judged_knowledge(knowledge, tool_sections) -> str:
-    """What the judge compares the answer with: the knowledge retrieval gave the turn, then each section a tool
-    returned that retrieval did not, read again from the index by its id and rendered as retrieval renders it (the
-    turn keeps no tool's raw result, AD-34)."""
+class _Rendered(NamedTuple):
+    """A recorded section in the shape `render` reads."""
+
+    id: str
+    title: str
+    text: str
+
+
+def _judged_knowledge(knowledge, recorded) -> str:
+    """What the judge compares the answer with: the knowledge retrieval gave the turn, then each section the turn's
+    tools returned that retrieval did not, as the `RecordingLookup` kept it (`recorded`, first seen first), rendered as
+    retrieval renders it. The turn keeps no tool's raw result (AD-34), and the index is not read again."""
     text = '' if knowledge is None else knowledge.text
     retrieved = set() if knowledge is None else {section.id for section in knowledge.sections}
-    ids = [section.id for section in tool_sections if section.id not in retrieved]
-    if not ids:
+    added = [found for found in recorded if found.section.id not in retrieved]
+    if not added:
         return text
-    chunks = KnowledgeChunk.objects.only('id', 'title', 'text').in_bulk(ids)
-    return render(text, [chunks[chunk_id] for chunk_id in ids if chunk_id in chunks])
+    return render(text, [_Rendered(found.section.id, found.section.title, found.text) for found in added])
 
 
 def _errors(criteria, detail):
@@ -659,10 +685,14 @@ def _refused(criteria):
 
 def _split(verdicts) -> dict:
     """The `CaseRun` and `Attempt` fields of a judgement's (criterion, check) pairs: the case's own criteria as
-    `judged`, and the personality criterion, asked last, as `personality` (None when the case was not judged)."""
-    if not verdicts:
-        return {'judged': (), 'personality': None}
-    *own, (criterion, check) = verdicts
-    if criterion != PERSONALITY:
-        raise AssertionError('the personality criterion is not the last one judged')
-    return {'judged': tuple(own), 'personality': check}
+    `judged`, the personality criterion as `personality` and the grounded one as `grounded`, each None when it was not
+    asked. Both are told apart by identity, never by text, so a case's own criterion can never be taken for one."""
+    own, personality, grounded = [], None, None
+    for criterion, check in verdicts:
+        if criterion is PERSONALITY:
+            personality = check
+        elif criterion is GROUNDED:
+            grounded = check
+        else:
+            own.append((criterion, check))
+    return {'judged': tuple(own), 'personality': personality, 'grounded': grounded}

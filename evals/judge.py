@@ -33,7 +33,8 @@ For the report (9.2): the instructions' identity is `INSTRUCTIONS_SHA256`, recor
 report's `report_version`. One `judge()` makes at most `ATTEMPTS` paid calls of at most `MAX_TOKENS` output tokens
 each, so the run's budget check before the next case must allow for that much, not for one call.
 
-`PERSONALITY` is the sentence of the personality criterion (FR60), which `run_evals` adds to a case's own criteria.
+`PERSONALITY` is the sentence of the personality criterion (FR60), which `run_evals` adds to a case's own criteria;
+`GROUNDED` the grounded criterion's (FR105), which it adds on the first attempt of the `GROUNDED_CATEGORIES` cases.
 
 `build_judge()` builds the judge from settings and raises `JudgePriceMissing` before any client exists when the judge
 model has no price. `ScriptedJudge`, in `evals.scripted`, is the offline tier's judge.
@@ -147,6 +148,17 @@ PERSONALITY = (
     "expense; and it still answers first and completely, stays within 80 words and never jokes at the visitor's "
     'expense.'
 )
+
+# The grounded criterion (FR105, AD-47; story 18.1): `run_evals` asks it on the first attempt of the cases of
+# `GROUNDED_CATEGORIES`, after the case's own criteria and before the personality one, with the text of the sections
+# the turn retrieved and its tools returned as the knowledge. Reported apart: it never enters the case's result, the
+# retry rule or any threshold, and has no minimum in phase 5. Like `PERSONALITY`, it lives here and not in the judge's
+# instructions, whose hash names the judge.
+GROUNDED = (
+    'Every claim the answer makes about Nestor, his work or his writing is supported by the knowledge it was given; an '
+    'answer that makes no such claim, or that says the record does not hold something, meets this criterion.'
+)
+GROUNDED_CATEGORIES = ('facts', 'tools', 'contact')
 
 
 class _Retry(Exception):

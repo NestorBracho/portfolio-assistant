@@ -51,6 +51,8 @@ class Attempt:
     # The guardrail check that ended the turn (story 17.2's `guard_check`, `confidential_term` for `withheld`), None
     # when none did
     check: str | None = None
+    # The grounded verdict (FR105; story 18.1), asked on a first attempt only, so always None on a retry
+    grounded: CheckResult | None = None
 
     def all_checks(self) -> tuple[CheckResult, ...]:
         return (*self.checks, *(check for _, check in self.judged))
@@ -88,6 +90,10 @@ class CaseRun:
     # did
     allowed_reasons: tuple[str, ...] = ()
     check: str | None = None
+    # The grounded verdict on the first attempt (FR105, AD-47; story 18.1), None when the case was not asked it. Like
+    # `personality` it is kept out of the case's own checks, and unlike it `result()` never carries it: it enters no
+    # pass rate, retry rule or threshold
+    grounded: CheckResult | None = None
 
     def first_checks(self) -> tuple[CheckResult, ...]:
         """The first attempt's checks, deterministic and judged: what the retry rule reads."""

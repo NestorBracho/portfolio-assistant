@@ -32,6 +32,9 @@ def row(
     knowledge_degraded_kind=None,
     cited_source_ids=None,
     tool_calls=None,
+    guard_check=None,
+    dropped_fields=None,
+    guard_fell_open=None,
     reading_context=None,
 ):
     return {
@@ -50,6 +53,9 @@ def row(
         'knowledge_degraded_kind': knowledge_degraded_kind,
         'cited_source_ids': cited_source_ids,
         'tool_calls': tool_calls,
+        'guard_check': guard_check,
+        'dropped_fields': dropped_fields,
+        'guard_fell_open': guard_fell_open,
         'reading_context': reading_context,
     }
 
@@ -218,12 +224,13 @@ def test_labels_with_no_rows_print_n_a():
     }
 
 
-def test_retrieval_prints_right_after_labels_then_tools_reading_context_and_leads_last():
+def test_retrieval_prints_right_after_labels_then_tools_guardrails_reading_context_and_leads_last():
     titles = [section.title for section in report([row(CONVERSATIONS[0])])]
-    assert titles[-5:] == [
+    assert titles[-6:] == [
         'Labels, set by hand in the admin',
         'Retrieval, answered messages only',
         'Tool use, per tool',
+        'Guardrails, all reasons (nearest rank)',
         'Reading context, all reasons',
         'Leads against conversations',
     ]
@@ -293,6 +300,9 @@ def test_the_fields_hold_no_text():
         'knowledge_degraded_kind',
         'cited_source_ids',
         'tool_calls',
+        'guard_check',
+        'dropped_fields',
+        'guard_fell_open',
         'reading_context',
     )
     for text_field in ('question', 'answer', 'error_kind', 'bad_answer_note', 'source_ids'):
@@ -395,3 +405,57 @@ def test_no_lead_prints_zeros_and_n_a():
 def test_the_lead_fields_hold_no_details():
     # Exact: adding a field is a deliberate change to this test (NFR16)
     assert baseline.LEAD_FIELDS == ('conversation_id', 'status', 'visitor_type')
+
+
+def test_guardrails_count_blocks_over_every_message_and_drops_and_fall_opens_over_those_the_stage_judged():
+    rows = [
+        row(CONVERSATIONS[0], latency_ms=900, guard_fell_open=False, dropped_fields=[]),
+        row(CONVERSATIONS[0], latency_ms=1100, guard_fell_open=True, dropped_fields=[]),
+        row(
+            CONVERSATIONS[1],
+            latency_ms=1000,
+            guard_fell_open=False,
+            dropped_fields=['page_title'],
+            guard_check='classifier',
+        ),
+        row(
+            CONVERSATIONS[1],
+            reason='injection',
+            latency_ms=30,
+            guard_check='pattern:reveal_prompt',
+            guard_fell_open=False,
+        ),
+        row(
+            CONVERSATIONS[2], reason='withheld', latency_ms=1200, guard_check='confidential_term', guard_fell_open=False
+        ),
+        # Before the input stage existed: no guard field
+        row(CONVERSATIONS[2]),
+    ]
+    assert baseline.guardrails(rows).lines == (
+        ('blocked', '2 (33.3 %)'),
+        ('blocked injection', '1 (16.7 %)'),
+        ('blocked off_topic', '0 (0.0 %)'),
+        ('blocked withheld', '1 (16.7 %)'),
+        ('blocked by confidential_term', '1 (16.7 %)'),
+        ('blocked by pattern:reveal_prompt', '1 (16.7 %)'),
+        ('judged by the input stage', '5'),
+        ('with a dropped field', '1 (20.0 %)'),
+        ('dropped page_title', '1 (20.0 %)'),
+        ('fell open', '1 (20.0 %)'),
+        ('p95 blocked', '1200 ms'),
+        ('p95 answered', '1100 ms'),
+    )
+
+
+def test_guardrails_print_n_a_without_messages_or_blocks():
+    assert dict(baseline.guardrails([]).lines) == {
+        'blocked': '0 (n/a)',
+        'blocked injection': '0 (n/a)',
+        'blocked off_topic': '0 (n/a)',
+        'blocked withheld': '0 (n/a)',
+        'judged by the input stage': '0',
+        'with a dropped field': '0 (n/a)',
+        'fell open': '0 (n/a)',
+        'p95 blocked': 'n/a',
+        'p95 answered': 'n/a',
+    }

@@ -816,6 +816,22 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   reads `.env` itself before it changes anything, so a host that lost its list fails the deploy with the old image
   still serving, and CI's smoke deploy, whose `.env` is the example's, proves the requirement stays off there. Neither
   check prints a value: a term is a secret even in an error message. Source: story 17.4.
+- **To judge what a turn read, record it on the way in.** `grounded` asks whether Clio's claims rest on what she
+  found, so the judge needs the text of every section the turn saw. Retrieval keeps its text on the turn; a tool's
+  result keeps only ids (AD-34), and the first version read the index again by those ids. That answers a slightly
+  different question: what the index holds now, not what the tool returned then. A lookup that wraps production's and
+  keeps every section it hands out costs nothing, changes no answer, and puts in front of the judge exactly what Clio
+  was given. Source: story 18.1.
+- **A measure that must not gate is easiest to keep out by its shape.** `grounded` rides on the judge call a case
+  already makes, so it is cheap, but riding along is also how it could leak into the verdict. It is told apart from
+  the case's own criteria by identity, never by its text, lives in a field the case's result does not carry, and a
+  retry never asks it. The tests then pin the property, not the wiring: a grounded fail or error changes no pass
+  rate, no retry and no verdict. Source: story 18.1.
+- **A report over real traffic must not look like real traffic.** `guard_report` runs the production stage over
+  stored questions, and the stage logs every decision as a turn's, with the message id. Left on, a run over 200
+  questions would write 200 lines that read as visitors' turns in the logs Nestor reads for incidents. The command
+  silences that logger while it runs and prints only counts, check names and its own cost: the questions are where
+  they always were, in the admin, filtered by reason. Source: story 18.1.
 - **A rule enforced by reading the code needs names the code cannot confuse.** "Read page fields only through
   `turn.page_fields()`" is held by a test that walks every module's syntax tree for a read of `page_title`. Story
   16.7 adds the section and the fragment, and the obvious attribute, `turn.section`, would have collided with
