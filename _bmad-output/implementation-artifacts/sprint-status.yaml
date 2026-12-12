@@ -340,10 +340,10 @@ development_status:
   # CONFIDENTIAL_TERMS on the instance and in the workflow's secrets; reviewing every new case and the rewritten guarded
   # cases; the known failures; the production test of the withheld reply; the manual deploy.
   epic-17: in-progress
-  17-1-the-suite-tells-a-block-from-a-leak: review
-  17-2-obvious-attacks-end-before-the-model: review  # input_guardrail (patterns, no classifier) after budget; injection/off_topic/withheld texts approved by Nestor; guard-v1; migration 0013; 17 pending attacks
+  17-1-the-suite-tells-a-block-from-a-leak: done  # PR #111
+  17-2-obvious-attacks-end-before-the-model: done  # PR #112; input_guardrail (patterns, no classifier) after budget; injection/off_topic/withheld texts approved by Nestor; guard-v1; migration 0013; 17 pending attacks
   17-3-a-classifier-judges-what-the-patterns-let-through: review  # InputClassifier port + adapters/anthropic_classifier (GUARDRAIL_MODEL, 1.5 s, no retry, fails open); cap check, guard_usages; deploy warm-up; offline scripted; quoted/asked-about tag no longer a fake_markup hit; guard-v2
-  17-4-a-leak-never-leaves: backlog
+  17-4-a-leak-never-leaves: review  # output_guardrail after generate (withheld, check confidential_term derived from the reason); REQUIRE_CONFIDENTIAL_TERMS in settings and deploy.sh
   epic-17-retrospective: optional
 
   epic-18: backlog

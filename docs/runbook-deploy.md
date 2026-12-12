@@ -27,6 +27,9 @@ This page holds no account ids, ARNs with real ids, instance ids or secrets. Whe
    short-lived credentials (no AWS keys are stored anywhere), checks that the instance is online in Systems Manager,
    and sends it one `AWS-RunShellScript` command. On the host, as root in `/opt/portfolio-assistant`, that command
    fetches the repository and runs `deploy/scripts/deploy.sh` as it is at the workflow's commit, which:
+   - refuses to run if `.env` turns `REQUIRE_CONFIDENTIAL_TERMS` on (production's does, from phase 5) with an empty
+     `CONFIDENTIAL_TERMS`, so an API whose output guardrail withholds nothing never starts; it prints neither value.
+     CI's smoke deploy, whose `.env` is the example's, leaves the requirement off;
    - refuses to run if another deploy holds the host's lock, or if a tracked file in the checkout was edited;
    - checks out the SHA, detached, and pulls its image;
    - checks nginx's configuration with `nginx -t` if it changed, so a configuration nginx rejects fails here;
@@ -272,6 +275,7 @@ Never print the whole `.env`, or `$COMPOSE config` without `--quiet`: both show 
 |----------------------------------------------|----------------------------------------------------------------------------------------|
 | `is not published, or the package is not public` | The `image` job didn't push it, or the package is private (section 3)              |
 | `the instance is not online in Systems Manager` | The instance is stopped, or its SSM agent or role is broken ([host runbook](runbook-production-host.md), section 2) |
+| `REQUIRE_CONFIDENTIAL_TERMS is on and CONFIDENTIAL_TERMS is empty` | Nothing changed. The host's `.env` lost its term list: restore it from the password manager ([host runbook](runbook-production-host.md), section 6) and deploy again. Never turn the requirement off to get past it |
 | `another deploy is running on this host`     | A deploy is in progress, or one died holding the lock; the lock is released when its process ends. Wait and run it again |
 | `the checkout has edited tracked files`      | Someone edited a tracked file on the host. Put the change in a commit, then `git checkout -- <file>` on the host, and deploy again |
 | a failed `migrate`                           | The checkout is put back at the commit it was at, the old image is still serving and `.env` was not touched. Fix the migration and merge again |

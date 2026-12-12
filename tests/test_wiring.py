@@ -26,6 +26,7 @@ from assistant.core.stages.generate import Generate
 from assistant.core.stages.input_guardrail import InputGuardrail
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
+from assistant.core.stages.output_guardrail import OutputGuardrail
 from assistant.core.tools import (
     CASE_STUDY_SPEC,
     FORGET_SPEC,
@@ -74,8 +75,11 @@ def test_the_store_prices_messages_with_the_settings_prices(settings):
     assert wiring.build_runner()._store._prices is settings.MODEL_PRICES
 
 
-def test_kill_switch_runs_first_then_budget_then_the_input_guardrail_then_knowledge_then_generate():
-    kill_switch, budget, guardrail, knowledge, generate = wiring.build_runner()._stages
+def test_kill_switch_runs_first_then_budget_then_the_input_guardrail_then_knowledge_then_generate_then_the_output(
+    settings,
+):
+    settings.CONFIDENTIAL_TERMS = ('Zorvex Placeholder',)
+    kill_switch, budget, guardrail, knowledge, generate, output = wiring.build_runner()._stages
     assert isinstance(kill_switch, KillSwitch)
     assert isinstance(budget, Budget)
     assert isinstance(guardrail, InputGuardrail)
@@ -84,10 +88,13 @@ def test_kill_switch_runs_first_then_budget_then_the_input_guardrail_then_knowle
     assert isinstance(knowledge, LookUpKnowledge)
     assert isinstance(knowledge._source, PgvectorKnowledge)
     assert isinstance(generate, Generate)
+    # Last, with the settings' terms (AD-24, AD-46)
+    assert isinstance(output, OutputGuardrail)
+    assert output._terms == ('Zorvex Placeholder',)
 
 
 def test_generate_uses_the_cheap_model_the_system_clock_and_the_current_prompt(settings):
-    *_, generate = wiring.build_runner()._stages
+    *_, generate, _ = wiring.build_runner()._stages
     assert isinstance(generate._model, AnthropicModel)
     assert isinstance(generate._clock, SystemClock)
     prompt = wiring.current_prompt()
@@ -113,7 +120,7 @@ def test_knowledge_retrieves_k_sections_with_the_settings_model_and_dimensions(s
     settings.RETRIEVAL_K = 7
     settings.EMBEDDING_MODEL = 'voyage-test'
     settings.EMBEDDING_DIMENSIONS = 16
-    _, _, _, knowledge, _ = wiring.build_runner()._stages
+    _, _, _, knowledge, _, _ = wiring.build_runner()._stages
     source = knowledge._source
     assert source._k == 7
     assert isinstance(source._embedder, VoyageEmbeddings)
@@ -124,7 +131,7 @@ def test_knowledge_retrieves_k_sections_with_the_settings_model_and_dimensions(s
 
 def test_without_a_voyage_key_knowledge_has_no_embedder_and_startup_goes_on(caplog):
     with caplog.at_level(logging.WARNING, logger='assistant.adapters.pgvector_knowledge'):
-        _, _, _, knowledge, _ = wiring.build_runner()._stages
+        _, _, _, knowledge, _, _ = wiring.build_runner()._stages
     assert knowledge._source._embedder is None
     [record] = [record for record in caplog.records if record.name == 'assistant.adapters.pgvector_knowledge']
     assert (record.event, record.error_kind) == ('retrieval_off', 'no_key')
@@ -359,13 +366,13 @@ def test_compose_replaces_only_the_adapters_it_is_given():
     store, model, source, clock = FakeConversationStore(), FakeLanguageModel(), FakeKnowledgeSource(), FakeClock()
     runner = wiring.compose(store=store, model=model, knowledge=source, clock=clock)
 
-    _, budget, _, knowledge, generate = runner._stages
+    _, budget, _, knowledge, generate, _ = runner._stages
     assert (runner._store, runner._clock, budget._store) == (store, clock, store)
     assert knowledge._source is source
     assert (generate._model, generate._clock) == (model, clock)
     production = wiring.build_runner()
     assert [type(stage) for stage in runner._stages] == [type(stage) for stage in production._stages]
-    assert generate._system_prompt == production._stages[-1]._system_prompt
+    assert generate._system_prompt == production._stages[-2]._system_prompt
 
 
 def test_a_composed_turn_records_the_guardrails_version_and_hash():
@@ -433,7 +440,7 @@ def test_clios_tools_are_fixed_and_their_definitions_join_spec_and_description()
 
 def test_generate_runs_the_tools_over_the_index_with_the_settings_cap_and_prices(settings):
     settings.ANTHROPIC_MONTHLY_BUDGET_EUR = Decimal('4.5')
-    *_, generate = wiring.build_runner()._stages
+    *_, generate, _ = wiring.build_runner()._stages
     assert list(generate._tools) == [
         'get_case_study',
         'get_stack',
@@ -452,7 +459,7 @@ def test_production_judges_with_the_classifier_from_settings_and_checks_the_cap(
     settings.ANTHROPIC_MONTHLY_BUDGET_EUR = Decimal('4.5')
     settings.GUARDRAIL_MODEL = 'claude-haiku-5-5'
     settings.GUARDRAIL_TIMEOUT_S = 1.25
-    _, _, guardrail, _, _ = wiring.build_runner()._stages
+    _, _, guardrail, *_ = wiring.build_runner()._stages
 
     [classifier] = classifier_scripted
     assert guardrail._classifier is classifier
@@ -478,12 +485,12 @@ def test_the_warm_up_waits_longer_than_a_visitor(classifier_scripted):
 
 def test_the_model_is_built_with_the_settings_output_cap(monkeypatch, settings):
     settings.ANTHROPIC_MAX_TOKENS = 2048
-    *_, generate = wiring.build_runner()._stages
+    *_, generate, _ = wiring.build_runner()._stages
     assert generate._model._max_tokens == 2048
 
 
 def test_the_prompt_hash_covers_the_tools_as_sent():
-    *_, generate = wiring.build_runner()._stages
+    *_, generate, _ = wiring.build_runner()._stages
     with_tools = load_current(
         tools=[definition.as_sent() for definition in wiring.tool_definitions()], catalog=wiring.catalog_data()
     )
@@ -555,7 +562,7 @@ def test_the_lead_tool_runs_over_the_django_store_with_the_settings_limits(setti
 
 def test_compose_takes_the_evaluations_lead_store():
     store = FakeLeadStore()
-    *_, generate = wiring.compose(leads=store, store=FakeConversationStore())._stages
+    *_, generate, _ = wiring.compose(leads=store, store=FakeConversationStore())._stages
     tool = generate._tools['create_contact_request']
     arguments = {'name': 'Sam', 'email': 'sam@example.com', 'message': 'Hi', 'visitor_type': 'other', 'company': ''}
     tool.run(arguments, ToolContext(uuid.uuid4(), uuid.uuid4()))

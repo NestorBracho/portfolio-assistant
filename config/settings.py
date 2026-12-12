@@ -383,6 +383,14 @@ def _confidential_terms():
 # (AD-27). EVAL_IN_CI comes from the CI variable GitHub Actions sets: there a case placeholder with no term fails the
 # run instead of skipping the case, and `run_evals` (epic 9) will fail on an empty term list (AD-24)
 CONFIDENTIAL_TERMS = _confidential_terms()
+# Phase 5 (FR101, AD-11, AD-46): the output guardrail withholds an answer naming a term, so production must never run
+# without them. Production's .env turns this on; CI's tests job and smoke deploy have no terms and leave it off
+REQUIRE_CONFIDENTIAL_TERMS = env.bool('REQUIRE_CONFIDENTIAL_TERMS', default=False)
+if REQUIRE_CONFIDENTIAL_TERMS and not CONFIDENTIAL_TERMS:
+    raise ImproperlyConfigured(
+        'CONFIDENTIAL_TERMS is empty and REQUIRE_CONFIDENTIAL_TERMS is on: set the terms, or the output guardrail '
+        'would withhold nothing'
+    )
 EVAL_JUDGE_MODEL = env.str('EVAL_JUDGE_MODEL', default='claude-sonnet-5-5').strip()
 if not EVAL_JUDGE_MODEL:
     raise ImproperlyConfigured('EVAL_JUDGE_MODEL must name a Claude model, such as claude-sonnet-5-5')

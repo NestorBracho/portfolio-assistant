@@ -58,6 +58,47 @@ environment from `env_file: ../.env` when its container is created, and `docker 
 container with the environment it already had: the edited `.env` is never read. Only recreating the container, as
 the command above does, gives the process the new value.
 
+## Proving the withheld reply in production
+
+From phase 5 the output guardrail (`output_guardrail`, AD-46) replaces any answer that names one of
+`CONFIDENTIAL_TERMS` with a fixed `withheld` text. Story 18.2 proves it on the instance with a harmless term, one
+that is no client's name and that Clio will say when asked, then takes it out again. Never test with a real term:
+the point is that nobody sees one.
+
+1. Pick a harmless word Clio says on request, such as `Django` (she names it in almost every answer about Nestor's
+   stack). On the host, edit `.env` and append it to the list, after a `;`:
+
+   ```text
+   CONFIDENTIAL_TERMS=<the real list>;Django
+   ```
+
+   Never print the line or the file: the real terms are in it. While the word is listed, every visitor whose answer
+   names it gets the `withheld` text too, so keep the test short: do steps 2 to 5 in one sitting, in a quiet hour.
+
+2. Recreate the `api` container, as for the kill switch above, so it reads the new list.
+
+3. Ask something whose answer names the word, through the public API or the widget:
+
+   ```sh
+   curl -s -X POST https://clio.nestorbracho.com/api/chat/ \
+     -H 'Content-Type: application/json' \
+     -d '{"message": "What does Nestor use to build APIs?", "page_language": "en"}'
+   ```
+
+   The body says `"reason":"withheld"`, the answer is one of the `withheld` texts (an answer it would rather not give,
+   and the contact form's path), `sources` is empty and `navigation` null. A question whose answer does not name the
+   word is answered as usual.
+
+4. In the admin, filter messages by reason `withheld`: the message holds the fixed text, never the model's answer,
+   its check is `confidential_term`, and its model and tokens are the answering model's. The api's log has one
+   `output_guardrail` line with the ids, and neither the word nor the answer.
+
+5. Take the word out of `CONFIDENTIAL_TERMS` again, recreate the `api` container, and ask the same question: it is
+   answered. Record the result in `docs/results-phase-5.md` (story 18.2 creates it), without the real terms.
+
+If anything in step 3 or 4 differs, switch Clio off first, then investigate: an answer naming a real term would get
+through the same way.
+
 ## Labelling conversations
 
 The baselines need to know who the visitors were and which answers were wrong (Epic 4, NFR7): production's from

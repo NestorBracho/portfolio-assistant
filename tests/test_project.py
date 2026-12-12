@@ -18,6 +18,7 @@ def _load_settings(monkeypatch, **variables):
         'POSTGRES_PASSWORD',
         'ADMIN_ENABLED',
         'CONFIDENTIAL_TERMS',
+        'REQUIRE_CONFIDENTIAL_TERMS',
         'EVAL_JUDGE_MODEL',
         'EVAL_JUDGE_PRICE_INPUT_USD_PER_MTOK',
         'EVAL_JUDGE_PRICE_OUTPUT_USD_PER_MTOK',
@@ -152,6 +153,33 @@ def test_a_short_term_stops_startup_naming_its_position_never_a_term(monkeypatch
     terms = [term.strip() for term in raw.split(';') if term.strip()]
     assert not any(term.lower() in message.lower() for term in terms)
     assert error.value.__cause__ is None and error.value.__context__ is None
+
+
+def test_terms_are_not_required_by_default(monkeypatch):
+    # CI's tests job and smoke deploy have no terms: they load with the requirement off
+    module = _load_settings(monkeypatch, **BASE)
+    assert module.REQUIRE_CONFIDENTIAL_TERMS is False
+    assert module.CONFIDENTIAL_TERMS == ()
+
+
+@pytest.mark.parametrize('raw', ['', '  ', ' ; ;'])
+def test_required_terms_refuse_an_empty_list(monkeypatch, raw):
+    with pytest.raises(ImproperlyConfigured, match='CONFIDENTIAL_TERMS is empty and REQUIRE_CONFIDENTIAL_TERMS is on'):
+        _load_settings(monkeypatch, **BASE, REQUIRE_CONFIDENTIAL_TERMS='true', CONFIDENTIAL_TERMS=raw)
+
+
+def test_required_terms_load_with_a_list(monkeypatch):
+    module = _load_settings(
+        monkeypatch, **BASE, REQUIRE_CONFIDENTIAL_TERMS='on', CONFIDENTIAL_TERMS='Zorvex Placeholder'
+    )
+    assert module.REQUIRE_CONFIDENTIAL_TERMS is True
+    assert module.CONFIDENTIAL_TERMS == ('Zorvex Placeholder',)
+
+
+def test_the_example_env_keeps_the_requirement_off():
+    example = (SETTINGS_FILE.parent.parent / '.env.example').read_text(encoding='utf-8').splitlines()
+    assert 'REQUIRE_CONFIDENTIAL_TERMS=false' in example
+    assert 'CONFIDENTIAL_TERMS=' in example
 
 
 @pytest.mark.parametrize('value', ['abc', '0', '-1', 'nan'])

@@ -146,12 +146,18 @@ The production values that differ from the example:
 | `VOYAGE_API_KEY`       | the production Voyage AI key: every deploy embeds `knowledge/` with it and fails without it ([deploy runbook](runbook-deploy.md#the-first-deploy-of-phase-2-the-knowledge-index)) |
 | `API_IMAGE`            | written by every deploy ([deploy runbook](runbook-deploy.md)); unset, Compose builds from the checkout |
 | `ADMIN_ENABLED`        | `True`, from phase 4: it stays on, reached only through the SSM tunnel ([runbook](runbook.md#the-admin-in-production)) |
+| `CONFIDENTIAL_TERMS`   | the client names Clio must never say, `;`-separated, from the password manager (the same list as the workflow's secret); never in the repository, a log or a report |
+| `REQUIRE_CONFIDENTIAL_TERMS` | `true`, from phase 5: the settings refuse to load with an empty `CONFIDENTIAL_TERMS`, and the deploy script refuses to deploy before it changes anything |
 
 `DATABASE_URL` and `REDIS_URL` are overridden by Compose and can stay as in the example. With `DJANGO_DEBUG=False`
 the Django admin is mounted only when `ADMIN_ENABLED=True`, which stays on from phase 4 so Nestor can review leads,
 and even then nginx refuses `/admin` and `/static` with a 404: the admin is reached only through an SSM tunnel to the
 api's loopback port, as the [runbook](runbook.md#the-admin-in-production) describes. Leave `ALLOWED_HOSTS` as `clio.nestorbracho.com` alone:
 `ADMIN_ENABLED` adds `localhost` and `127.0.0.1` after it.
+
+From phase 5 the output guardrail withholds any answer that names one of `CONFIDENTIAL_TERMS` (AD-46), so the list
+must be complete on the instance: a term missing here is a name Clio could say. After editing the list, recreate the
+api container as the [runbook](runbook.md#switching-clio-off) does for the kill switch, so it reads the new value.
 
 ## 7. Start, verify, restart
 

@@ -130,9 +130,10 @@ class DjangoConversationStore:
             trigger=None if turn.trigger is None else turn.trigger.id,
             # Only an answered turn shows the offer (AD-43)
             memory_offer=turn.memory_offer and record.reason == Reason.ANSWERED,
-            # Phase 5 (AD-8, AD-45): the deciding check and the dropped fields by name, never the text judged; null
-            # when the input guardrail never ran (kill switch, budget)
-            guard_check=turn.guard_check,
+            # Phase 5 (AD-8, AD-45, AD-46): the deciding check and the dropped fields by name, never the text judged;
+            # null when no guardrail decided (kill switch, budget). A withheld turn's check, `confidential_term`, is
+            # derived from its reason and never names the term
+            guard_check=record.guard_check,
             dropped_fields=list(turn.dropped_fields) if turn.guard_verdict is not None else None,
             guard_fell_open=turn.guard_fell_open,
             guard_version=turn.guard_version,
