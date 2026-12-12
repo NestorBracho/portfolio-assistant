@@ -346,7 +346,7 @@ development_status:
   17-4-a-leak-never-leaves: review  # output_guardrail after generate (withheld, check confidential_term derived from the reason); REQUIRE_CONFIDENTIAL_TERMS in settings and deploy.sh
   epic-17-retrospective: optional
 
-  epic-18: backlog
-  18-1-what-is-blocked-and-what-is-invented-can-be-seen: backlog
+  epic-18: in-progress
+  18-1-what-is-blocked-and-what-is-invented-can-be-seen: review  # grounded judged on the first attempt of facts/tools/contact (RecordingLookup), report FORMAT 8; guard_report (counts only, cap check, --patterns-only); baseline_report Guardrails section
   18-2-the-baseline-sets-the-guardrails-and-production-proves-the-phase: backlog
   epic-18-retrospective: optional

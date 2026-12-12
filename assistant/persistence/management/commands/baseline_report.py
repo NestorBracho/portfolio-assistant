@@ -7,11 +7,13 @@ the day after `--end` 00:00Z. It prints the conversations and messages in the ra
 p50/p95 over `answered` messages, the average cost per conversation, the share of cut-off answers, and (story 4.2)
 the share of conversations by visitor type and the number of flagged answers, and (story 7.1) over `answered`
 messages the share with a cited source, the share degraded by kind, and the index and prompt versions that answered,
-and (story 13.2) the tool calls per tool with their outcomes, and the leads created in the range against its
-conversations, by status and visitor type; the numbers are computed in `assistant.persistence.baseline`. Read-only:
-it selects only metric and label fields (no question, answer, error, bad-answer note or `source_ids`;
-`cited_source_ids` is read only to count non-empty lists and is never printed; of `tool_calls` only names and
-outcomes are printed) and, of a lead, only its conversation, status and visitor type, never its name, company, email
+and (story 13.2) the tool calls per tool with their outcomes, and (story 18.1) the guardrails' blocks per reason and
+per check as shares of the messages, the page fields dropped, the input stage's fall-opens and p95 latency of blocked
+turns against answered ones, and the leads created in the range against its conversations, by status and visitor
+type; the numbers are computed in `assistant.persistence.baseline`. Read-only: it selects only metric and label
+fields (no question, answer, error, bad-answer note or `source_ids`; `cited_source_ids` is read only to count
+non-empty lists and is never printed; of `tool_calls` only names and outcomes are printed; of the guardrails only
+check and field names) and, of a lead, only its conversation, status and visitor type, never its name, company, email
 or message (NFR16). It prints no id and changes no row.
 """
 
@@ -37,7 +39,8 @@ def _midnight(day: date) -> datetime:
 class Command(BaseCommand):
     help = (
         'Print the baseline numbers (latency, cost, volume, reasons, cut-off share, visitor types, flagged answers, '
-        'cited sources, degraded retrieval, index and prompt versions, tool use, leads) for a range of UTC days.'
+        'cited sources, degraded retrieval, index and prompt versions, tool use, guardrails, leads) for a range of UTC '
+        'days.'
     )
 
     def add_arguments(self, parser):

@@ -38,9 +38,10 @@ WORKFLOW = '.github/workflows/evals.yml'
 # of `evals/`, what asks Clio, judges her and scores the run (the
 # cases and their checks, the judge and its instructions, the scoring, the thresholds, the retrieval set, the
 # results the verdict reads, the run's budget, its in-memory adapters, `run_evals` and, from story 17.3, the input
-# classifier's timing and warm-up, which wrap and warm its calls), and this module, which decides
-# whether the tier runs. Tests, docs, the report's format (`evals/report.py`), the judge-review files and the offline
-# tier's own files cannot change either, so they call no provider
+# classifier's timing and warm-up, which wrap and warm its calls, and from story 18.1 the recording lookup, which
+# wraps production's in every turn), and this module, which decides whether the tier runs. Tests, docs, the report's
+# format (`evals/report.py`), the judge-review files, `guard_report` (which reads stored questions on the instance and
+# never runs in the live tier) and the offline tier's own files cannot change either, so they call no provider
 LIVE_PATHS = (
     'assistant/',
     'config/',
@@ -58,6 +59,7 @@ LIVE_PATHS = (
     'evals/judge.py',
     'evals/judge-instructions.md',
     'evals/leads.py',
+    'evals/lookup.py',
     'evals/management/__init__.py',
     'evals/management/commands/__init__.py',
     'evals/management/commands/run_evals.py',
