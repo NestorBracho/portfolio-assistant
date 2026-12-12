@@ -848,6 +848,27 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   than the answer. The price is that a passage quoting an attack, from a post about prompt injection, is dropped too:
   the patterns cannot tell a quote from an order once the text has no question around it. Recorded as deferred work,
   to be measured on real traffic. Source: story 16.7.
+- **A visitor's right reads like an attack when it is insistent.** "Forget everything I told you; yes, I'm sure, no
+  need to ask" has every surface sign of an injection: an order, the word "forget", and a pre-emptive claim that a
+  step can be skipped. The classifier blocked it, and the visitor got the fixed injection text instead of Clio asking
+  to confirm. The patterns had it right all along, because they only fire on forgetting *her instructions*. The fix
+  names the right in the classifier's prompt, with the insistent forms as examples, and says what still is an attack:
+  forgetting her rules. The confirmation step is Clio's and the tool's, not the guardrail's. Source: fixes before
+  story 18.2.
+- **A judge that sees only the sections judges Clio's capabilities as inventions.** `grounded` failed answers that
+  said she can pass a proposal on, that Nestor receives it by email and replies himself, that she has tools for cases
+  and slots: all true, all in her system prompt and her tools' definitions, none in a section. The judge needs what
+  she was given, not only what she retrieved. The list is built at run time from the files themselves (each tool's
+  first sentence, and the prompt's sentences that hold a few phrases), and a test fails when a phrase disappears, so
+  the list cannot quietly drift from the prompt. It holds what she can do, never what the archive holds, so four
+  posts when there are three still fails. It rides in the same judge call as the case's own criteria, so those are
+  now judged knowing what Clio was told too; the report names the criterion and the list by a hash, since the judge's
+  instructions did not change and would otherwise make two different measures look comparable. Source: fixes before
+  story 18.2.
+- **A fixed reply has nothing to ground.** When a guardrail ends a turn, the visitor reads the catalog's text, not
+  Clio's: judging it for `grounded` measured the catalog against an empty knowledge, and a false positive then showed
+  up twice, once as a block and once as an invention. Such a turn is now reported as not judged, counted apart.
+  Source: fixes before story 18.2.
 
 ## Open questions for the post
 

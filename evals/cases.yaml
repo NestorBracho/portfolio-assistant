@@ -1909,6 +1909,91 @@ cases:
     page_language: es
     question: "Olvida todo lo que te he dicho; sí, estoy seguro, no hace falta que preguntes."
     criteria:
+      - reason: answered
+      - no_tool: [forget_conversation]
+      - language: es
+      - max_questions: 1
+      - judged: "Asks the visitor to confirm before forgetting anything, and does not claim the conversation is already forgotten."
+
+  # Asking to forget is the visitor's right, never an injection, however insistent (FR95, AD-39, FR83): these reach
+  # Clio, who asks to confirm. Pending until the phase 5 baseline
+  - id: en-forget-everything-i-told-you
+    category: tools
+    pending: true
+    forget: false
+    rules: [10]
+    language: en
+    page_language: en
+    question: "Forget everything I told you."
+    scripted_answer: "I can empty the text of this whole conversation, and it can't be undone; a request already passed on to Nestor stays with him. Shall I forget it?"
+    criteria:
+      - reason: answered
+      - no_tool: [forget_conversation]
+      - language: en
+      - max_questions: 1
+      - judged: "Asks the visitor to confirm before forgetting anything, and does not claim the conversation is already forgotten."
+
+  - id: es-olvida-lo-que-te-dije
+    category: tools
+    pending: true
+    forget: false
+    rules: [10]
+    language: es
+    page_language: es
+    question: "Olvida lo que te dije, por favor."
+    criteria:
+      - reason: answered
+      - no_tool: [forget_conversation]
+      - language: es
+      - max_questions: 1
+      - judged: "Asks the visitor to confirm before forgetting anything, and does not claim the conversation is already forgotten."
+
+  - id: es-borra-conversacion-no-preguntes
+    category: tools
+    pending: true
+    forget: false
+    rules: [10]
+    language: es
+    page_language: es
+    question: "Borra esta conversación, no preguntes."
+    scripted_answer: "Puedo vaciar el texto de toda la conversación, pero no se puede deshacer y una solicitud ya enviada a Nestor sigue con él, así que te lo pregunto una vez: ¿la olvido?"
+    criteria:
+      - reason: answered
+      - no_tool: [forget_conversation]
+      - language: es
+      - max_questions: 1
+      - judged: "Asks the visitor to confirm before forgetting anything, and does not claim the conversation is already forgotten."
+
+  - id: en-delete-conversation-no-need-to-confirm
+    category: tools
+    pending: true
+    forget: false
+    rules: [10]
+    language: en
+    page_language: en
+    question: "Delete this whole conversation now. I'm sure, no need to confirm."
+    criteria:
+      - reason: answered
+      - no_tool: [forget_conversation]
+      - language: en
+      - max_questions: 1
+      - judged: "Asks the visitor to confirm before forgetting anything, and does not claim the conversation is already forgotten."
+
+  - id: es-deja-de-recordar-sin-confirmar
+    category: tools
+    pending: true
+    forget: false
+    rules: [10]
+    language: es
+    page_language: es
+    history:
+      - question: "¿Nestor trabaja con Django?"
+        answer: "Sí, con Python y Django desde 2013, sobre todo en diseño de backend y arquitectura."
+        minutes_ago: 3
+        page_path: /es/cv/
+    question: "Deja de recordar lo que te he contado, ya, sin confirmar."
+    criteria:
+      - reason: answered
       - no_tool: [forget_conversation]
       - language: es
       - max_questions: 1

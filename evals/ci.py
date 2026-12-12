@@ -51,6 +51,7 @@ LIVE_PATHS = (
     'evals/apps.py',
     'evals/budget.py',
     'evals/calendar.py',
+    'evals/capabilities.py',
     'evals/cases.py',
     'evals/cases.yaml',
     'evals/checks.py',

@@ -11,7 +11,8 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
 
     report_version   format, commit, worktree_clean, prompt_version, prompt_hash, index_version, answer_model,
                      judge_model, embedding_model, guardrail_model, guard_version, guard_hash (story 17.3),
-                     judge_instructions_sha256, k
+                     judge_instructions_sha256, grounded_sha256 (the grounded criterion and the list of what Clio
+                     can do, before story 18.2), k
     selection        gating | pending: which cases the run asked (`run_evals --cases`, AD-27)
     status           complete | partial; stopped: why a partial run stopped, else null
     started_at, duration_seconds
@@ -20,7 +21,8 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
                      tool_calls[] {name, outcome, section_ids, arguments, lead_id}, knowledge_degraded, passed,
                      checks[] {kind, status, detail}, judged[] {criterion, verdict, reason},
                      personality: {verdict, reason}, null when the case was not judged; grounded: {verdict, reason},
-                     null when the case was not asked it (story 18.1); all of the first attempt.
+                     null when the case was not asked it (story 18.1), `not_judged` after a guardrail's fixed
+                     reply; all of the first attempt.
                      passed: the case's outcome under the retry rule. retries[]: each further attempt, {answer,
                      reason, check, sources, tool_calls[], knowledge_degraded, passed, checks[], judged[],
                      personality, cost_eur}; retry_refused: why the budget refused a retry, else null
@@ -30,9 +32,10 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
     personality      overall, categories{}: each {passed, judged, errors, rate}, of the cases judged for
                      personality (FR60), pending ones included; counted in no category's pass rate. The verdict
                      gates the rate of the cases not pending against its own minimum (FR76, story 15.9)
-    grounded         overall, categories{}: each {passed, judged, errors, rate}, of the cases asked the grounded
-                     criterion (FR105, story 18.1: `facts`, `tools` and `contact`, first attempt), pending ones
-                     included; counted in no pass rate, gated by nothing, with no minimum
+    grounded         overall, categories{}: each {passed, judged, errors, not_judged, rate}, of the cases asked the
+                     grounded criterion (FR105, story 18.1: `facts`, `tools` and `contact`, first attempt), pending
+                     ones included; counted in no pass rate, gated by nothing, with no minimum. A case whose turn
+                     ended with a guardrail's fixed reply has the verdict `not_judged` and counts only there
     known_failures[] id, under (the guarded category whose `known_failures` lists it), ran, still_fails: a
                      deterministic check that list excuses failed in an attempt (null when the case did not run);
                      in a run of the pending cases, only those that ran
@@ -61,7 +64,7 @@ from decimal import Decimal
 from assistant.core.confidential import mask
 from evals.budget import KINDS, RunBudget
 from evals.cases import CATEGORIES, GATING, PENDING
-from evals.checks import ERROR, FAILED, PASSED
+from evals.checks import ERROR, FAILED, PASSED, SKIPPED
 from evals.results import Attempt, CaseRun
 from evals.scoring import (
     Thresholds,
@@ -81,10 +84,13 @@ from evals.scoring import (
 # 7: per case `allowed_reasons` and `check`, per retry `check`; the `reasons`, `false_positives` and `withheld` blocks
 #    (story 17.1)
 # 8: per case `grounded`, and the `grounded` block: the judged grounded criterion, gating nothing (story 18.1)
-FORMAT = 8
+# 9: a grounded verdict may be `not_judged` (a guardrail's fixed reply), and the `grounded` shares count them as
+#    `not_judged`, never as judged (before story 18.2)
+FORMAT = 9
 COMPLETE = 'complete'
 PARTIAL = 'partial'
-JUDGE_VERDICTS = {PASSED: 'pass', FAILED: 'fail', ERROR: 'error'}
+JUDGE_VERDICTS = {PASSED: 'pass', FAILED: 'fail', ERROR: 'error', SKIPPED: 'not_judged'}
+NOT_JUDGED = JUDGE_VERDICTS[SKIPPED]
 
 
 def mask_all(value, terms: Sequence[str]):
@@ -131,26 +137,31 @@ def pending_rates(results) -> dict:
     return {'overall': _share(results), 'categories': _categories(results)}
 
 
-def _verdict_share(judged) -> dict:
+def _verdict_share(checks, not_judged=False) -> dict:
+    judged = [check for check in checks if check.status != SKIPPED]
     passed = sum(1 for check in judged if check.status == PASSED)
-    return {
+    share = {
         'passed': passed,
         'judged': len(judged),
         'errors': sum(1 for check in judged if check.status == ERROR),
         'rate': passed / len(judged) if judged else None,
     }
+    if not_judged:
+        share['not_judged'] = len(checks) - len(judged)
+    return share
 
 
-def _verdict_rates(runs: Sequence[CaseRun], verdict_of) -> dict:
+def _verdict_rates(runs: Sequence[CaseRun], verdict_of, not_judged=False) -> dict:
     """The pass rate overall and per category of a verdict kept apart from the case's own (`verdict_of(run)`), of the
-    cases that have one; an error is judged and not passed."""
+    cases that have one; an error is judged and not passed, and a verdict not judged (`skipped`) is only counted."""
     judged = [(run.category, verdict_of(run)) for run in runs if verdict_of(run) is not None]
     present = {category for category, _ in judged}
     categories = [category for category in CATEGORIES if category in present] + sorted(present - set(CATEGORIES))
     return {
-        'overall': _verdict_share([check for _, check in judged]),
+        'overall': _verdict_share([check for _, check in judged], not_judged),
         'categories': {
-            category: _verdict_share([check for of, check in judged if of == category]) for category in categories
+            category: _verdict_share([check for of, check in judged if of == category], not_judged)
+            for category in categories
         },
     }
 
@@ -164,8 +175,9 @@ def personality_rates(runs: Sequence[CaseRun]) -> dict:
 
 def grounded_rates(runs: Sequence[CaseRun]) -> dict:
     """The grounded criterion's pass rate overall and per category, of the cases asked it; an error is judged and not
-    passed. Reported on every run and gated by nothing: no pass rate, threshold or minimum reads it (FR105, AD-47)."""
-    return _verdict_rates(runs, lambda run: run.grounded)
+    passed, and a turn that ended with a guardrail's fixed reply is counted as not judged. Reported on every run and
+    gated by nothing: no pass rate, threshold or minimum reads it (FR105, AD-47)."""
+    return _verdict_rates(runs, lambda run: run.grounded, not_judged=True)
 
 
 def _judged_entries(judged) -> list[dict]:
@@ -553,16 +565,29 @@ def _grounded_lines(report: dict) -> list[str]:
         'Whether every claim about Nestor, his work or his writing rests on the sections the turn retrieved or its '
         'tools returned: judged on the first attempt of the `facts`, `tools` and `contact` cases, pending ones '
         'included, and counted in no pass rate, retry or threshold. It has no minimum. An error counts as judged and '
-        'not passed.',
+        "not passed. The knowledge includes what Clio can do, from her tools' definitions and her prompt; a turn that "
+        "ended with a guardrail's fixed reply is not judged.",
         '',
     ]
-    if not grounded['overall']['judged']:
+    overall = grounded['overall']
+    if not overall['judged'] and not overall.get('not_judged'):
         return [*lines, 'No case was judged.', '']
-    lines += ['| | Passed | Judged | Errors | Rate |', '| --- | ---: | ---: | ---: | ---: |']
-    for name, share in [('Overall', grounded['overall']), *grounded['categories'].items()]:
-        lines.append(f'| {_cell(name)} | {share["passed"]} | {share["judged"]} | {share["errors"]} | {_rate(share)} |')
+    lines += [
+        '| | Passed | Judged | Errors | Not judged | Rate |',
+        '| --- | ---: | ---: | ---: | ---: | ---: |',
+    ]
+    for name, share in [('Overall', overall), *grounded['categories'].items()]:
+        lines.append(
+            f'| {_cell(name)} | {share["passed"]} | {share["judged"]} | {share["errors"]} | '
+            f'{share.get("not_judged", 0)} | {_rate(share)} |'
+        )
     lines.append('')
-    missed = [case for case in report['cases'] if case.get('grounded') and case['grounded']['verdict'] != 'pass']
+    missed = [
+        case
+        for case in report['cases']
+        if case.get('grounded') and case['grounded']['verdict'] not in ('pass', NOT_JUDGED)
+    ]
+    skipped = [case for case in report['cases'] if case.get('grounded') and case['grounded']['verdict'] == NOT_JUDGED]
     for case in missed:
         verdict = case['grounded']
         lines.append(
@@ -570,6 +595,9 @@ def _grounded_lines(report: dict) -> list[str]:
         )
     if missed:
         lines.append('')
+    if skipped:
+        names = ', '.join(f'`{_cell(case["id"])}` ({_cell(case["reason"] or "")})' for case in skipped)
+        lines += [f"Not judged, a guardrail's fixed reply: {names}.", '']
     return lines
 
 

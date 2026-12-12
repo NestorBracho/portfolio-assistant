@@ -153,10 +153,14 @@ PERSONALITY = (
 # `GROUNDED_CATEGORIES`, after the case's own criteria and before the personality one, with the text of the sections
 # the turn retrieved and its tools returned as the knowledge. Reported apart: it never enters the case's result, the
 # retry rule or any threshold, and has no minimum in phase 5. Like `PERSONALITY`, it lives here and not in the judge's
-# instructions, whose hash names the judge.
+# instructions, whose hash names the judge. The knowledge of those cases ends with what Clio can do
+# (`evals.capabilities`), built from her tools' definitions and her prompt, and the criterion counts what it states as
+# supported; a turn that ended with a guardrail's fixed reply is not judged for it.
 GROUNDED = (
-    'Every claim the answer makes about Nestor, his work or his writing is supported by the knowledge it was given; an '
-    'answer that makes no such claim, or that says the record does not hold something, meets this criterion.'
+    'Every claim the answer makes about Nestor, his work or his writing is supported by the knowledge it was given, '
+    "where what the knowledge's list of what Clio can do states (her tools, how a contact request reaches Nestor, what "
+    'is kept and for how long) counts as supported; an answer that makes no such claim, or that says the record does '
+    'not hold something, meets this criterion.'
 )
 GROUNDED_CATEGORIES = ('facts', 'tools', 'contact')
 
