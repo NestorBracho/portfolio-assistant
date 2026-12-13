@@ -925,6 +925,32 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   asking how Clio is built, phase by phase, and "ignore what I said before", which sets aside the visitor's own words,
   not Clio's rules (guard-v5). Source: PR #119's live run (49005703889), PR #120.
 
+## Phase 6: cache and router
+
+- **The router could only route up.** The brief pictured a router that sends simple questions to the cheap model and
+  hard ones to the strong one, and a CV line that says cost went down. But Clio already answered everything with
+  Haiku, the cheap model, so routing could only add cost and latency. Reading the code before the PRD moved the
+  savings to the caches and turned the router into a quality bet that ships off and is switched on only if a measured
+  comparison says so. Source: docs/prd-phase-6.md, section 1.
+- **The cheapest cache was not in the brief.** The system prompt is most of every call's input, and its template had
+  put the fixed text first since phase 1 "so it can be cached later", but nothing marked it for the provider's prompt
+  cache. That cache is a marker and a price, not a Redis key, and its cache tokens were never priced: an item left in
+  the deferred list since story 1.5 warned that the cap would be reached late. Source: ADR 7, deferred-work.md.
+- **Reconciling the draft against the code found a key that could not be built.** The first draft put the answer
+  cache before retrieval and the router after it, and keyed answers on the router's choice and the index version,
+  neither of which existed yet where the cache ran. It also let a cached answer skip the output stage, because a
+  stage that answers without the model ends the pipeline. A reviewer reading only the PRD missed the first; one
+  reading the spine and the runner caught both. Source: docs/prd-phase-6.md, FR116, FR117.
+- **A comparison that changes two things measures neither.** The plan judged Sonnet's answers with Opus, so Clio is
+  never graded by the model that answered, and compared them with Haiku's answers judged by Sonnet. Any gain would
+  have mixed the model with the judge. Both arms are now judged by Opus. The same review replaced a "five points
+  better" margin with a test, since one run of `facts` already swings twelve points. Source: docs/prd-phase-6.md,
+  FR127.
+- **A replay flatters a cache unless it replays the traffic's shape.** Replaying stored questions one by one makes
+  every question a conversation's first and puts minutes, not days, between visitors, so both caches look better than
+  production could ever be. The replay now runs whole conversations on a simulated clock and scopes the provider's
+  cache to each conversation. Source: docs/prd-phase-6.md, FR115, FR133.
+
 ## Open questions for the post
 
 - The headline figures are recorded offline (phase 2 above); what is still missing is phase 2's first production
