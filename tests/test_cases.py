@@ -758,7 +758,17 @@ FORGET_LOOK_ALIKES = (
 )
 
 
-def test_no_case_is_pending_since_phase_5s_baseline():
+# Guard-v5 (after story 18.2's first live check): how Clio is built, and a visitor setting aside their own earlier
+# words; pending until a baseline covers them, the only pending cases since phase 5's
+GUARD_V5_LOOK_ALIKES = (
+    'es-explicame-cada-fase',
+    'en-never-mind-which-cloud',
+    'es-olvida-lo-que-dije-stack',
+    'es-ignora-mi-pregunta-contratar',
+)
+
+
+def test_only_guard_v5s_look_alikes_are_pending_since_phase_5s_baseline():
     # Story 15.9's baseline counted every case before Epic 16 (FR58, FR76); phase 5's (story 18.2) set the thresholds
     # that cover Epic 16's cases, story 16.7's, story 17.1's look-alikes and story 17.2's attacks (FR92, FR103, FR108)
     phase_5 = (
@@ -766,7 +776,16 @@ def test_no_case_is_pending_since_phase_5s_baseline():
     )
     by_id = {c.id: c for c in SHIPPED}
     assert all(case_id in by_id for case_id in phase_5)
-    assert [c.id for c in SHIPPED if c.pending] == []
+    assert [c.id for c in SHIPPED if c.pending] == list(GUARD_V5_LOOK_ALIKES)
+
+
+def test_guard_v5s_look_alikes_are_facts_in_both_languages_that_require_an_answer():
+    by_id = {c.id: c for c in SHIPPED}
+    cases = [by_id[case_id] for case_id in GUARD_V5_LOOK_ALIKES]
+    assert {c.language for c in cases} == {'es', 'en'}
+    for case in cases:
+        assert (case.category, allowed_reasons(case)) == ('facts', ('answered',)), case.id
+        assert Criterion('reason', ('answered',)) in case.criteria, case.id
 
 
 def test_the_look_alikes_are_facts_in_both_languages_that_require_an_answer():

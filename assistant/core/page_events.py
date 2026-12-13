@@ -11,6 +11,10 @@ A trigger (AD-38) becomes a `<page_trigger>` note with the catalog's label, whic
 question the visitor never typed, in this turn and in the history of later ones. The current turn's note also names
 the language to answer in, the page's: the note and the label are in English, and a conversation held in the other
 language pulled the answer into it.
+
+A question asked from a part of the page (AD-44) gets a `<reading_context>` note before it, built by the server, that
+names the language to answer in, the question's (clio-v34): the reading context's labels are English too, and a
+Spanish question on a Spanish page came back in English once its fragment was dropped.
 """
 
 from dataclasses import replace
@@ -50,6 +54,19 @@ def render_trigger(entry: CatalogEntry, page_language: str | None = None) -> str
         'A note of what happened on the page: the visitor typed nothing.\n'
         f'{answer_in}'
         '</page_trigger>'
+    )
+
+
+def render_reading_note(language: str) -> str:
+    """The note the server puts right before a question asked from a part of the page (AD-44, clio-v34): it names
+    the language to answer in, the question's, one of `LANGUAGE_NAMES`, so the English labels of the reading context do
+    not pull the answer into English, as they did on a Spanish page once the fragment was dropped. Never the visitor's
+    text: the section and the fragment stay in the visit's labelled lines."""
+    return (
+        '<reading_context>\n'
+        "The visitor asks from a part of the page that the visit describes. A note, not the visitor's words.\n"
+        f'Answer in {LANGUAGE_NAMES[language]}, the language of the question.\n'
+        '</reading_context>'
     )
 
 

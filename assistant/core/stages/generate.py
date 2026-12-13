@@ -35,7 +35,13 @@ from assistant.core import citations
 from assistant.core.markup import escape
 from assistant.core.memory import with_visit_labels
 from assistant.core.messages import message_for
-from assistant.core.page_events import render_trigger, with_page_events
+from assistant.core.page_events import (
+    LANGUAGE_NAMES,
+    NOTE_SEPARATOR,
+    render_reading_note,
+    render_trigger,
+    with_page_events,
+)
 from assistant.core.ports import Clock, LanguageModel, Section, ToolDefinition, ToolStep, Usage
 from assistant.core.pricing import Prices, UnknownModelError, ceiling_cost_eur, cost_eur
 from assistant.core.tools import FORGET_CONVERSATION, NAVIGATE_TO, Tool, ToolContext, execute
@@ -155,6 +161,12 @@ class Generate:
         system_prompt = self.render(turn)
         # A trigger turn has no question: the model reads the trigger's labelled note in its place (AD-38)
         asked = turn.question if turn.trigger is None else render_trigger(turn.trigger, turn.page_language)
+        # A question asked from a part of the page, its fields dropped or not, opens with the server's note naming the
+        # language to answer in: the question's as the input guardrail told it, else the page's (AD-44, clio-v34). The
+        # note sits right before the question, after any stored events' notes
+        language = turn.question_language or turn.page_language
+        if turn.trigger is None and turn.reading_context() and language in LANGUAGE_NAMES:
+            asked = f'{render_reading_note(language)}{NOTE_SEPARATOR}{asked}'
         # Stored page events reach the model as labelled notes beside the history, never as questions (AD-37)
         # Recalled exchanges reach the model as labelled, escaped data (AD-39), then the events' notes among them
         history, question = with_page_events(with_visit_labels(turn.history), asked, turn.history_events)

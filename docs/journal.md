@@ -916,6 +916,14 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   about 1 EUR a run (results-clio-character.md), and it runs only on a pull request marked ready. Sessions opened
   their pull requests as drafts while they iterated on the free offline tier and marked them ready when done, so a
   story paid for its live runs only once its code had settled. Source: .github/workflows/evals.yml.
+- **A tight threshold turns rare noise into a red gate, so the fix goes to the cause.** Story 18.2 set each maximum
+  at the worst of three runs, and its own first live check failed on two things those runs had not shown: a Spanish
+  question asked from a Spanish page answered in English once its fragment was dropped, and two false positives over a
+  maximum of one. Loosening the thresholds would have hidden both. The language drift was clio-v32's lesson again: the
+  reading context reaches the model through English labels, so the server now opens such a question with a note naming
+  the language to answer in (clio-v34). The false positives were two readings the classifier's prompt never named:
+  asking how Clio is built, phase by phase, and "ignore what I said before", which sets aside the visitor's own words,
+  not Clio's rules (guard-v5). Source: PR #119's live run, the fix's pull request.
 
 ## Open questions for the post
 
