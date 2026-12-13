@@ -76,7 +76,7 @@ Thresholds stay as story 18.2 set them. No deploy.
 - medium, patched: a forged `<reading_context>` note had no test; a fake-markup hit added.
 - low, patched: guard-v5 described how Clio answers ("as much detail as the visitor wants"); reworded to leave that
   to her own rules.
-- low, patched: the journal entry's source named no PR; it names this one.
+- low, patched: the journal entry's source named no PR; it names #119's run and #120.
 - false: "the English phase case has no eval": `en-explain-every-phase` is a gating case, the one that failed.
 - rejected: the thresholds predate clio-v34 and guard-v5; the brief keeps story 18.2's thresholds, and the PR's live
   run is the check against them. The pending cases wait for Nestor's call on a pending run or a later baseline.

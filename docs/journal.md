@@ -923,7 +923,7 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   reading context reaches the model through English labels, so the server now opens such a question with a note naming
   the language to answer in (clio-v34). The false positives were two readings the classifier's prompt never named:
   asking how Clio is built, phase by phase, and "ignore what I said before", which sets aside the visitor's own words,
-  not Clio's rules (guard-v5). Source: PR #119's live run, the fix's pull request.
+  not Clio's rules (guard-v5). Source: PR #119's live run (49005703889), PR #120.
 
 ## Open questions for the post
 
