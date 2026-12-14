@@ -924,6 +924,12 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   the language to answer in (clio-v34). The false positives were two readings the classifier's prompt never named:
   asking how Clio is built, phase by phase, and "ignore what I said before", which sets aside the visitor's own words,
   not Clio's rules (guard-v5). Source: PR #119's live run (49005703889), PR #120.
+- **A green check can be a check that never ran.** PR #120 changed the prompt and the classifier, was marked ready
+  for review and got one more push in the same second. GitHub fired two events; the concurrency group cancelled the
+  ready one and kept the push's, whose payload still said `draft: true`, so the live tier called no provider, passed
+  in 25 seconds, and the pull request merged on a green `live-evals`. A manual run on `main` afterwards passed (121
+  of 135, no false positive), so nothing broke, but by luck. The gate now asks GitHub whether the pull request is a
+  draft when the run starts, not what the event said when it fired. Source: the fix after PR #120.
 
 ## Phase 6: cache and router
 
