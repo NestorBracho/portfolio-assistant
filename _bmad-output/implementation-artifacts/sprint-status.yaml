@@ -351,3 +351,12 @@ development_status:
   18-1-what-is-blocked-and-what-is-invented-can-be-seen: done  # PR #115, deployed 12-12-2026; fixes in PR #117 (guard-v4: a forget request is not injection; the grounded judge gets Clio's capability list; fixed replies not judged for grounded; report FORMAT 9), deployed 12-12-2026 at a0b5440; grounded judged on the first attempt of facts/tools/contact (RecordingLookup), report FORMAT 8; guard_report (counts only, cap check, --patterns-only); baseline_report Guardrails section
   18-2-the-baseline-sets-the-guardrails-and-production-proves-the-phase: review  # three baselines of a0b5440 (runs 49002875109/49002883313, 49002891820/49002899654, 49002907897/49002915854, 6.02 EUR): prompt-injection 81/81, confidential-data 30/30, false positives 1/1/1; thresholds re-derived with floors and false_positives.max 1 (derive_thresholds.py, results-phase-5-runs.yaml); no case pending; known failures cleared; live budget 3.0 EUR; docs/results-phase-5.md; clio.md phase 5 as built. Open: Nestor's production withheld test
   epic-18-retrospective: optional
+
+  # Phase 6: cache and router (docs/prd-phase-6.md, docs/architecture-spine.md AD-49 to AD-55, ADR 12,
+  # docs/epics-phase-6.md). Order: 19.1 -> (19.2 and 19.3 side by side) -> Epic 20 -> Epic 21 -> Epic 22 -> Epic 23.
+  # Each of 19.1, 19.2 and 19.3 is gated on its own pull request (FR132 step 2).
+  epic-19: in-progress
+  19-1-cache-tokens-are-priced-and-each-message-says-what-each-part-cost: review  # Usage cache tokens, cache rates per model (Haiku 0.125/0.01, Sonnet 2.50/0.10, Opus 5.5 5/0.20, checked 2026-12-14), ceiling over the whole Usage; message cache tokens and cost by component (migration 0015); spend_eur and baseline_report count unpriced rows at the ceiling; guard-v6 (hash only, no verdict change)
+  19-2-the-prompts-reach-the-provider-as-a-fixed-block-marked-for-its-cache: backlog
+  19-3-the-classifier-labels-each-question-simple-or-complex: backlog
+  epic-19-retrospective: optional

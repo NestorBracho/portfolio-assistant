@@ -20,7 +20,10 @@ from tests.fakes import FakeClock, FakeConversationStore, FakeKnowledgeLookup, F
 PROMPT = SystemPrompt(version='clio-v9', hash='b' * 64, template='Log:\n${log}\n')
 MODEL = 'claude-haiku-5-5'
 PRICES = Prices(
-    per_model={MODEL: ModelPrice(Decimal(1), Decimal(5)), 'voyage-4': ModelPrice(Decimal('0.06'), Decimal(0))},
+    per_model={
+        MODEL: ModelPrice(Decimal(1), Decimal(5), Decimal('1.25'), Decimal('0.1')),
+        'voyage-4': ModelPrice(Decimal('0.06'), Decimal(0)),
+    },
     usd_to_eur=Decimal(1),
 )
 DEFINITIONS = (ToolDefinition('get_case_study', 'C.', {}), ToolDefinition('get_stack', 'S.', {}))
@@ -305,6 +308,40 @@ def test_an_unpriced_model_counts_at_the_ceiling_price():
 
     # 1M input tokens at the ceiling input price (1 USD) reach a cap of 1 EUR
     outcome = _stage(model, cap_eur=Decimal('1'))(_turn())
+
+    assert outcome.reason is Reason.BUDGET_REACHED
+
+
+def test_a_call_whose_only_cost_is_cache_tokens_reaches_the_cap_before_the_next_call():
+    # Story 19.1 (FR114, AD-7): 1M cache-read tokens at 0.1 USD fill the 0.1 EUR left under the cap
+    cached = Usage(MODEL, 0, 0, 'tool_use', cache_read_tokens=1_000_000)
+    model = FakeLanguageModel(script=[Completion('', cached, (CASE_CALL,)), answers('Never sent.')])
+
+    outcome = _stage(model, cap_eur=Decimal('1'))(_turn(month_spend_eur=Decimal('0.9')))
+
+    assert outcome.reason is Reason.BUDGET_REACHED
+    assert len(model.calls) == 1
+    assert cost_eur(cached, PRICES) == Decimal('0.1')
+
+
+def test_the_guards_cache_tokens_alone_reach_the_cap_before_the_first_call():
+    guard = Usage(MODEL, 0, 0, 'end_turn', cache_write_tokens=1_000_000)
+    model = FakeLanguageModel()
+
+    turn = replace(_turn(month_spend_eur=Decimal('3.75')), guard_usages=(guard,))
+    outcome = _stage(model, cap_eur=Decimal('5'))(turn)
+
+    assert outcome.reason is Reason.BUDGET_REACHED
+    assert model.calls == []
+
+
+def test_cache_tokens_of_a_model_without_a_cache_rate_count_at_the_ceiling():
+    # `voyage-4` is priced but has no cache rate: the whole call counts at the ceiling, its cache reads at 1 USD (the
+    # highest input rate, above the configured 0.1)
+    cached = Usage('voyage-4', 0, 0, 'tool_use', cache_read_tokens=1_000_000)
+    model = FakeLanguageModel(script=[Completion('', cached, (CASE_CALL,)), answers('Never sent.')])
+
+    outcome = _stage(model, cap_eur=Decimal('1'))(_turn(month_spend_eur=Decimal('0.9')))
 
     assert outcome.reason is Reason.BUDGET_REACHED
 

@@ -12,8 +12,8 @@ from uuid import UUID
 from django.db import transaction
 from django.db.models import Case, Q, Sum, TextField, Value, When
 
-from assistant.core.ports import Exchange, PageEvent, TurnRecord
-from assistant.core.pricing import UnknownModelError, ceiling_cost_eur, cost_eur
+from assistant.core.ports import Exchange, PageEvent, TurnRecord, Usage
+from assistant.core.pricing import UnknownModelError, ceiling_cost_eur, cost_eur, priced_eur
 from assistant.core.turn import Reason
 from assistant.persistence.models import Conversation, Message
 from assistant.persistence.models import PageEvent as PageEventRow
@@ -94,6 +94,25 @@ class DjangoConversationStore:
         question, answer = turn.question, record.answer
         if turn.forgotten:
             question, answer = '', None if answer is None else ''
+        # Fixed now, never recomputed: a later price change does not rewrite past spend (AD-15). Each component is null
+        # when the turn made no such call. An answering component whose price is unknown is null too (its tokens are on
+        # the row, and the spend counts them at the ceiling); a classifier or embedding one is stored at the ceiling,
+        # since its tokens are not. The total is null whenever any price was unknown (`cost_unknown`)
+        answering, answering_known = self._component_eur(usages)
+        embedding, embedding_known = self._component_eur(knowledge_usages)
+        classifier, classifier_known = self._component_eur(turn.guard_usages)
+        components = {
+            'cost_answering_eur': answering if answering_known else None,
+            'cost_embedding_eur': embedding,
+            'cost_classifier_eur': classifier,
+        }
+        all_usages = (*usages, *knowledge_usages, *turn.guard_usages)
+        cost = None
+        if all_usages:
+            if answering_known and embedding_known and classifier_known:
+                cost = sum((value for value in components.values() if value is not None), Decimal(0))
+            else:
+                self._warn_cost_unknown(turn.conversation_id, all_usages)
         Message.objects.create(
             id=turn.message_id,
             conversation_id=turn.conversation_id,
@@ -108,11 +127,15 @@ class DjangoConversationStore:
             model_id=usages[-1].model_id if usages else None,
             input_tokens=sum(usage.input_tokens for usage in usages) if usages else None,
             output_tokens=sum(usage.output_tokens for usage in usages) if usages else None,
+            # Phase 6 (FR114, AD-8): the answering model's cache tokens, apart from its uncached input
+            cache_write_tokens=sum(usage.cache_write_tokens for usage in usages) if usages else None,
+            cache_read_tokens=sum(usage.cache_read_tokens for usage in usages) if usages else None,
             latency_ms=record.latency_ms,
-            # Fixed now, never recomputed: a later price change does not rewrite past spend (AD-15). It includes the
-            # calls spent finding the knowledge (a question's embedding) and, from phase 5, the input guardrail's own
-            # calls; the model and tokens above stay the answering model's
-            cost_eur=self._cost_eur(turn.conversation_id, (*usages, *knowledge_usages, *turn.guard_usages)),
+            # It includes the calls spent finding the knowledge (a question's embedding) and, from phase 5, the input
+            # guardrail's own calls; the model and tokens above stay the answering model's. From phase 6 (FR134) it is
+            # also stored by component
+            cost_eur=cost,
+            **components,
             cut_off=turn.cut_off,
             prompt_version=turn.prompt_version,
             prompt_hash=turn.prompt_hash,
@@ -144,34 +167,55 @@ class DjangoConversationStore:
 
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:
         unpriced = Q(cost_eur__isnull=True)
+        # Of those, the rows whose answering calls have no recorded cost: their tokens count at the ceiling
+        unpriced_answering = unpriced & Q(cost_answering_eur__isnull=True)
         totals = Message.objects.filter(created_at__gte=start, created_at__lt=end).aggregate(
             priced=Sum('cost_eur'),
-            unpriced_input=Sum('input_tokens', filter=unpriced),
-            unpriced_output=Sum('output_tokens', filter=unpriced),
+            unpriced_input=Sum('input_tokens', filter=unpriced_answering),
+            unpriced_output=Sum('output_tokens', filter=unpriced_answering),
+            unpriced_cache_write=Sum('cache_write_tokens', filter=unpriced_answering),
+            unpriced_cache_read=Sum('cache_read_tokens', filter=unpriced_answering),
+            unpriced_answering=Sum('cost_answering_eur', filter=unpriced),
+            unpriced_classifier=Sum('cost_classifier_eur', filter=unpriced),
+            unpriced_embedding=Sum('cost_embedding_eur', filter=unpriced),
         )
         # Sum skips nulls: a static reply or an error before any model call (no tokens) adds nothing
         spend = totals['priced'] or Decimal(0)
-        unpriced_input = totals['unpriced_input'] or 0
-        unpriced_output = totals['unpriced_output'] or 0
-        if unpriced_input or unpriced_output:
-            # Tokens saved without a cost (`cost_unknown`) count at the highest configured prices, so the spend errs
-            # high; the rows themselves keep their null cost
-            spend += ceiling_cost_eur(unpriced_input, unpriced_output, self._prices)
+        # A row saved without a cost (`cost_unknown`) counts its recorded components, and its answering tokens, cache
+        # tokens included, at the highest configured prices when its answering cost is null, so the spend errs high
+        # (AD-15); the rows themselves keep their null cost
+        unpriced = Usage(
+            model_id='',
+            input_tokens=totals['unpriced_input'] or 0,
+            output_tokens=totals['unpriced_output'] or 0,
+            stop_reason='',
+            cache_write_tokens=totals['unpriced_cache_write'] or 0,
+            cache_read_tokens=totals['unpriced_cache_read'] or 0,
+        )
+        if unpriced.input_tokens or unpriced.output_tokens or unpriced.cache_write_tokens or unpriced.cache_read_tokens:
+            spend += ceiling_cost_eur(unpriced, self._prices)
+        for name in ('unpriced_answering', 'unpriced_classifier', 'unpriced_embedding'):
+            spend += totals[name] or Decimal(0)
         return spend
 
-    def _cost_eur(self, conversation_id, usages):
+    def _component_eur(self, usages):
+        """The calls' cost and whether every price was known: None when there are none; when one has no price (a
+        model, or cache tokens), the cost with that call at the ceiling (`priced_eur`), never as free."""
         if not usages:
-            return None
+            return None, True
         try:
-            return sum(cost_eur(usage, self._prices) for usage in usages)
+            return sum((cost_eur(usage, self._prices) for usage in usages), Decimal(0)), True
         except UnknownModelError:
-            # The message is still saved, with its tokens: losing the row would lose the spend too
-            logger.warning(
-                'cost_unknown',
-                extra={
-                    'event': 'cost_unknown',
-                    'conversation_id': str(conversation_id),
-                    'model_ids': [usage.model_id for usage in usages],
-                },
-            )
-            return None
+            return sum((priced_eur(usage, self._prices) for usage in usages), Decimal(0)), False
+
+    @staticmethod
+    def _warn_cost_unknown(conversation_id, usages):
+        # The message is still saved, with its tokens: losing the row would lose the spend too
+        logger.warning(
+            'cost_unknown',
+            extra={
+                'event': 'cost_unknown',
+                'conversation_id': str(conversation_id),
+                'model_ids': [usage.model_id for usage in usages],
+            },
+        )

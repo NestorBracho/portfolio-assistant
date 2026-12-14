@@ -4,17 +4,22 @@ import io
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
+from django.conf import settings
 from django.core.management import CommandError, call_command
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
+from assistant.core.ports import Usage
+from assistant.core.pricing import ceiling_cost_eur
 from assistant.persistence import baseline
 from assistant.persistence.models import Conversation, Lead, LeadStatus, LeadVisitorType, Message, VisitorType
 
 pytestmark = pytest.mark.django_db
+
+PRICES = settings.MODEL_PRICES
 
 DAY = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
 QUESTION = 'Is Nestor available? Write to visitor@example.com'
@@ -110,7 +115,7 @@ def test_prints_the_known_set(known_set):
     assert value(output, 'p95') == '1900 ms'
     assert value(output, 'total') == '0.030000 EUR'
     assert value(output, 'average per conversation') == '0.010000 EUR'
-    assert value(output, 'unpriced messages') == '0 (counted as 0)'
+    assert value(output, 'unpriced messages') == '0 (counted at the ceiling)'
     assert value(output, 'share') == '10.0 %'
 
 
@@ -120,8 +125,11 @@ def test_messages_billed_without_a_cost_are_flagged_as_unpriced():
     message(conversation, DAY, cost_eur=None, input_tokens=1200, output_tokens=300)
     message(conversation, DAY, reason='disabled', cost_eur=None)
     output = baseline_report('--start', '2026-11-10', '--end', '2026-11-10')
-    assert value(output, 'total') == '0.002000 EUR'
-    assert value(output, 'unpriced messages') == '1 (counted as 0)'
+    # Story 19.1: the unpriced message counts at the ceiling of the configured prices, never as zero
+    ceiling = ceiling_cost_eur(Usage(model_id='', input_tokens=1200, output_tokens=300, stop_reason=''), PRICES)
+    assert ceiling > 0
+    assert value(output, 'total') == f'{(Decimal("0.002") + ceiling).quantize(Decimal("0.000001"), ROUND_HALF_UP)} EUR'
+    assert value(output, 'unpriced messages') == '1 (counted at the ceiling)'
 
 
 def test_an_empty_range_says_so(known_set):
@@ -290,7 +298,8 @@ def test_a_phase_1_range_prints_n_a_for_retrieval_but_counts_prompt_versions(kno
 def test_the_first_five_sections_of_a_phase_1_range_are_unchanged(known_set):
     # As the report printed them before story 7.1, byte for byte, but for phase 4's `tool_limit` count and phase 5's
     # `injection`, `off_topic` and `withheld` counts; the retrieval section follows them, then story 13.2's tool use,
-    # story 18.1's guardrails and the leads
+    # story 18.1's guardrails and the leads; and story 19.1's lines on cost (the unpriced rule, the cost by component
+    # and the cache tokens)
     output = baseline_report('--start', '2026-11-01', '--end', '2026-11-30')
     assert output.split('\n\n', 1)[1].rstrip('\n') == (
         'Volume\n'
@@ -314,7 +323,13 @@ def test_the_first_five_sections_of_a_phase_1_range_are_unchanged(known_set):
         'Cost, all reasons\n'
         '  total:                    0.030000 EUR\n'
         '  average per conversation: 0.010000 EUR\n'
-        '  unpriced messages:        0 (counted as 0)\n'
+        '  unpriced messages:        0 (counted at the ceiling)\n'
+        '  recorded by component:    0\n'
+        '  cost answering:           0.000000 EUR\n'
+        '  cost classifier:          0.000000 EUR\n'
+        '  cost embedding:           0.000000 EUR\n'
+        '  cache tokens written:     0\n'
+        '  cache tokens read:        0\n'
         '\n'
         'Cut-off answers\n'
         '  cut off:  2\n'

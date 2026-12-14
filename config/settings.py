@@ -155,19 +155,47 @@ def _decimal(name, default, positive):
 # under-100K-token tier, as checked on 2026-11-30, and apply only to the models they belong to: any other model needs
 # its prices set. The default dollar-to-euro rate of 1.00 is above the market rate on purpose, so the spending cap is
 # reached early rather than late (AD-15). Prices and rate must be positive, or every cost would be 0. Prices, rate and
-# cap are read once at startup
-_KNOWN_PRICES = {'claude-haiku-5-5': ('0.10', '0.50'), 'claude-sonnet-5-5': ('2', '10')}
+# cap are read once at startup.
+# Phase 6 (FR114, AD-15): each known model also has a cache-write and a cache-read rate, the provider's 5-minute cache
+# write and its cache read, as checked on 2026-12-14 on platform.claude.com/docs/en/about-claude/pricing. A model with
+# no known or configured cache rates may still be priced: a call of it that wrote to or read from the cache counts at
+# the ceiling (`core/pricing`). Opus 5.5 is known for phase 6's judge (story 22.1). By model: input, output, cache
+# write, cache read
+_KNOWN_PRICES = {
+    'claude-haiku-5-5': ('0.10', '0.50', '0.125', '0.01'),
+    'claude-sonnet-5-5': ('2', '10', '2.50', '0.10'),
+    'claude-opus-5-5': ('4', '20', '5', '0.20'),
+}
+_NO_KNOWN_PRICE = (None, None, None, None)
+
+
+def _cache_rates(prefix, defaults):
+    """A model's cache-write and cache-read rates: `{prefix}_CACHE_{WRITE,READ}_USD_PER_MTOK`, both or neither, else
+    `defaults` (a known model's, or None for both)."""
+    names = tuple(f'{prefix}_CACHE_{side}_USD_PER_MTOK' for side in ('WRITE', 'READ'))
+    given = [bool(env.str(name, default='').strip()) for name in names]
+    if any(given):
+        if not all(given):
+            raise ImproperlyConfigured(f'Set both {names[0]} and {names[1]}, or neither')
+        return tuple(_decimal(name, '', positive=True) for name in names)
+    return tuple(None if default is None else Decimal(default) for default in defaults)
 
 
 def _model_price(slot, model_id):
-    defaults = _KNOWN_PRICES.get(model_id, (None, None))
+    defaults = _KNOWN_PRICES.get(model_id, _NO_KNOWN_PRICE)
     amounts = []
-    for side, default in zip(('INPUT', 'OUTPUT'), defaults, strict=True):
+    for side, default in zip(('INPUT', 'OUTPUT'), defaults[:2], strict=True):
         name = f'ANTHROPIC_PRICE_{slot}_{side}_USD_PER_MTOK'
         if default is None and not env.str(name, default=''):
             raise ImproperlyConfigured(f'Set {name}: model {model_id!r} has no default price')
         amounts.append(_decimal(name, default, positive=True))
-    return ModelPrice(input_usd_per_mtok=amounts[0], output_usd_per_mtok=amounts[1])
+    cache_write, cache_read = _cache_rates(f'ANTHROPIC_PRICE_{slot}', defaults[2:])
+    return ModelPrice(
+        input_usd_per_mtok=amounts[0],
+        output_usd_per_mtok=amounts[1],
+        cache_write_usd_per_mtok=cache_write,
+        cache_read_usd_per_mtok=cache_read,
+    )
 
 
 ANTHROPIC_API_KEY = env.str('ANTHROPIC_API_KEY', default='')
@@ -406,17 +434,23 @@ def _judge_price(model_id):
     """The judge's price (AD-23): EVAL_JUDGE_PRICE_{INPUT,OUTPUT}_USD_PER_MTOK when set, both or neither; else the
     price already configured for that model; else its known list price; else None, which `evals.judge` refuses
     before any call. A set price that differs from the one already configured for the model is refused, so one model
-    never has two prices."""
+    never has two prices. The cache rates (FR114) are always inherited: the ones configured for the model, else its
+    known ones, else none, and a call of it with cache tokens then counts at the ceiling."""
     names = tuple(f'EVAL_JUDGE_PRICE_{side}_USD_PER_MTOK' for side in ('INPUT', 'OUTPUT'))
     given = [bool(env.str(name, default='').strip()) for name in names]
     try:
         configured = MODEL_PRICES.price_for(model_id)
     except UnknownModelError:
         configured = None
+    known = _KNOWN_PRICES.get(model_id)
+    if configured is not None:
+        cache = (configured.cache_write_usd_per_mtok, configured.cache_read_usd_per_mtok)
+    else:
+        cache = tuple(None if rate is None else Decimal(rate) for rate in (known or _NO_KNOWN_PRICE)[2:])
     if any(given):
         if not all(given):
             raise ImproperlyConfigured(f'Set both {names[0]} and {names[1]}, or neither')
-        price = ModelPrice(*(_decimal(name, '', positive=True) for name in names))
+        price = ModelPrice(*(_decimal(name, '', positive=True) for name in names), *cache)
         if configured is not None and configured != price:
             raise ImproperlyConfigured(
                 f'{names[0]} and {names[1]} give {model_id!r} a price other than the one already configured for it'
@@ -424,8 +458,8 @@ def _judge_price(model_id):
         return price
     if configured is not None:
         return configured
-    if model_id in _KNOWN_PRICES:
-        return ModelPrice(*(Decimal(amount) for amount in _KNOWN_PRICES[model_id]))
+    if known is not None:
+        return ModelPrice(*(Decimal(amount) for amount in known))
     return None
 
 

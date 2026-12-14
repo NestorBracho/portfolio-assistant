@@ -10,7 +10,9 @@ messages the share with a cited source, the share degraded by kind, and the inde
 and (story 13.2) the tool calls per tool with their outcomes, and (story 18.1) the guardrails' blocks per reason and
 per check as shares of the messages, the page fields dropped, the input stage's fall-opens and p95 latency of blocked
 turns against answered ones, and the leads created in the range against its conversations, by status and visitor
-type; the numbers are computed in `assistant.persistence.baseline`. Read-only: it selects only metric and label
+type; from story 19.1 the cost counts an unpriced message at the highest configured prices instead of as zero and
+adds the cost by component and the cache tokens written and read; the numbers are computed in
+`assistant.persistence.baseline`. Read-only: it selects only metric and label
 fields (no question, answer, error, bad-answer note or `source_ids`; `cited_source_ids` is read only to count
 non-empty lists and is never printed; of `tool_calls` only names and outcomes are printed; of the guardrails only
 check and field names) and, of a lead, only its conversation, status and visitor type, never its name, company, email
@@ -19,6 +21,7 @@ or message (NFR16). It prints no id and changes no row.
 
 from datetime import UTC, date, datetime, time, timedelta
 
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from assistant.persistence import baseline
@@ -59,4 +62,4 @@ class Command(BaseCommand):
         self.stdout.write(baseline.header(first, last))
         self.stdout.write('')
         lead_rows = list(Lead.objects.filter(**in_range).order_by().values(*baseline.LEAD_FIELDS))
-        self.stdout.write(baseline.render(baseline.report(rows, lead_rows)))
+        self.stdout.write(baseline.render(baseline.report(rows, lead_rows, prices=settings.MODEL_PRICES)))

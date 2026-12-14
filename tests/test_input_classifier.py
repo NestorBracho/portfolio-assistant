@@ -14,7 +14,7 @@ from assistant.adapters.anthropic_classifier import AnthropicClassifier
 from assistant.core.catalog import CatalogEntry, EntryKind
 from assistant.core.messages import GUARDRAIL_MESSAGES, message_for
 from assistant.core.ports import Classification, Usage
-from assistant.core.pricing import ModelPrice, Prices, cost_eur
+from assistant.core.pricing import ModelPrice, Prices, cost_eur, priced_eur
 from assistant.core.runner import Runner
 from assistant.core.stages.generate import Generate, SystemPrompt
 from assistant.core.stages.input_guardrail import InputGuardrail
@@ -333,3 +333,36 @@ def test_generate_counts_the_classifier_call_against_the_cap():
     assert model.calls == []
     [record] = store.saved
     assert record.turn.guard_usages == (GUARD_USAGE,)
+
+
+# Story 19.1: cache tokens count against the cap (FR114, AD-7, AD-15)
+
+CACHE_ONLY_GUARD_USAGE = Usage(
+    model_id='fake-guard', input_tokens=0, output_tokens=0, stop_reason='end_turn', cache_read_tokens=200_000
+)
+
+
+def test_generate_counts_a_classifier_call_whose_only_cost_is_cache_tokens():
+    store = FakeConversationStore()
+    model = FakeLanguageModel()
+    # `fake-guard` has no cache rate: its cache reads count at the ceiling (1 USD per million, the highest input rate)
+    cap = Decimal('0.2')
+    runner = _runner(
+        store, FakeInputClassifier(Classification(verdict='pass', usage=CACHE_ONLY_GUARD_USAGE)), cap, model
+    )
+    turn = runner.run('What does Nestor build?', 'en')
+
+    assert turn.reason is Reason.BUDGET_REACHED
+    assert model.calls == []
+
+
+def test_a_month_spend_crossed_by_cache_tokens_alone_stops_the_classifier_call():
+    stage, classifier = guard(cap=Decimal('0.2'))
+    # The month's spend as the store counts it, an earlier call's cache reads at the ceiling included
+    spend = priced_eur(CACHE_ONLY_GUARD_USAGE, PRICES)
+    assert spend == Decimal('0.2')
+
+    outcome = stage(make_turn(month_spend_eur=spend))
+
+    assert outcome.reason is Reason.BUDGET_REACHED
+    assert classifier.calls == []

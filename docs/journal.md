@@ -972,6 +972,20 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   memory state, which no record keeps, so forgetting a conversation could not find its entries again. Each message now
   records the keyed hashes of the entries its turn read or wrote. Source: docs/architecture-spine.md, AD-40 and AD-51.
 
+- **A cache read is not always a tenth of an input token.** The rule of thumb is 0.1x, but the pricing page checked on
+  2026-12-14 lists Sonnet 5.5 and Opus 5.5 at 0.05x and Haiku 5.5 at 0.1x, while every 5-minute write is 1.25x. Story
+  19.1 configures each rate per model instead of a multiplier, so a model's price is read, never derived. Source:
+  config/settings.py, `_KNOWN_PRICES`; story 19.1.
+- **"Priced at the ceiling" had a hole the cap could not see.** A message whose cost is unknown keeps its tokens so the
+  spend can price them at the highest rates, but only the answering model's tokens are stored. A classifier call with
+  an unknown price, the only call of a blocked turn, would have counted as nothing. The review caught it before any
+  cache existed: such a component is now stored at its ceiling, and the report and the cap share one rule. Source:
+  assistant/adapters/django_store.py, `spend_eur`; story 19.1.
+- **A refactor moved the guardrail's version.** The guard's hash covers the input stage's source, so replacing its
+  copy of the cost helper with the shared one changed the hash, and CI asked for guard-v6 with no verdict changed.
+  Versions that hash code record what ran, not only what was meant to change, and the live check gates the bump like
+  any other. Source: assistant/prompts/versions.py; story 19.1.
+
 ## Open questions for the post
 
 - The headline figures are recorded offline (phase 2 above); what is still missing is phase 2's first production

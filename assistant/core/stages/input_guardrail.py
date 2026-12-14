@@ -36,8 +36,8 @@ from decimal import Decimal
 from assistant.core.guardrails.language import question_language
 from assistant.core.guardrails.patterns import match
 from assistant.core.messages import message_for
-from assistant.core.ports import Classification, InputClassifier, Usage
-from assistant.core.pricing import Prices, UnknownModelError, ceiling_cost_eur, cost_eur
+from assistant.core.ports import Classification, InputClassifier
+from assistant.core.pricing import Prices, priced_eur
 from assistant.core.turn import FRAGMENT, GUARD_PASS, PAGE_TITLE, SECTION, Continue, Reason, Reply, Turn
 
 PATTERN_CHECK = 'pattern:'
@@ -56,14 +56,6 @@ def _sent_page_fields(turn: Turn) -> dict[str, str]:
     those not given left out. The stage judges them as sent: every other consumer reads `turn.page_fields()`."""
     values = {PAGE_TITLE: turn.page_title, SECTION: turn.page_section, FRAGMENT: turn.page_fragment}
     return {name: value for name, value in values.items() if value}
-
-
-def _cost(usage: Usage, prices: Prices) -> Decimal:
-    """A call's cost, at the highest configured prices for a model without one, as the store counts it."""
-    try:
-        return cost_eur(usage, prices)
-    except UnknownModelError:
-        return ceiling_cost_eur(usage.input_tokens, usage.output_tokens, prices)
 
 
 class InputGuardrail:
@@ -167,7 +159,7 @@ class InputGuardrail:
     def _over_cap(self, turn: Turn) -> bool:
         if self._cap_eur is None:
             return False
-        spent = sum((_cost(usage, self._prices) for usage in turn.guard_usages), Decimal(0))
+        spent = sum((priced_eur(usage, self._prices) for usage in turn.guard_usages), Decimal(0))
         return (turn.month_spend_eur or Decimal(0)) + spent >= self._cap_eur
 
     @staticmethod

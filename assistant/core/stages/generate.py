@@ -43,7 +43,7 @@ from assistant.core.page_events import (
     with_page_events,
 )
 from assistant.core.ports import Clock, LanguageModel, Section, ToolDefinition, ToolStep, Usage
-from assistant.core.pricing import Prices, UnknownModelError, ceiling_cost_eur, cost_eur
+from assistant.core.pricing import Prices, priced_eur
 from assistant.core.tools import FORGET_CONVERSATION, NAVIGATE_TO, Tool, ToolContext, execute
 from assistant.core.turn import Continue, Reason, Reply, StageFailed, Turn
 
@@ -81,14 +81,6 @@ def render_memory(memory: str | None) -> str:
     `declined`, or `not_reported` when the request gave none. All come from the server's own values, never from visitor
     text."""
     return MEMORY_NOT_REPORTED if memory is None else memory
-
-
-def _cost(usage: Usage, prices: Prices) -> Decimal:
-    """A call's cost, at the highest configured prices for a model without one, as the store counts it."""
-    try:
-        return cost_eur(usage, prices)
-    except UnknownModelError:
-        return ceiling_cost_eur(usage.input_tokens, usage.output_tokens, prices)
 
 
 def _unique(sections: Iterable[Section]) -> tuple[Section, ...]:
@@ -153,7 +145,7 @@ class Generate:
         knowledge_usages = () if turn.knowledge is None else turn.knowledge.usages
         # From phase 5 the input guardrail's own calls count too (AD-7, AD-45)
         spent = sum(
-            (_cost(usage, self._prices) for usage in (*usages, *knowledge_usages, *turn.guard_usages)), Decimal(0)
+            (priced_eur(usage, self._prices) for usage in (*usages, *knowledge_usages, *turn.guard_usages)), Decimal(0)
         )
         return (turn.month_spend_eur or Decimal(0)) + spent >= self._cap_eur
 

@@ -28,7 +28,9 @@ TOOLS_DIR = PROMPTS_DIR / 'tools'
 # The input classifier's prompt (story 17.3, AD-45)
 GUARDRAIL_PROMPT_PATH = PROMPTS_DIR / 'guardrail.md'
 # The input guardrail's manual version: bump it, and record the new hash, whenever `guard_hash` changes (AD-8, AD-45)
-GUARD_VERSION = 'guard-v5'
+# guard-v6 (story 19.1): the input stage's cap check prices cache tokens through `pricing.priced_eur`; no verdict
+# changed
+GUARD_VERSION = 'guard-v6'
 
 _FRONT_MATTER = re.compile(r'\A---\n(?P<meta>.*?)\n---\n(?P<body>.*)\Z', re.DOTALL)
 _VERSION = re.compile(r'^version:[ \t]*(?P<version>\S+)[ \t]*$', re.MULTILINE)

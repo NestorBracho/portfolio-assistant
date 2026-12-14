@@ -272,3 +272,13 @@ def test_env_example_lists_the_classifier_settings():
     example = (Path(__file__).resolve().parent.parent / '.env.example').read_text(encoding='utf-8')
     assert '\nGUARDRAIL_MODEL=\n' in example
     assert '\nGUARDRAIL_TIMEOUT_S=1.5\n' in example
+
+
+def test_the_classifiers_cache_tokens_are_read():
+    # Story 19.1 (FR114): an older response without the cache fields reads as zero (above); one with them keeps them
+    response = _response()
+    response.usage = SimpleNamespace(
+        input_tokens=10, output_tokens=20, cache_creation_input_tokens=390, cache_read_input_tokens=None
+    )
+    classification, _ = classify(response)
+    assert classification.usage == Usage('claude-haiku-5-5-20261001', 10, 20, 'end_turn', 390, 0)
