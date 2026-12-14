@@ -123,7 +123,8 @@ month's spending, not the retrieved sections.
   token and pays for itself after one read within the cache's lifetime. Most turns read it at least once (2.7 turns
   per conversation, and up to three calls per turn), but a conversation of one short turn only writes. Production
   records decide it, because a replay cannot reproduce the gaps between real visitors: the net effect on cost per
-  conversation is reported, and if it is negative, ADR 12 records it and the cache marker is removed. The default
+  conversation is reported, and if it is negative, ADR 12 records it and the cache marker is removed. The answering
+  prompt's marker and the classifier's are judged apart, each on its own figure (amended 2026-12-14, AD-49). The default
   cache lifetime is used; a longer one costs more to write and needs more reads to pay off.
 
 **The answer cache**
@@ -142,20 +143,24 @@ month's spending, not the retrieved sections.
   - it is the conversation's first turn: no earlier turns, no page events shown to the model, no reading context
     (section or fragment), no field dropped by the input stage, and no trigger;
   - the question does not ask Clio to remember the visitor, and no memory offer was made in the turn;
-  - the turn called no tool with effects (`create_contact_request`, `navigate_to`, `forget_conversation`) and no tool
-    with live data (`get_available_slots`).
+  - every tool the turn called, if any, is `get_case_study` or `get_stack` with outcome `ok`. This is an allow-list
+    (amended 2026-12-14, AD-50): the tools with effects (`create_contact_request`, `navigate_to`,
+    `forget_conversation`), the one with live data (`get_available_slots`) and any tool added later are excluded;
+  - no cache operation failed in the turn, and the turn was a miss (a hit is never stored again).
 
   The key holds everything the model saw that can differ between two such first turns: a hash of the normalised
   question, the page's language, path and title, the visitor's memory state, the model the router chose, and the
-  prompt's and the guardrail's versions. The knowledge index's version is not in the key: re-indexing empties the
-  answer cache instead, because only the retrieval step knows the version (AD-18).
+  prompt's and the guardrail's versions. The knowledge index's version is not in the key: the stored entry records it,
+  and a hit requires it to be the current one (amended 2026-12-14, AD-50); re-indexing also empties the answer cache.
 - **FR118** A stored answer expires after a lifetime set as configuration on the instance, seven days by default:
   the prompt carries the date, and an answer about "this month" or a recent post should not linger. Nestor can empty
   the answer cache with one command.
 - **FR119** The caches never hold visitor text in clear: the answer cache's key is a hash of the normalised question,
   and its value is Clio's answer with its cited section ids. Forgetting a conversation (FR72, AD-40) also deletes the
-  answer and embedding entries its questions produced, because an answer can echo the visitor's own words; their keys
-  are computed from those questions before the questions are emptied. The caches live under their own key prefix,
+  answer and embedding entries its questions produced, because an answer can echo the visitor's own words. Their keys
+  cannot be computed again from the questions, since the memory state in the key is never stored, so each message
+  records the keyed hashes of the entries its turn read or wrote, and the forget deletes those (amended 2026-12-14,
+  AD-51). The caches live under their own key prefix,
   apart from the rate limits' counters, and emptying them never resets a rate limit.
 - **FR120** A cache that fails does not stop Clio: an entry that cannot be read is a miss, one that cannot be written
   is skipped, and the message records the failure. The same holds for the embedding cache. A new rule in the spine
@@ -203,9 +208,9 @@ month's spending, not the retrieved sections.
   takes the model per turn (amending AD-28). The router's switch is configuration on the instance, applied like the
   kill switch's: turning it off sends every turn to the cheap model, without a deploy.
 - **FR126** Both models answer from the same prompt version, with the same tools and the same citation contract
-  (ADR 8). Thinking is set per model (amended 2026-12-14, ADR 12): off for the cheap model, as today; Sonnet 5.5
-  refuses to have it disabled, so the strong model thinks only between tool calls, at low effort, with its output
-  limit raised just enough to hold that thinking (ADR 7, AD-28). Clio has one voice whichever model speaks; the prompt is not
+  (ADR 8). Thinking and the output limit are set per model (amended 2026-12-14, ADR 12): thinking off and today's
+  limit for the cheap model; Sonnet 5.5 refuses to have thinking disabled, so the strong model thinks only between
+  tool calls, at low effort, with its output limit raised just enough to hold that thinking (ADR 7, AD-28). Clio has one voice whichever model speaks; the prompt is not
   forked per model.
 - **FR127** The router ships off. It is turned on only after a paired comparison meets all of these:
   1. the comparison runs the cases the classifier labels complex twice, once answered by each model, and both arms are
@@ -269,8 +274,11 @@ month's spending, not the retrieved sections.
   each conversation, so it does not credit reads between visitors that sparse traffic would not get. It runs twice,
   once as Clio was before phase 6 and once as she is after, and prints counts and figures, never text: hits per
   cache, the semantic cache's would-be hits, the share of turns per model, cost per conversation, and p95 latency by
-  cache outcome and model. It refuses to start at the cap, is bounded by a limit passed to it, and prints its own
-  cost; its spend is not a message, so the cap does not count it (amending AD-7, as for FR110).
+  cache outcome and model. It is bounded by a limit passed to it and prints its own cost; its spend is not a message,
+  so the cap does not count it (amending AD-7, as for FR110). Amended 2026-12-14 (AD-55): it calls the providers with
+  the evaluation workspace's key, never production's, estimates its spend first and stops at a maximum passed to it;
+  it isolates every store, cache, calendar and lead in memory, skips conversations with an emptied message, and
+  rotates its prompt-cache scope within a conversation when a stored gap exceeds the cache's lifetime.
 - **FR134** Each message records the turn's cache outcome (exact hit, semantic hit, miss, or not cacheable and the
   rule that excluded it), the cache tokens read and written, the model that answered and why (`simple`, `complex`,
   `capped`, `router_off`), and its cost by component (answering, classifier, embedding). A hit records the prompt
@@ -306,12 +314,18 @@ The architecture update records each one in the spine; they are listed here so n
 | Spine | AD-8 | The prompt's version and hash cover both blocks; new message fields record the cache outcome, cache tokens, the route and its cause, cost by component (FR112, FR134) |
 | Spine | AD-15 | Cache tokens are priced (FR114) |
 | Spine | AD-17, AD-20 | On a hit, `cache` writes the answer and cited ids and `generate` skips the model (FR116) |
-| Spine | AD-19 | A new rule: the answer and embedding caches degrade to a miss, never to an error (FR120) |
+| Spine | AD-9 | The 90-day purge also empties a message's cache keys (FR119) |
+| Spine | AD-12 | The caches' timeouts and circuit breaker keep a turn's worst case under the worker timeout; NFR35's budgets (NFR35) |
+| Spine | AD-16 | The runner reads whether the conversation has had a complex question, beyond the loaded history (FR124) |
+| Spine | AD-19, AD-52 | A new rule, AD-52: the answer and embedding caches degrade to a miss, never to an error (FR120) |
 | Spine | AD-22, AD-26 | The live tier bypasses the answer cache and has the cache it needs; its router switch follows the configuration under test (FR123) |
 | Spine | AD-23, AD-27 | Opus judges the strong model's cases and both arms of the comparison; the report splits judging cost by judge (FR128) |
-| Spine | AD-28 | The model is chosen per turn; thinking and the output limit are set per model, off and as today for the cheap model (FR125, FR126) |
+| Spine | AD-25 | The phase 6 gate and baseline, and how a router-on run is read against thresholds derived with one judge (FR132) |
+| Spine | AD-28 | The model is chosen per turn; thinking and the output limit are set per model: thinking off and the output limit unchanged for the cheap model (FR125, FR126) |
 | Spine | AD-40 | Forgetting a conversation deletes its cache entries (FR119) |
 | Spine | AD-45 | The classifier returns the simple or complex label (FR124) |
+| Spine | AD-46, AD-48 | A cache hit still passes the output stage; Clio describes the caches and the router from knowledge (FR116, FR135) |
+| Spine | New AD-49 to AD-55 | The prompt's two blocks, the answer cache, cache keys, caches that degrade, the router, the cap's two steps and the replay (FR112–FR135) |
 | Spine | Conventions; deferred decisions | New stages, turn fields and settings (cache lifetime, cap share, router switch, Opus judge) and ADR 12; caching query embeddings, the judge under the router, cache keys, router policy and ADR 2's fallback are decided here |
 | ADR 2 | Thresholds | 80 % of the cap for the cheap model only, 100 % for the fixed reply (FR129, FR130) |
 | ADR 7 | One model; the fixed text first so it can be cached | The fixed part is cached; Sonnet may answer complex questions (FR112, FR125) |

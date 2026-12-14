@@ -103,4 +103,4 @@ the retrieved sections, is judged and reported apart, and does not gate in this 
   like the ingestion's, rather than counted by the cap.
 - *Amended on 2026-12-14 ([ADR 12](0012-caches-before-the-model-and-a-router-that-earns-its-place.md)):* the
   classifier also labels a question `simple` or `complex` in the same call, which the phase 6 router reads; a cached
-  answer still passes the output stage at every serve.
+  answer still passes the output stage every time it is served.
