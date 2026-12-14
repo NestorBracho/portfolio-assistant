@@ -403,6 +403,8 @@ def test_a_question_with_reading_context_opens_with_the_note_naming_its_language
     note, question = asked.split('\n\n')
     assert note.startswith('<reading_context>\n') and note.endswith('\n</reading_context>')
     assert f'Answer in {name}, the language of the question.' in note
+    # Its last line is written in that language itself
+    assert note.splitlines()[-2] == {'Spanish': 'Responde en español.', 'English': 'Answer in English.'}[name]
     assert question == '¿Me explicas este resultado?'
     assert 'Resultado' not in note
 
