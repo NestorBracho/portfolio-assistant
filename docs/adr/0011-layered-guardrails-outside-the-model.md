@@ -101,3 +101,6 @@ the retrieved sections, is judged and reported apart, and does not gate in this 
 - `guard_report`, a command of the evaluations app, runs the input stage over the questions stored on the instance and
   prints counts, never text, so false positives can be looked for in real traffic. Its spend is bounded and printed,
   like the ingestion's, rather than counted by the cap.
+- *Amended on 2026-12-14 ([ADR 12](0012-caches-before-the-model-and-a-router-that-earns-its-place.md)):* the
+  classifier also labels a question `simple` or `complex` in the same call, which the phase 6 router reads; a cached
+  answer still passes the output stage every time it is served.

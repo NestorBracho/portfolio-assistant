@@ -97,6 +97,9 @@ page. Milestones are copied into `docs/results-phase-3.md`, and phase 7 sends th
   contributions today; that changes if it ever does.
 - Every later phase adds its cases here and reports the suite before and after its change.
 - In phase 6 Sonnet also answers some questions, so the judge's model is revisited then.
+- *Amended on 2026-12-14 ([ADR 12](0012-caches-before-the-model-and-a-router-that-earns-its-place.md)):* Opus judges the cases Sonnet
+  answered and both arms of the router comparison; the router may be turned on only once Opus's agreement with
+  Nestor's labels reaches 90 %.
 - New secrets in CI: the evaluation workspace's Anthropic key, `VOYAGE_API_KEY` and `CONFIDENTIAL_TERMS`.
 
 ## The baseline and the thresholds, as measured

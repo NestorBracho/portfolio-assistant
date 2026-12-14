@@ -14,3 +14,4 @@ Michael Nygard's [format](https://cognitect.com/blog/2011/11/15/documenting-arch
 9. [An evaluation suite that blocks regressions](0009-an-evaluation-suite-that-blocks-regressions.md)
 10. [Tools, and MCP on both sides](0010-tools-and-mcp-on-both-sides.md)
 11. [Layered guardrails outside the model](0011-layered-guardrails-outside-the-model.md)
+12. [Caches before the model, and a router that earns its place](0012-caches-before-the-model-and-a-router-that-earns-its-place.md)

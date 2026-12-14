@@ -19,6 +19,9 @@ Spending on the Claude API is capped at **10 EUR a month**, set in `ANTHROPIC_MO
 - When the month's spending reaches the cap, the assistant stops calling the stronger model and answers with the
   cheaper one. If spending keeps growing, it stops calling the API and answers with a static message that points to
   the contact form. The exact thresholds are part of phase 6, with the router.
+- *Amended on 2026-12-14 ([ADR 12](0012-caches-before-the-model-and-a-router-that-earns-its-place.md)):* from 80 % of
+  the cap only the cheaper model answers, and at 100 % the static reply does; both steps are proven in production
+  with the runbook's procedure.
 - The Anthropic Console gets a spending limit of its own, slightly above the cap, as a safety net in case the
   assistant's own count is wrong.
 
