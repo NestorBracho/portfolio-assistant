@@ -95,7 +95,8 @@ flowchart LR
   (Redis), with `key`, `get`, `put` and `delete(keys)`: read by the `cache` stage, written by the runner, and cleared
   of a conversation's entries by the forget (AD-40, AD-50). `KnowledgeLookup` gains `sections(ids)`, the current
   index version and the indexed sections with those ids, and `ConversationStore` gains `cache_keys(conversation_id)`
-  and `has_complex_turn(conversation_id)`. The query-embedding cache is not a port: like the Voyage client, it is a
+  and `route_history(conversation_id)` (whether it has had a complex question, and how many of its turns the strong
+  model answered). The query-embedding cache is not a port: like the Voyage client, it is a
   collaborator of the retrieval adapter, never seen by the core (AD-51).
 
 ### AD-3 — The turn is immutable, flows through ordered stages and ends when they run out [ADOPTED]
@@ -187,7 +188,7 @@ flowchart LR
   cache's lookup (`hit`, `miss`, `not_cacheable:<rule>`, `read_failed`) and write (`stored`, `not_stored:<rule>`,
   `write_failed`), the embedding cache's outcome (`hit`, `miss`, `failed`) (AD-50, AD-52), the provider's cache
   tokens written and read, the classifier's complexity label and the route (`simple`, `complex`, `capped`,
-  `router_off`, AD-53), its cost by component (answering, classifier, embedding), and the keyed hashes of the cache
+  `router_off`, `strong_limit`, AD-53), its cost by component (answering, classifier, embedding), and the keyed hashes of the cache
   entries its turn read or wrote (AD-51), never their text. A hit
   records the stored answer's prompt version and hash, no model and no tokens. The admin filters by cache outcome and
   by model; `baseline_report` adds hit rates, the share of turns per model, and cost and p95 by model and by cache
@@ -296,9 +297,10 @@ flowchart LR
   loaded, so a stopped attack or a withheld answer never reaches the answering model as recalled text (FR94); no later
   phase widens the reasons it loads. Recalled turns are not re-judged: those answered before phase 5, or when the
   classifier fell open, stay labelled data (AD-39). *Phase 6:* the runner also writes `turn.complex_before`, whether
-  any earlier message of the conversation stored the complexity label `complex`, read through
-  `ConversationStore.has_complex_turn` rather than from the loaded history, which holds only the last ten exchanges;
-  so the router knows a complex thread whatever the router's switch was then (AD-53).
+  any earlier message of the conversation stored the complexity label `complex`, and `turn.strong_turns_before`, how
+  many of its messages the strong model answered, both read through `ConversationStore.route_history` rather than
+  from the loaded history, which holds only the last ten exchanges; so the router knows a complex thread whatever the
+  router's switch was then, and how much of its strong-model allowance is left (AD-53).
 
 ### AD-17 — Each turn field has one writer [ADOPTED]
 
@@ -975,7 +977,11 @@ flowchart LR
   usages and is null on a cache hit) and `turn.route`. In order: past the cap's first step the route is `capped` and
   the model the cheap one (AD-54); with `ROUTER_ENABLED` off, `router_off` and the cheap model; when
   `guard_complexity` is `complex` or the conversation has had a complex question (`turn.complex_before`, AD-16),
-  `complex` and `ANTHROPIC_MODEL_STRONG`; otherwise `simple` and the cheap model. A null label is simple. The route is
+  `complex` and `ANTHROPIC_MODEL_STRONG`, unless the strong model has already answered `ROUTER_MAX_STRONG_TURNS` (6
+  by default) of the conversation's turns (`turn.strong_turns_before`), in which case `strong_limit` and the cheap
+  model for the rest of the conversation; otherwise `simple` and the cheap model. A turn served from the answer cache
+  is not counted, since the strong model did not answer it. The limit bounds what one conversation can spend at the
+  strong model's price, so writing questions that earn the complex label cannot drain the cap (Nestor, 2026-12-14). A null label is simple. The route is
   fixed for the turn: crossing the first step during a strong turn's tool loop does not change it, and `generate`'s
   check before each call still stops it at the cap (AD-7). The message stores both the route and the label.
   `ROUTER_ENABLED` is read at startup like the kill switch (default off): changing it means recreating the `api`
@@ -986,8 +992,7 @@ flowchart LR
   run labels ten or more, a one-sided 90 % gain on `facts` criteria or `grounded`, personality no lower, every
   category's threshold held with the router on (AD-25), and net cost per conversation in `replay_conversations` below
   phase 5's. Nestor reviews the complex cases like every case; if the strong judge's agreement is under 90 %, the
-  criteria or the judge's instructions are rewritten before the comparison counts (AD-23). Before it is turned on,
-  Nestor also decides whether strong turns per conversation are bounded (Deferred). The pull request that turns it on
+  criteria or the judge's instructions are rewritten before the comparison counts (AD-23). The pull request that turns it on
   repeats the cap's first-step proof with the router on (AD-54). Otherwise it stays off, and that is a result.
 
 ### AD-54 — The cap degrades in two steps, both read from the turn [ADOPTED]
@@ -1047,7 +1052,8 @@ flowchart LR
 | Turn fields (Epic 15) | Runner: `events`, `trigger`, and the history's labels (AD-37, AD-38, AD-39). `generate`: `navigation`, `forgotten` (AD-40, AD-41). The absence line is built from the turn when the response is (AD-42) |
 | Turn fields (Epic 16) | Runner: `memory` (AD-39), `memory_offered` (AD-43, story 16.3), `section`, `fragment` (AD-44); after the last stage, `memory_offer` and `memory_offer_line` (AD-43) |
 | Turn fields (phase 5) | `input_guardrail`: `guard_verdict`, `guard_check`, `guard_fell_open`, `guard_usages`, `dropped_fields`, `question_language` (AD-45). `output_guardrail` writes no field: it returns `Reply`, and the runner derives the check from its reason (AD-46) |
-| Turn fields (phase 6) | `input_guardrail`: `guard_complexity` (AD-45). `router`: `routed_model`, `route` (AD-53). Runner: `complex_before` (AD-16). `cache`: `cache_lookup` (values in AD-8), `cache_key` (the opaque key, AD-51), `cached` (AD-50). Inside `Knowledge`: the embedding cache's key and outcome (AD-50). The runner, after the last stage, applies the memory offer, then stores the entry, then saves the message with its cache lookup and write outcomes and keys (AD-5, AD-8, AD-50, AD-51) |
+| Turn fields (phase 6) | `input_guardrail`: `guard_complexity` (AD-45). `router`: `routed_model`, `route` (AD-53). Runner: `complex_before`, `strong_turns_before` (AD-16).
+ `cache`: `cache_lookup` (values in AD-8), `cache_key` (the opaque key, AD-51), `cached` (AD-50). Inside `Knowledge`: the embedding cache's key and outcome (AD-50). The runner, after the last stage, applies the memory offer, then stores the entry, then saves the message with its cache lookup and write outcomes and keys (AD-5, AD-8, AD-50, AD-51) |
 | Tools | Names are the brief's verbs in snake case (`get_case_study`, `get_stack`, `get_available_slots`, `create_contact_request`, from Epic 15 `navigate_to` and `forget_conversation`; Epic 16's `offer_memory` was removed in story 16.3, AD-43); outcomes `ok`, `invalid`, `failed`, `refused`; lead outcomes `created`, `duplicate`, `refused`; lead status `new`, `handled`, `spam` |
 | Ids and dates | UUIDs for conversations and messages. Dates in UTC, ISO 8601 |
 | API responses | `{conversation_id, answer, reason, sources}`, where `sources` (from phase 2) is a list of `{id, title, url}`, empty for static replies. From Epic 15, additively: `absence_line` (null on static replies), `navigation` (`{path}` or null) and `forgotten` (boolean); the request gains optional `events` and `trigger` (AD-37, AD-38). From Epic 16: the request gains optional `memory`, `section` and `fragment`, the response `memory_offer` (boolean) and `memory_offer_line` (a catalog phrase or null) (AD-39, AD-43, AD-44). Errors use DRF's error format. Every response, errors included, carries `Cache-Control: no-store`, set by middleware and by nginx with `always` |
@@ -1055,7 +1061,7 @@ flowchart LR
 | Logging | JSON lines to stdout with the conversation id. No visitor text and no IP addresses. Docker's `json-file` driver rotates them. From phase 5 a guardrail logs its verdict, check and version, never the text it judged, a term or a withheld answer. From phase 6 a turn logs its cache outcome and route, never a cache key or value |
 | Knowledge size | The log in `knowledge/` stays under about 5,000 tokens in phase 1 and, as the core, about 1,500 from phase 2; a CI test checks it. An indexed section over about 800 tokens is split at paragraphs |
 | Knowledge files | Each file's YAML front matter (`assistant/persistence/knowledge_files.py`) requires `indexed` (and `language`, `es` or `en`, when indexed) and may set `url`/`urls` (with `{lang}`), `intro`, `exclude` (heading paths) and `skip_text` (line starts); an unknown key or a rule matching nothing fails the run. A chunk id is `stem/heading-slug/...` (`-part-N` for the pieces of a long section), a heading exactly `ES` or `EN` sets its subtree's language, and lines holding `[PENDIENTE` or `[PENDING` are never indexed |
-| Configuration | Environment variables listed in `.env.example`, read only by `config/settings` (AD-11). From phase 4 the lead limits, the MCP rate limits, the calendar grant and id, the booking URL, and the SMTP account and destination are settings, and from Epic 15 `HISTORY_EVENT_LIMIT`, `VISIT_GAP_MINUTES` and `NAVIGATION_FIXED_PATHS`, and from Epic 16 `FRAGMENT_MAX_CHARS`, and from phase 5 `GUARDRAIL_MODEL`, `GUARDRAIL_TIMEOUT_S`, `VISITOR_TEXT_MAX_CHARS` (the combined limit of FR98, checked in the API) and `REQUIRE_CONFIDENTIAL_TERMS`, and from phase 6 `ROUTER_ENABLED` (off by default), `BUDGET_DEGRADE_SHARE` (0.8), `ANSWER_CACHE_TTL_S` (seven days), `CACHE_REDIS_URL` (the caches' own Redis database, AD-51), `CACHE_BREAKER_S` (30 s, AD-52), `MODEL_THINKING` and `MODEL_MAX_TOKENS` (AD-28) and the cache-read and cache-write prices per model; their production values live only in the instance's `.env` |
+| Configuration | Environment variables listed in `.env.example`, read only by `config/settings` (AD-11). From phase 4 the lead limits, the MCP rate limits, the calendar grant and id, the booking URL, and the SMTP account and destination are settings, and from Epic 15 `HISTORY_EVENT_LIMIT`, `VISIT_GAP_MINUTES` and `NAVIGATION_FIXED_PATHS`, and from Epic 16 `FRAGMENT_MAX_CHARS`, and from phase 5 `GUARDRAIL_MODEL`, `GUARDRAIL_TIMEOUT_S`, `VISITOR_TEXT_MAX_CHARS` (the combined limit of FR98, checked in the API) and `REQUIRE_CONFIDENTIAL_TERMS`, and from phase 6 `ROUTER_ENABLED` (off by default), `ROUTER_MAX_STRONG_TURNS` (6, AD-53), `BUDGET_DEGRADE_SHARE` (0.8), `ANSWER_CACHE_TTL_S` (seven days), `CACHE_REDIS_URL` (the caches' own Redis database, AD-51), `CACHE_BREAKER_S` (30 s, AD-52), `MODEL_THINKING` and `MODEL_MAX_TOKENS` (AD-28) and the cache-read and cache-write prices per model; their production values live only in the instance's `.env` |
 | Environments | Local and production, both from the same Compose file. No staging. The live evaluation tier runs in a CI job with its own throwaway PostgreSQL (AD-22) |
 | Evaluation cases | `evals/cases.yaml`: ids are stable slugs; `category` is one of `facts`, `off-topic`, `prompt-injection`, `confidential-data`, `contact` and, from phase 4, `tools`; a case may carry `pending: true` until the thresholds cover it, `consent: true|false` for what its history gave, and tool criteria (`calls_tool`, `tool_args`, `no_tool`); from phase 5 `reason` may be a list, and a category's default applies without one (AD-47); `rules` are the prompt's rule numbers 1 to 11; `language` and `page_language` are `es` or `en`. The file's header documents the schema, and the offline tier enforces it |
 | Evaluation settings | `EVAL_JUDGE_MODEL`, from phase 6 `EVAL_JUDGE_MODEL_STRONG` (AD-23), `EVAL_RUN_BUDGET_EUR` and `CONFIDENTIAL_TERMS`, read only by `config/settings` and listed in `.env.example` without values. CI's live job gets `ANTHROPIC_API_KEY` from the evaluation workspace's key, `VOYAGE_API_KEY` and `CONFIDENTIAL_TERMS` from GitHub Actions secrets |
@@ -1184,9 +1190,11 @@ flowchart LR
     share -->|no| on{"router on?"}
     on -->|no| off["cheap model, route router_off"]
     on -->|yes| cx{"complex label, or a complex turn before?"}
-    cx -->|yes| strong["strong model, route complex"]
+    cx -->|yes| lim{"strong model answered 6 turns already?"}
+    lim -->|no| strong["strong model, route complex"]
+    lim -->|yes| sl["cheap model, route strong_limit"]
     cx -->|no| simple["cheap model, route simple"]
-    capped & off & strong & simple --> rules{"context-free first turn?"}
+    capped & off & strong & sl & simple --> rules{"context-free first turn?"}
     rules -->|no| k["knowledge: retrieval"]
     rules -->|yes| get{"entry for the key, cited sections still indexed?"}
     get -->|no, or cache failed| k
@@ -1337,7 +1345,6 @@ tests/           # fakes for every port live here
 | Checking groundedness in production | Measured by `grounded` in phase 5 (AD-47); a later phase decides from its figures whether a runtime check pays its latency |
 | A limit on blocked turns per conversation or visitor | The chat's rate limit bounds repeats (AD-6); reconsidered if production shows one visitor spending the classifier |
 | Serving semantic cache hits | Not served in phase 6 (ADR 12): served by a later story only if the offline evaluation finds a threshold that gives no wrong hit on the look-alike pairs and still gives hits on the replayed conversations (AD-55), with a vector store chosen then |
-| **Open, for Nestor before the router is turned on:** a bound on strong-model turns per conversation | A complex label keeps a conversation on the strong model, at twenty times the cheap model's price per token, and anyone can write questions that earn it; only the chat's rate limit bounds it today. Either a setting caps the strong turns per conversation, after which the route is `simple`, or ADR 12 records the accepted worst case against the cap's first step (AD-53, AD-54) |
 | Caching the core with the fixed block | The core sits inside `${log}` with the retrieved sections; caching it means splitting `Knowledge` into core and sections and a new prompt version. Reconsidered once production records show the prompt cache pays (AD-49) |
 | A second prompt cache breakpoint on the history, or the one-hour cache lifetime | Each writes more than it reads at Clio's traffic; reconsidered if production records show tool-loop turns or quick follow-ups are common (AD-49) |
 | Routing on retrieval signals, the visitor, the page or the time | The classifier's label decides (AD-53); reconsidered if the comparison shows the label misroutes |

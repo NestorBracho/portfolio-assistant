@@ -64,7 +64,7 @@ amended with the number; if not, the semantic cache stays out.
 projects, weighing trade-offs, relating Nestor's work to the visitor's situation) or a long, structured answer;
 greetings, single facts, contact and scheduling are simple. A turn with no label (the classifier fell open, a trigger,
 a pattern hit) is simple. The classifier does not see the history, so a conversation that has had a complex question
-keeps the strong model. Both models answer from the same prompt and tools.
+keeps the strong model, for at most six of its turns. Both models answer from the same prompt and tools.
 
 **Thinking and the output limit are set per model.** Thinking stays off on Haiku, with today's limit. Sonnet 5.5
 refuses to have thinking disabled, so Sonnet thinks only between tool calls, at low effort, under a limit raised by
@@ -121,8 +121,9 @@ production's fill the before-and-after table.
 - Turning the router on costs more in evaluation as well: Sonnet answers the complex cases and Opus judges them, about
   3.5 to 4 EUR per run against a budget of 3 EUR. The comparison's cost is estimated before it runs, and Nestor raises
   the budget or spreads the runs over two months.
-- A complex label keeps a conversation on Sonnet, and anyone can write questions that earn it. Whether strong turns
-  per conversation are bounded is decided before the router is turned on.
+- A complex label keeps a conversation on Sonnet, and anyone can write questions that earn it. So Sonnet answers at
+  most six turns of a conversation, a setting; after them the cheap model answers the rest, recorded as
+  `strong_limit`.
 - Caching the core with the fixed block would save about 1,500 more tokens a call, but the core and the retrieved
   sections arrive in one slot; splitting them is left until the production figures show the prompt cache pays.
 - The router's switch and the cap's first step are read at startup, so changing either means recreating the `api`

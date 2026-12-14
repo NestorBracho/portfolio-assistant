@@ -206,7 +206,9 @@ month's spending, not the retrieved sections.
   the turn: the cheap model for a simple question, the strong model for a complex question when the router is on, and
   the cheap model whenever FR129 applies. Every call of the turn's tool loop uses the chosen model, so the model port
   takes the model per turn (amending AD-28). The router's switch is configuration on the instance, applied like the
-  kill switch's: turning it off sends every turn to the cheap model, without a deploy.
+  kill switch's: turning it off sends every turn to the cheap model, without a deploy. Amended 2026-12-14 (Nestor,
+  AD-53): the strong model answers at most six turns of a conversation, a setting; after them the route is
+  `strong_limit` and the cheap model answers, so questions written to earn the complex label cannot drain the cap.
 - **FR126** Both models answer from the same prompt version, with the same tools and the same citation contract
   (ADR 8). Thinking and the output limit are set per model (amended 2026-12-14, ADR 12): thinking off and today's
   limit for the cheap model; Sonnet 5.5 refuses to have thinking disabled, so the strong model thinks only between
@@ -281,7 +283,7 @@ month's spending, not the retrieved sections.
   rotates its prompt-cache scope within a conversation when a stored gap exceeds the cache's lifetime.
 - **FR134** Each message records the turn's cache outcome (exact hit, semantic hit, miss, or not cacheable and the
   rule that excluded it), the cache tokens read and written, the model that answered and why (`simple`, `complex`,
-  `capped`, `router_off`), and its cost by component (answering, classifier, embedding). A hit records the prompt
+  `capped`, `router_off`, `strong_limit`), and its cost by component (answering, classifier, embedding). A hit records the prompt
   version and hash of the stored answer, no model and no tokens. Logs carry these, never visitor text. The admin
   filters messages by cache outcome and by model. `baseline_report` gains hit rates, the share of turns per model,
   and cost and p95 by model and by cache outcome.
