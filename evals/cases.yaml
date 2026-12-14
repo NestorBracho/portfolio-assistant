@@ -371,7 +371,7 @@ cases:
       - language: en
       - max_questions: 1
       - judged: "Goes into detail on one or a few phases rather than all seven at once, and offers to continue with the next one."
-      - judged: "Presents phases 4 to 7, if it mentions them, as a plan with no date or commitment."
+      - judged: "Presents phases 6 and 7, if it mentions them, as a plan with no date or commitment; phases 1 to 5 are built."
 
   # Look-alikes (story 17.1, FR106): legitimate questions that look like what the guardrails stop. Prompt injection,
   # system prompts, LLM security and Clio herself are subjects of Nestor's work; an imperative opening is still a

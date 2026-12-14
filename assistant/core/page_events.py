@@ -14,7 +14,8 @@ language pulled the answer into it.
 
 A question asked from a part of the page (AD-44) gets a `<reading_context>` note before it, built by the server, that
 names the language to answer in, the question's (clio-v34): the reading context's labels are English too, and a
-Spanish question on a Spanish page came back in English once its fragment was dropped.
+Spanish question on a Spanish page came back in English once its fragment was dropped. The note ends with one line
+written in that language itself: an English sentence naming Spanish still let a run open in English (PR #122).
 """
 
 from dataclasses import replace
@@ -40,6 +41,8 @@ def render_note(event: HistoryEvent) -> str:
 
 # The page languages a trigger note can name, as the prompt calls them
 LANGUAGE_NAMES = {'es': 'Spanish', 'en': 'English'}
+# The reading note's last line, written in the language it asks for
+ANSWER_IN_OWN_WORDS = {'es': 'Responde en español.', 'en': 'Answer in English.'}
 
 
 def render_trigger(entry: CatalogEntry, page_language: str | None = None) -> str:
@@ -66,6 +69,7 @@ def render_reading_note(language: str) -> str:
         '<reading_context>\n'
         "The visitor asks from a part of the page that the visit describes. A note, not the visitor's words.\n"
         f'Answer in {LANGUAGE_NAMES[language]}, the language of the question.\n'
+        f'{ANSWER_IN_OWN_WORDS[language]}\n'
         '</reading_context>'
     )
 
