@@ -2,7 +2,7 @@
 title: "Portfolio assistant — Phase 6 PRD (cache and router)"
 status: final
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-14
 inputs:
   - docs/brief.md (section 2, principles 2 and 4; section 5, "Fase 6 — Caché + router"; section 6, the deliverable and the CV line)
   - docs/prd-phase-5.md (FR93 to FR111, NFR30 to NFR34)
@@ -202,8 +202,10 @@ month's spending, not the retrieved sections.
   the cheap model whenever FR129 applies. Every call of the turn's tool loop uses the chosen model, so the model port
   takes the model per turn (amending AD-28). The router's switch is configuration on the instance, applied like the
   kill switch's: turning it off sends every turn to the cheap model, without a deploy.
-- **FR126** Both models answer from the same prompt version, with the same tools, the same citation contract (ADR 8),
-  the same output limit and thinking off (ADR 7, AD-28). Clio has one voice whichever model speaks; the prompt is not
+- **FR126** Both models answer from the same prompt version, with the same tools and the same citation contract
+  (ADR 8). Thinking is set per model (amended 2026-12-14, ADR 12): off for the cheap model, as today; Sonnet 5.5
+  refuses to have it disabled, so the strong model thinks only between tool calls, at low effort, with its output
+  limit raised just enough to hold that thinking (ADR 7, AD-28). Clio has one voice whichever model speaks; the prompt is not
   forked per model.
 - **FR127** The router ships off. It is turned on only after a paired comparison meets all of these:
   1. the comparison runs the cases the classifier labels complex twice, once answered by each model, and both arms are
@@ -307,7 +309,7 @@ The architecture update records each one in the spine; they are listed here so n
 | Spine | AD-19 | A new rule: the answer and embedding caches degrade to a miss, never to an error (FR120) |
 | Spine | AD-22, AD-26 | The live tier bypasses the answer cache and has the cache it needs; its router switch follows the configuration under test (FR123) |
 | Spine | AD-23, AD-27 | Opus judges the strong model's cases and both arms of the comparison; the report splits judging cost by judge (FR128) |
-| Spine | AD-28 | The model is chosen per turn; thinking stays off and the output limit is shared (FR125, FR126) |
+| Spine | AD-28 | The model is chosen per turn; thinking and the output limit are set per model, off and as today for the cheap model (FR125, FR126) |
 | Spine | AD-40 | Forgetting a conversation deletes its cache entries (FR119) |
 | Spine | AD-45 | The classifier returns the simple or complex label (FR124) |
 | Spine | Conventions; deferred decisions | New stages, turn fields and settings (cache lifetime, cap share, router switch, Opus judge) and ADR 12; caching query embeddings, the judge under the router, cache keys, router policy and ADR 2's fallback are decided here |
