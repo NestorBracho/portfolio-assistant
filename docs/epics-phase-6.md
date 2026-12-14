@@ -1,5 +1,5 @@
 ---
-status: draft
+status: final
 stepsCompleted: [1, 2, 3, 4]
 inputDocuments:
   - docs/prd-phase-6.md
@@ -30,8 +30,8 @@ passed (AD-50). Then the router, which ships off with at most six strong-model t
 two steps. Then the measurement tools: the strong judge, the replay, the semantic cache's offline evaluation and the
 comparison. A closing epic runs the baseline, decides the router and the prompt cache's markers, and amends ADR 12.
 
-Assumptions made while drafting are marked **Assumption** where they apply and are listed again, with the questions
-for Nestor, at the end.
+Assumptions made while drafting are marked **Assumption** where they apply and are listed again, with Nestor's
+decisions on the open questions, at the end.
 
 ## Requirements Inventory
 
@@ -573,8 +573,8 @@ and that no key holds visitor text and no value holds the question (FR123, NFR37
 
 **Given** the deploy
 **When** this story is ready to ship
-**Then** it is deployed only after the phase 5 production test of the withheld reply has passed and is recorded in
-`docs/results-phase-5.md` (AD-50); until then it waits merged
+**Then** it is merged, and deployed only after the phase 5 production test of the withheld reply has passed and is
+recorded in `docs/results-phase-5.md` (AD-50); until then it waits merged and undeployed (decided 2026-12-14)
 **And** after the deploy, an exact hit on the instance is checked in the admin and its latency recorded
 
 ## Epic 21: Harder questions can go to a stronger model, and the cap degrades in two steps
@@ -887,8 +887,8 @@ So that the phase ends with a reasoned answer, not a guess, and keeping it off c
 
 **Given** the comparison's runs (22.4)
 **When** they are run
-**Then** their cost is estimated first, and Nestor raises `EVAL_RUN_BUDGET_EUR` or the workspace's limit, or the runs
-move to the next month of the evaluation workspace (FR132 step 3, NFR39)
+**Then** their cost is estimated first, and Nestor raises `EVAL_RUN_BUDGET_EUR` and the workspace's monthly limit for
+that month, so the baseline and the comparison run in the same month (FR132 step 3, NFR39; decided 2026-12-14)
 **And** a category that breaks only on the strong judge's cases is checked against the cheap-model arm before the break
 is read as the model's (AD-25)
 
@@ -924,12 +924,12 @@ As the PRD's section 9 lists them, in the order the stories need them:
   router on if it is turned on (23.2).
 - **Label the agreement sample for Opus**, personality included (22.1).
 - **Run `replay_conversations` on the instance** with the evaluation workspace's key (22.2, 23.1).
-- **Raise the evaluation budgets** if the comparison or a router-on baseline needs it, or spread the runs over two
-  months (22.4, 23.2).
+- **Raise the evaluation budgets** (`EVAL_RUN_BUDGET_EUR` and the workspace's monthly limit) for the month of the
+  baseline and the comparison (22.4, 23.1, 23.2).
 - **Switch the router**, if the comparison earns it, with the runbook's procedure (23.2).
 - **Deploy by hand**, each epic as it merges.
 
-## Assumptions and questions for Nestor
+## Assumptions and decisions
 
 Assumptions made in this draft (each can be changed without reshaping the plan):
 
@@ -946,12 +946,10 @@ Assumptions made in this draft (each can be changed without reshaping the plan):
 6. **Opus's agreement and Sonnet's on personality are measured on the same sample** (22.1), since personality has
    never had its agreement measured for any judge.
 
-Questions:
+Decisions taken by Nestor on 2026-12-14:
 
-1. **The withheld reply's production test** is still pending in `docs/results-phase-5.md`. Will you run it before Epic
-   20 is ready, or should 20.2 be merged and wait undeployed until you do?
-2. **The comparison's month.** The baseline (three runs) and the comparison (at least three paired runs at about 3.5 to
-   4 EUR each, ADR 12) do not fit one month of the evaluation workspace's 10 EUR limit. Raise the limit for one month,
-   or run the comparison the next month?
-3. **Story size.** 20.2 (the answer cache) and 21.1 (the router) are the largest stories. Keep them whole, as 17.2 and
-   17.3 were, or split each (for example, 20.2's read path and write path)?
+1. **The withheld reply's production test.** Story 20.2 is merged when ready and waits undeployed until the test has
+   passed and is recorded in `docs/results-phase-5.md`.
+2. **The comparison's month.** Nestor raises the evaluation workspace's monthly limit for the month of the baseline and
+   the comparison, so both run in the same month.
+3. **Story size.** Stories 20.2 and 21.1 stay whole, as 17.2 and 17.3 did.
