@@ -107,8 +107,11 @@ Las fases 6 y 7 son un plan, sin fechas comprometidas.
 
 ## Fase 6 · Caché y enrutado entre modelos
 
-- Plan: reutilizar respuestas a preguntas que ya se han hecho y enviar las preguntas sencillas a un modelo más barato
-  y las complejas a uno más potente.
+- Plan: guardar en caché lo que se repite (las instrucciones que se envían al modelo en cada pregunta, las búsquedas
+  y las respuestas a una primera pregunta sin contexto) y probar si un modelo más potente responde mejor a las
+  preguntas complejas; solo se activará si las evaluaciones lo demuestran.
+- Al acercarse el tope de gasto del mes, Clio pasará a usar solo el modelo barato; al llegar, responderá con un texto
+  fijo y el enlace de contacto.
 - El objetivo es bajar el coste y el tiempo de respuesta sin que bajen los resultados de las evaluaciones.
 
 ## Fase 7 · Observabilidad

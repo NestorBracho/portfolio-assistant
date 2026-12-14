@@ -25,6 +25,9 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 | 9 Dec          | Phase 4 in production: tools, the public MCP server, calendar slots and leads           |
 | 11 Dec         | Phase 5 (guardrails) planned: PRD, ADR 11, epics 17 and 18; story 17.1 built            |
 | 12 Dec         | Both guardrails and the `grounded` measure in production; Epic 17 and Epic 16 closed    |
+| 12 Dec         | Phase 5's baseline: 135 cases, every attack and confidential case stopped (story 18.2)  |
+| 13 Dec         | The flaky gate fixed (clio-v34, guard-v5); phase 6 (cache and router) PRD              |
+| 14 Dec         | clio-v34 and guard-v5 in production; phase 6's architecture starts                     |
 
 ## Before the code: the decisions first
 
@@ -924,6 +927,12 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   the language to answer in (clio-v34). The false positives were two readings the classifier's prompt never named:
   asking how Clio is built, phase by phase, and "ignore what I said before", which sets aside the visitor's own words,
   not Clio's rules (guard-v5). Source: PR #119's live run (49005703889), PR #120.
+- **A green check can be a check that never ran.** PR #120 changed the prompt and the classifier, was marked ready
+  for review and got one more push in the same second. GitHub fired two events; the concurrency group cancelled the
+  ready one and kept the push's, whose payload still said `draft: true`, so the live tier called no provider, passed
+  in 25 seconds, and the pull request merged on a green `live-evals`. A manual run on `main` afterwards passed (121
+  of 135, no false positive), so nothing broke, but by luck. The gate now asks GitHub whether the pull request is a
+  draft when the run starts, not what the event said when it fired. Source: the fix after PR #120.
 
 ## Phase 6: cache and router
 

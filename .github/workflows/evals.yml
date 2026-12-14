@@ -25,8 +25,10 @@ on:
         options: [gating, pending]
         default: gating
 
+# pull-requests: read only to ask GitHub whether the pull request is a draft when the run starts (see the step)
 permissions:
   contents: read
+  pull-requests: read
 
 # One run per pull request: a new push cancels the run of the old head. Weekly and manual runs each get a group of
 # their own, so none is ever cancelled or replaced
@@ -88,11 +90,32 @@ jobs:
           TERMS: ${{ secrets.CONFIDENTIAL_TERMS }}
         run: printf '%s' "$TERMS" | python3 -m evals.ci mask
 
+      # The event's `draft` is the pull request as it was when the event fired, not when the run starts. Marking a
+      # pull request ready and pushing in the same moment fires two events; one push cancels the other's run (the
+      # concurrency group), and the run that survived can carry `draft: true` from before the pull request was marked
+      # ready, so the live tier was skipped and the check passed (PR #120, 2026-12-13). The run that survives is the
+      # last one created, so asking GitHub now gives the state every earlier event led to. If the call fails, the
+      # event's value stands
+      - name: Is the pull request a draft now?
+        id: draft
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          if ! draft="$(gh api "repos/$REPO/pulls/$NUMBER" --jq .draft)"; then
+            echo "::warning::Could not read the pull request's draft state; using the event's ($EVENT_DRAFT)"
+            draft="$EVENT_DRAFT"
+          fi
+          echo "draft=$draft" >> "$GITHUB_OUTPUT"
+
       - name: Does this change Clio's behaviour?
         id: gate
         env:
           EVENT: ${{ github.event_name }}
-          DRAFT: ${{ github.event.pull_request.draft }}
+          DRAFT: ${{ steps.draft.outputs.draft }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |

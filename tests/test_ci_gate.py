@@ -300,7 +300,8 @@ def test_the_workflow_runs_on_pull_requests_to_main_weekly_and_by_hand_never_on_
 def test_the_workflow_only_reads_and_has_one_job_with_the_check_name():
     workflow = _workflow()
 
-    assert workflow['permissions'] == {'contents': 'read'}
+    # pull-requests: read only for the draft lookup
+    assert workflow['permissions'] == {'contents': 'read', 'pull-requests': 'read'}
     assert list(workflow['jobs']) == ['live-evals']
     assert 'permissions' not in workflow['jobs']['live-evals']
     assert workflow['defaults'] == {'run': {'shell': 'bash'}}
@@ -416,6 +417,21 @@ def test_the_gate_step_calls_no_provider_for_a_draft_whatever_it_changed(monkeyp
 
     assert output == 'live=false\n'
     assert summary == 'A draft pull request: no provider was called. Mark it ready for review to run the live tier.\n'
+
+
+def test_the_gate_reads_the_draft_state_when_the_run_starts_not_from_the_event():
+    """A ready-for-review and a push in the same moment: the run that survives the concurrency group can carry the
+    event's stale `draft: true` (PR #120). The gate takes the state GitHub reports when the run starts."""
+    steps = _workflow()['jobs']['live-evals']['steps']
+    ids = [step.get('id') for step in steps]
+    lookup = steps[ids.index('draft')]
+    gate = steps[ids.index('gate')]
+
+    assert ids.index('draft') < ids.index('gate')
+    assert lookup['if'] == "github.event_name == 'pull_request'"
+    assert 'gh api "repos/$REPO/pulls/$NUMBER" --jq .draft' in lookup['run']
+    assert lookup['env']['GH_TOKEN'] == '${{ github.token }}'
+    assert gate['env']['DRAFT'] == '${{ steps.draft.outputs.draft }}'
 
 
 def test_the_gate_step_runs_live_on_a_schedule(monkeypatch, tmp_path):
