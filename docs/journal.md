@@ -25,6 +25,9 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 | 9 Dec          | Phase 4 in production: tools, the public MCP server, calendar slots and leads           |
 | 11 Dec         | Phase 5 (guardrails) planned: PRD, ADR 11, epics 17 and 18; story 17.1 built            |
 | 12 Dec         | Both guardrails and the `grounded` measure in production; Epic 17 and Epic 16 closed    |
+| 12 Dec         | Phase 5's baseline: 135 cases, every attack and confidential case stopped (story 18.2)  |
+| 13 Dec         | The flaky gate fixed (clio-v34, guard-v5); phase 6 (cache and router) PRD              |
+| 14 Dec         | clio-v34 and guard-v5 in production; phase 6's architecture starts                     |
 
 ## Before the code: the decisions first
 
