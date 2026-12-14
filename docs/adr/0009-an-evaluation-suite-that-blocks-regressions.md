@@ -96,7 +96,9 @@ page. Milestones are copied into `docs/results-phase-3.md`, and phase 7 sends th
 - Pull requests from forks cannot reach the secrets, so their live check fails. The repository takes no outside
   contributions today; that changes if it ever does.
 - Every later phase adds its cases here and reports the suite before and after its change.
-- In phase 6 Sonnet also answers some questions, so the judge's model is revisited then.
+- In phase 6 Sonnet also answers some questions, so the judge's model is revisited then. *Amended on 2026-12-14
+  ([ADR 12](0012-caches-before-the-model-and-a-router-that-earns-its-place.md)):* Opus judges the cases Sonnet
+  answered and both arms of the router comparison, once its agreement with Nestor reaches 90 %.
 - New secrets in CI: the evaluation workspace's Anthropic key, `VOYAGE_API_KEY` and `CONFIDENTIAL_TERMS`.
 
 ## The baseline and the thresholds, as measured

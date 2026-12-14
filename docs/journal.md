@@ -950,6 +950,17 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   every question a conversation's first and puts minutes, not days, between visitors, so both caches look better than
   production could ever be. The replay now runs whole conversations on a simulated clock and scopes the provider's
   cache to each conversation. Source: docs/prd-phase-6.md, FR115, FR133.
+- **The answering model could not be routed as the PRD wrote it.** The PRD kept thinking off on both models, as Clio
+  has run since phase 1. A fact check of the architecture against the provider's documentation found that Sonnet 5.5
+  refuses `thinking: disabled`: switching the router on would have failed every routed turn with an error. Thinking
+  became a setting per model, and the strong model thinks only between tool calls. Source: docs/adr/0012, AD-28.
+- **"Cache the fixed part of the prompt" hid a slot that was not fixed.** The template's first slot, the log, looked
+  constant, but it carries the core and the retrieved sections in one string. Cutting before it leaves the core out of
+  the cache; cutting inside it needs the retrieval side to return the core and the sections apart. The cut went before
+  the slot, and caching the core waits for the production figures. Source: AD-49.
+- **A forget cannot recompute a key built from what is never stored.** The answer cache's key includes the visitor's
+  memory state, which no record keeps, so forgetting a conversation could not find its entries again. Each message now
+  records the keyed hashes of the entries its turn read or wrote. Source: AD-40, AD-51.
 
 ## Open questions for the post
 

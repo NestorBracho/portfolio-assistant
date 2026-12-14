@@ -69,3 +69,7 @@ was changed or removed, so a version always names one prompt. Each message store
 - *Amended on 2026-12-11 ([ADR 11](0011-layered-guardrails-outside-the-model.md)):* the guardrails outside the model
   arrive in phase 5, as two stages around it. The prompt's own rules stay; a short Haiku call classifies questions
   before the answering call, under a version and hash of its own.
+- *Amended on 2026-12-14 ([ADR 12](0012-caches-before-the-model-and-a-router-that-earns-its-place.md)):* the fixed
+  part of the prompt is sent as its own block, marked for the provider's prompt cache, and the slots follow in a
+  second block. Haiku still answers by default; Sonnet answers questions the classifier labels complex only if the
+  router is switched on, from the same prompt.
