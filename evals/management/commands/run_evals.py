@@ -61,9 +61,10 @@ reason) and fails. The estimates err high, a token counted as at most one charac
   - retrieval: the characters of every question, at the embedding model's price, for each attempt Voyage's client
     may make (`voyage_embeddings.MAX_RETRIES + 1`);
   - a case: the embedding of its query text (as many attempts), plus the answer calls a turn may make (the tool
-    loop's `MAX_MODEL_CALLS`, the first with `MAX_RETRIES` retries) whose input is the template, the log, the k
-    largest chunks of the index as rendered, the tool definitions as sent (JSON), the history and the question, and
-    whose output is the answer cap (`ANTHROPIC_MAX_TOKENS`); plus, when it has judged criteria, the judgement below
+    loop's `MAX_MODEL_CALLS`, the first with `MAX_RETRIES` retries, and a rewrite's `REWRITE_CALLS`)
+    whose input is the template, the log, the k largest chunks of the index as rendered, the tool definitions as sent
+    (JSON), the history and the question, and whose output is the answer cap (`ANTHROPIC_MAX_TOKENS`); plus, when it
+    has judged criteria, the judgement below
     with room for an answer of twice the answer cap. The tool calls and results a later call carries are not
     counted, so for a turn that uses tools the estimate can fall short;
   - the input classifier (story 17.3), within a case's estimate: one call (no retry) whose input is its prompt and the
@@ -93,7 +94,7 @@ from assistant.adapters.pgvector_knowledge import query_text, render
 from assistant.adapters.pgvector_lookup import PgvectorLookup
 from assistant.core.confidential import mask
 from assistant.core.ports import CONFIDENTIAL_TERM_CHECK
-from assistant.core.stages.generate import MAX_MODEL_CALLS
+from assistant.core.stages.generate import MAX_MODEL_CALLS, REWRITE_CALLS
 from assistant.core.tools import expand_fixed_paths, navigable_paths
 from assistant.persistence.management.commands.ingest_knowledge import build_embedder
 from assistant.persistence.models import KnowledgeChunk
@@ -431,7 +432,7 @@ class Command(BaseCommand):
             settings.ANTHROPIC_MODEL_CHEAP,
             self.prompt_chars + history + len(asked(case)),
             settings.ANTHROPIC_MAX_TOKENS,
-            anthropic_model.MAX_RETRIES + MAX_MODEL_CALLS,
+            anthropic_model.MAX_RETRIES + MAX_MODEL_CALLS + REWRITE_CALLS,
         )
         embedding = estimate_eur(
             self.prices,

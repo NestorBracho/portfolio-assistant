@@ -519,6 +519,9 @@ flowchart LR
   call that stops at `max_tokens` never runs its tool calls: its text, if any, is the answer, otherwise the turn ends
   with `tool_limit`; `cut_off` reflects the last call. Thinking stays disabled on these calls (ADR 7), with the instruction
   line Anthropic recommends for tools without thinking; the `tools` cases decide whether that holds.
+  *The answer's language (2026-12-16):* when the final text is in the other language, or opens in it
+  (`core/answer_language`), `generate` makes one extra call, without tools, to have it rewritten. It shares the loop's cap
+  check and its 60 s; when it cannot be made, fails or drifts again, the first answer stands.
   *Phase 6 (FR125, FR126):* the model is chosen per turn: `LanguageModel.complete` takes the model id the router wrote
   on the turn (AD-53), and every call of the turn's loop uses it. Both models get the same prompt version, tools and
   citation contract; the prompt is never forked per model. Thinking and the output cap are settings per model

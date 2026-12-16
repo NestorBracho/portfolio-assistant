@@ -936,13 +936,14 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 
 ## Phase 6: cache and router
 
-- **The note that asked for Spanish was what pulled the answer into English.** clio-v34 put a note before each question
-  asked from a part of the page, saying in English "Answer in Spanish". The gate stayed flaky, and PR #122 added one
-  last line in Spanish. Reading the answers of six live runs side by side, not just their pass marks, showed why: of
-  the Spanish answers, 3 of 309 without reading context opened in English, and 7 of 12 with it. One of the two cases
-  had opened in Spanish four times out of four before the note existed, and some answers echoed it ("The visitor is
-  reading..."). The check had hidden most of it, since an English opening followed by enough Spanish reads as Spanish.
-  The note is now written entirely in the language it asks for. Source: the live runs from 49103867538 to 49409436415.
+- **Asking the model is not a guarantee, so the server checks.** A Spanish question asked from a part of the page was
+  sometimes answered in English, and each fix was one more sentence asking for Spanish: a note (clio-v34), a last line
+  in Spanish (PR #122), the whole note in Spanish (PR #127). Each looked right and cost a live run of about 2 EUR to
+  find out it was not; the language check broke 3 of 7 gating runs. What ended the guessing was free: the 15 reports
+  already paid for hold 1245 answers, and the heuristic that tells a question's language, run over them, flagged 21,
+  every one really in the other language or opening with a remark in it ("Memory token is declined..."), five of them
+  in a case nobody was watching. `generate` now checks the answer and asks once for a rewrite. The extra call is paid
+  only when the answer drifted. Source: the live runs from 49002875109 to 49841486963, PR #127.
 - **The router could only route up.** The brief pictured a router that sends simple questions to the cheap model and
   hard ones to the strong one, and a CV line that says cost went down. But Clio already answered everything with
   Haiku, the cheap model, so routing could only add cost and latency. Reading the code before the PRD moved the

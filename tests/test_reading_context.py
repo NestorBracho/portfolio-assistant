@@ -390,20 +390,20 @@ def _asked(turn):
 @pytest.mark.parametrize(
     ('fields', 'line'),
     [
-        # The question's language as the guardrail told it wins over the page's (clio-v34)
-        ({'question_language': 'es'}, 'Responde en español'),
-        ({'question_language': 'en', 'page_language': 'es'}, 'Answer in English'),
+        # The question's own words win over what the guardrail told, and that over the page's (clio-v34)
+        ({'question': '¿Me explicas este resultado?', 'question_language': 'en'}, 'Responde en español'),
+        ({'question': 'Django', 'question_language': 'en', 'page_language': 'es'}, 'Answer in English'),
         # Untold, the page's: the Language section's rule for an unclear question
-        ({'page_language': 'es'}, 'Responde en español'),
+        ({'question': 'Django', 'page_language': 'es'}, 'Responde en español'),
     ],
 )
 def test_a_question_with_reading_context_opens_with_the_note_naming_its_language(fields, line):
-    turn = replace(make_turn('¿Me explicas este resultado?', page_section='Resultado'), **fields)
+    turn = replace(make_turn(page_section='Resultado'), **fields)
     asked = _asked(turn)
     note, question = asked.split('\n\n')
     assert note.startswith('<reading_context>\n') and note.endswith('\n</reading_context>')
     assert note.splitlines()[-2].startswith(line)
-    assert question == '¿Me explicas este resultado?'
+    assert question == fields['question']
     assert 'Resultado' not in note
 
 
@@ -417,7 +417,8 @@ def test_the_whole_note_is_written_in_the_language_it_asks_for(language):
 
 
 def test_the_note_stays_when_the_guardrail_dropped_the_field():
-    turn = make_turn(page_section=SECTION_TEXT, page_fragment=ATTACK, dropped_fields=('section', 'fragment'))
+    dropped = ('section', 'fragment')
+    turn = make_turn('¿Y esto?', page_section=SECTION_TEXT, page_fragment=ATTACK, dropped_fields=dropped)
     asked = _asked(replace(turn, page_language='es', question_language='es'))
     assert asked.startswith('<reading_context>\n') and 'Responde en español' in asked
     assert ATTACK not in asked and SECTION_TEXT not in asked
@@ -435,8 +436,8 @@ def test_the_note_sits_right_before_the_question_after_a_stored_event():
 
 
 def test_no_note_when_the_language_is_neither_spanish_nor_english():
-    turn = replace(make_turn(page_section=SECTION_TEXT), page_language='fr')
-    assert _asked(turn) == QUESTION
+    turn = replace(make_turn('Django', page_section=SECTION_TEXT), page_language='fr')
+    assert _asked(turn) == 'Django'
 
 
 def test_a_question_without_reading_context_reaches_the_model_unchanged():
