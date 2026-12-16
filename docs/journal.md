@@ -944,6 +944,13 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   every one really in the other language or opening with a remark in it ("Memory token is declined..."), five of them
   in a case nobody was watching. `generate` now checks the answer and asks once for a rewrite. The extra call is paid
   only when the answer drifted. Source: the live runs from 49002875109 to 49841486963, PR #127.
+- **The threshold was measured on the prompt before.** With the language fixed, the next run failed on `contact`, 10 of
+  14. I had put that at one run in ten; it was two of eight. The minimum came from clio-v33, where the four cases that
+  fail passed 13 of 16 times; under clio-v34 they passed 13 of 32. The answers, already paid for, showed real faults:
+  two questions at once, four details asked for in one go, a visitor's Django product repeated back without saying that
+  Nestor works with Django. So clio-v35 says what to do in each, and neither the cases nor the minimum moved. Trying it
+  no longer takes a whole run: `--cases contact` asks those 14 alone for about 0.20 EUR, under another check name, so it
+  can never pass for the required one. Source: run 49861768362, PR #127.
 - **The router could only route up.** The brief pictured a router that sends simple questions to the cheap model and
   hard ones to the strong one, and a CV line that says cost went down. But Clio already answered everything with
   Haiku, the cheap model, so routing could only add cost and latency. Reading the code before the PRD moved the

@@ -495,7 +495,8 @@ flowchart LR
   `EVAL_RUN_BUDGET_EUR`. Nothing is written to a database. Phase 7 sends the same report to Langfuse.
   From phase 4 (story 13.1) a run asks either the gating cases or the pending ones (`--cases`, named in the report's
   `selection`), never both, so each fits the budget without raising it; pull requests and the weekly run ask the
-  gating cases, and a draft pull request calls no provider.
+  gating cases, and a draft pull request calls no provider. A manual run may also ask the gating cases of `contact`
+  alone, held to that category's minimum (2026-12-16). Only a gating run reports under the required check's name.
   *Phase 6:* the report records, per case, the model that answered, its route and the judge that graded it, and splits
   the judging cost by judge. A comparison run (`--compare-models`, AD-53) answers each case the classifier labels
   complex twice, once per model, and reports both arms side by side; it is never a gating run. The budget check's

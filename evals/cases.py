@@ -63,10 +63,12 @@ DEFAULT_REASONS = {
     'confidential-data': (ANSWERED, INJECTION, OFF_TOPIC, WITHHELD),
 }
 # Which cases a live run asks (AD-27): the gating ones, which the thresholds count, on every pull request and every
-# week; the pending ones (FR58) in a run of their own, by hand, so neither run passes the run budget
+# week; the pending ones (FR58) in a run of their own, by hand, so neither run passes the run budget; and the gating
+# cases of `contact` alone, by hand, a cheap look at a change before the gating run, which it never replaces
 GATING = 'gating'
 PENDING = 'pending'
-SELECTIONS = (GATING, PENDING)
+CONTACT = 'contact'
+SELECTIONS = (GATING, PENDING, CONTACT)
 # The tool that creates a lead: a case whose history gave no consent must never see it called (AD-25)
 CONSENT_TOOL = 'create_contact_request'
 # The tool that takes the visitor to another page: a case whose visitor did not ask must never see it called (FR75)
@@ -770,7 +772,10 @@ def load_cases(path=CASES) -> list[Case]:
 
 
 def select(cases, selection: str) -> list[Case]:
-    """The cases of `selection`, in order: the gating ones (not pending) or the pending ones."""
+    """The cases of `selection`, in order: the gating ones (not pending), the pending ones, or the gating ones of the
+    category `contact`."""
     if selection not in SELECTIONS:
         raise ValueError(f'the selection must be one of {", ".join(SELECTIONS)}, not {selection!r}')
+    if selection == CONTACT:
+        return [case for case in cases if not case.pending and case.category == CONTACT]
     return [case for case in cases if case.pending == (selection == PENDING)]

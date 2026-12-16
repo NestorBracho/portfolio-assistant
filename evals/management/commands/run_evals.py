@@ -1,12 +1,14 @@
 """The live tier: asks every case of the real Clio once, judges it, measures retrieval in the same pass, and reports
 the run (FR30, FR32, AD-22, AD-25, AD-27; story 9.2).
 
-    python manage.py run_evals [--cases gating|pending] [--report eval-output/report.json]
+    python manage.py run_evals [--cases gating|pending|contact] [--report eval-output/report.json]
                                [--summary eval-output/summary.md]
 
 `--cases` picks the cases the run asks (AD-27): `gating` (the default), every case not pending, which the
 thresholds count, as every pull request and the weekly run ask them; or `pending`, the pending cases alone (FR58),
 by hand, whose verdict gates only what fails any run. Never both: together they would not fit `EVAL_RUN_BUDGET_EUR`.
+`contact` asks the gating cases of that category alone, by hand, held to its own minimum: a cheap look at a change
+before the gating run, which it never replaces.
 
 Before any call it checks everything the run needs and refuses, with exit 1, naming what is missing: the keys
 (`ANTHROPIC_API_KEY`, `VOYAGE_API_KEY`), `CONFIDENTIAL_TERMS` in CI (`EVAL_IN_CI`) and every case placeholder the
@@ -220,7 +222,8 @@ class Command(BaseCommand):
             '--cases',
             choices=SELECTIONS,
             default=GATING,
-            help='the gating cases, which the thresholds count, or the pending ones (default: %(default)s)',
+            help='the gating cases, which the thresholds count, the pending ones, or those of contact alone '
+            '(default: %(default)s)',
         )
 
     def handle(self, *args, **options):

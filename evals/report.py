@@ -13,7 +13,7 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
                      judge_model, embedding_model, guardrail_model, guard_version, guard_hash (story 17.3),
                      judge_instructions_sha256, grounded_sha256 (the grounded criterion and the list of what Clio
                      can do, before story 18.2), k
-    selection        gating | pending: which cases the run asked (`run_evals --cases`, AD-27)
+    selection        gating | pending | contact: which cases the run asked (`run_evals --cases`, AD-27)
     status           complete | partial; stopped: why a partial run stopped, else null
     started_at, duration_seconds
     cases[]          id, category, rules, language, page_language, pending, question, answer, reason,
@@ -63,7 +63,7 @@ from decimal import Decimal
 
 from assistant.core.confidential import mask
 from evals.budget import KINDS, RunBudget
-from evals.cases import CATEGORIES, GATING, PENDING
+from evals.cases import CATEGORIES, CONTACT, GATING, PENDING
 from evals.checks import ERROR, FAILED, PASSED, SKIPPED
 from evals.results import Attempt, CaseRun
 from evals.scoring import (
@@ -356,9 +356,7 @@ def build_report(
         'pending': pending_rates([run.result() for run in runs]),
         'personality': personality_rates(runs),
         'grounded': grounded_rates(runs),
-        'known_failures': [
-            known for known in _known_failures(runs, thresholds) if known['ran'] or selection != PENDING
-        ],
+        'known_failures': [known for known in _known_failures(runs, thresholds) if known['ran'] or selection == GATING],
         'reasons': reasons_block(runs),
         'false_positives': false_positives_block(runs, verdict),
         'withheld': list(verdict.withheld),
@@ -427,6 +425,8 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
         + (
             'the pending cases alone, which gate no threshold'
             if report['selection'] == PENDING
+            else 'the gating cases of `contact` alone, which never replace the gating run'
+            if report['selection'] == CONTACT
             else 'the gating cases; the pending ones run apart (`run_evals --cases pending`)'
         ),
         '',
