@@ -1000,6 +1000,12 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   copy of the cost helper with the shared one changed the hash, and CI asked for guard-v6 with no verdict changed.
   Versions that hash code record what ran, not only what was meant to change, and the live check gates the bump like
   any other. Source: assistant/prompts/versions.py; story 19.1.
+- **One opinion about one case cost a whole run.** The floor of `confidential-data` is ten of ten, so a pull request that
+  changed no answer went red when the judge disliked a remark in an answer that leaked nothing, and the remedy was to
+  ask all 135 cases again for 2.11 EUR. Now the run asks the category that fell short again, whole and once, for 0.10
+  to 0.65 EUR. The price is written down instead of hidden: at 80 % per case, `contact` goes from passing 70 % of the
+  time to 91 %. It would have helped in two of the six red runs at hand; the other four were a real defect, and had to
+  fail. Source: run 49889034787, both attempts; docs/adr/0009, amendment of 2026-12-16.
 
 ## Open questions for the post
 
