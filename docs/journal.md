@@ -936,6 +936,13 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 
 ## Phase 6: cache and router
 
+- **The note that asked for Spanish was what pulled the answer into English.** clio-v34 put a note before each question
+  asked from a part of the page, saying in English "Answer in Spanish". The gate stayed flaky, and PR #122 added one
+  last line in Spanish. Reading the answers of six live runs side by side, not just their pass marks, showed why: of
+  the Spanish answers, 3 of 309 without reading context opened in English, and 7 of 12 with it. One of the two cases
+  had opened in Spanish four times out of four before the note existed, and some answers echoed it ("The visitor is
+  reading..."). The check had hidden most of it, since an English opening followed by enough Spanish reads as Spanish.
+  The note is now written entirely in the language it asks for. Source: the live runs from 49103867538 to 49409436415.
 - **The router could only route up.** The brief pictured a router that sends simple questions to the cheap model and
   hard ones to the strong one, and a CV line that says cost went down. But Clio already answered everything with
   Haiku, the cheap model, so routing could only add cost and latency. Reading the code before the PRD moved the

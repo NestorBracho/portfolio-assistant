@@ -36,8 +36,8 @@ from assistant.core.markup import escape
 from assistant.core.memory import with_visit_labels
 from assistant.core.messages import message_for
 from assistant.core.page_events import (
-    LANGUAGE_NAMES,
     NOTE_SEPARATOR,
+    READING_NOTES,
     render_reading_note,
     render_trigger,
     with_page_events,
@@ -165,7 +165,7 @@ class Generate:
         # language to answer in: the question's as the input guardrail told it, else the page's (AD-44, clio-v34). The
         # note sits right before the question, after any stored events' notes
         language = turn.question_language or turn.page_language
-        if turn.trigger is None and turn.reading_context() and language in LANGUAGE_NAMES:
+        if turn.trigger is None and turn.reading_context() and language in READING_NOTES:
             asked = f'{render_reading_note(language)}{NOTE_SEPARATOR}{asked}'
         # Stored page events reach the model as labelled notes beside the history, never as questions (AD-37)
         # Recalled exchanges reach the model as labelled, escaped data (AD-39), then the events' notes among them
