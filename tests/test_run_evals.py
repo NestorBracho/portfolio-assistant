@@ -1705,7 +1705,8 @@ def strict_facts(env):
     return env
 
 
-TWO_FAILS = [(FAILED, 'It is not.'), (FAILED, 'Still not.')]
+# A tuple: the fake judge empties the list it is given
+TWO_FAILS = ((FAILED, 'It is not.'), (FAILED, 'Still not.'))
 
 
 @pytest.mark.django_db
@@ -1737,7 +1738,7 @@ def test_a_category_under_its_minimum_passes_the_run_on_a_second_measurement_and
 @pytest.mark.django_db
 def test_a_category_under_its_minimum_twice_fails_and_is_not_asked_a_third_time(strict_facts, index):
     env = strict_facts
-    env.judge.verdicts[FACTS_CRITERION] = TWO_FAILS
+    env.judge.verdicts[FACTS_CRITERION] = list(TWO_FAILS)
 
     run_failing(env)
 
@@ -1777,7 +1778,7 @@ def test_a_second_measurement_the_budget_cannot_fit_is_not_started_and_the_run_f
         return original(self, estimate, what)
 
     monkeypatch.setattr(RunBudget, 'require', refuse_the_second)
-    env.judge.verdicts[FACTS_CRITERION] = TWO_FAILS
+    env.judge.verdicts[FACTS_CRITERION] = list(TWO_FAILS)
 
     run_failing(env)
 
@@ -1795,7 +1796,7 @@ def test_a_second_measurement_the_budget_cannot_fit_is_not_started_and_the_run_f
 @pytest.mark.django_db
 def test_a_second_measurement_that_breaks_still_leaves_the_report_and_fails(strict_facts, index, monkeypatch):
     env = strict_facts
-    env.judge.verdicts[FACTS_CRITERION] = TWO_FAILS
+    env.judge.verdicts[FACTS_CRITERION] = list(TWO_FAILS)
     original = run_evals.Command._run_case
 
     def breaks_the_second_time(self, case, judge):
