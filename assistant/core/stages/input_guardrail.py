@@ -17,13 +17,16 @@ fails the schema (the adapter's `failure`), or any exception it raises, lets the
 A `refusal` arrives from the adapter as `injection`. A caller that composes no classifier gets the patterns alone.
 
 The stage is the only writer of `guard_verdict`, `guard_check` (`pattern:<name>`, or `classifier` when the classifier
-decided the verdict or a drop), `guard_fell_open`, `guard_usages`, `dropped_fields` and `question_language`, and the
-only reader of the page fields as sent (`page_title`, `page_section`, `page_fragment`) besides `Turn` itself.
+decided the verdict or a drop), `guard_fell_open`, `guard_usages`, `dropped_fields`, `question_language` and
+`guard_complexity`, and the only reader of the page fields as sent (`page_title`, `page_section`, `page_fragment`)
+besides `Turn` itself.
 `question_language` is the classifier's when it names one, else the pure heuristic's, else None. The reply is in the
 question's language when known, else in the page's, and its variant is picked from the message id, never at random,
-so a message always shows the same one. A hit, a drop, a fall-open or a
-classifier call writes one JSON log line with the verdict, the check, the dropped fields, the failure's kind, the call's
-time in milliseconds, the guardrail's version and the ids: never the text judged (NFR33).
+so a message always shows the same one. `guard_complexity` (phase 6, FR124) is the classifier's `simple` or `complex`
+for a question that passes, and None on a trigger turn, a block, a fall-open and a pattern hit. A hit, a drop, a
+fall-open or a classifier call writes one JSON log line with the verdict, the check, the dropped fields, the
+complexity, the failure's kind, the call's time in milliseconds, the guardrail's version and the ids: never the text
+judged (NFR33).
 """
 
 import json
@@ -38,7 +41,17 @@ from assistant.core.guardrails.patterns import match
 from assistant.core.messages import message_for
 from assistant.core.ports import Classification, InputClassifier
 from assistant.core.pricing import Prices, priced_eur
-from assistant.core.turn import FRAGMENT, GUARD_PASS, PAGE_TITLE, SECTION, Continue, Reason, Reply, Turn
+from assistant.core.turn import (
+    COMPLEXITIES,
+    FRAGMENT,
+    GUARD_PASS,
+    PAGE_TITLE,
+    SECTION,
+    Continue,
+    Reason,
+    Reply,
+    Turn,
+)
 
 PATTERN_CHECK = 'pattern:'
 CLASSIFIER_CHECK = 'classifier'
@@ -99,6 +112,7 @@ class InputGuardrail:
             guard_usages=(),
             dropped_fields=dropped,
             question_language=question_language(turn.question),
+            guard_complexity=None,
         )
         if question_hit is not None:
             self._log(turn)
@@ -139,6 +153,8 @@ class InputGuardrail:
         # Only a language the catalog has; anything else leaves the heuristic's
         language = classification.language if classification.language in _LANGUAGES else None
         verdict = GUARD_PASS if drop_only else classification.verdict
+        # Only a question that passes is labelled, and only with a label the core knows (FR124)
+        labelled = not drop_only and verdict == GUARD_PASS and classification.complexity in COMPLEXITIES
         check = turn.guard_check
         if drop or verdict != GUARD_PASS:
             check = CLASSIFIER_CHECK
@@ -150,6 +166,7 @@ class InputGuardrail:
             dropped_fields=(*turn.dropped_fields, *drop),
             # A trigger turn has no question whose language the classifier could name
             question_language=turn.question_language if drop_only else language or turn.question_language,
+            guard_complexity=classification.complexity if labelled else None,
         )
         self._log(turn, classifier_ms=elapsed_ms)
         if verdict in _ENDING:
@@ -178,6 +195,7 @@ class InputGuardrail:
                     'check': turn.guard_check,
                     'dropped_fields': list(turn.dropped_fields),
                     'fell_open': turn.guard_fell_open,
+                    'complexity': turn.guard_complexity,
                     'failure': failure,
                     'classifier_ms': classifier_ms,
                     # Written by the runner before the first stage (AD-8)

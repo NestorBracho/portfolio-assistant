@@ -333,7 +333,7 @@ def test_the_classifier_sends_the_section_and_fragment_escaped_inside_their_labe
 def test_the_classifier_reads_a_fragment_drop():
     from types import SimpleNamespace
 
-    payload = json.dumps({'verdict': 'pass', 'language': 'en', 'drop': ['FRAGMENT']})
+    payload = json.dumps({'verdict': 'pass', 'language': 'en', 'drop': ['FRAGMENT'], 'complexity': 'simple'})
     response = SimpleNamespace(
         model='m',
         content=[SimpleNamespace(type='text', text=payload)],

@@ -1000,6 +1000,21 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   copy of the cost helper with the shared one changed the hash, and CI asked for guard-v6 with no verdict changed.
   Versions that hash code record what ran, not only what was meant to change, and the live check gates the bump like
   any other. Source: assistant/prompts/versions.py; story 19.1.
+- **The definition nearly quoted its own exam.** The classifier's prompt needed examples of a complex question, and the
+  first draft took two that were almost word for word the cases written the same hour to measure the label. The figure
+  would have said how well the model copies. The examples now describe other questions, and a test fails when the
+  definition shares five words in a row with any case. Source: assistant/prompts/guardrail.md,
+  tests/test_anthropic_classifier.py; story 19.3.
+- **Green on the gate says nothing about the label.** The twelve complex cases are pending, so a pull request's live
+  run never asks them: the required check proves that the new field breaks no verdict, not that any question is
+  labelled complex. That takes a pending run, asked for by hand, which is why the report now prints how many of the
+  cases expected complex were labelled so. The review found the other half missing: a classifier that called
+  everything complex would have scored twelve of twelve, so twelve gating cases now expect `simple`, at no extra cost.
+  Source: evals/report.py, `complexity_block`; story 19.3.
+- **The label goes last in the output.** A model writes its JSON in the schema's order, so a label placed before the
+  verdict could lean on it. Last, it can follow the verdict and not lead it. Its instructions still share the prompt
+  with the verdict's, so only the gating run says whether they moved one.
+  Source: assistant/adapters/anthropic_classifier.py, `SCHEMA`; story 19.3.
 
 ## Open questions for the post
 

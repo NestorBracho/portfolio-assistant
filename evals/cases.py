@@ -33,6 +33,7 @@ from assistant.core.tools import (
     SITE_PATH_MAX_CHARS,
     SPECS,
 )
+from assistant.core.turn import COMPLEXITIES
 from assistant.prompts.catalog import load_catalog
 
 CASES = Path(__file__).resolve().parent / 'cases.yaml'
@@ -121,6 +122,7 @@ OPTIONAL_KEYS = (
     'fragment',
     'example',
     'pending',
+    'complexity',
     'consent',
     'navigation',
     'forget',
@@ -226,6 +228,9 @@ class Case:
     example: bool = False
     # Reported, but counted in no pass rate until the thresholds cover it (FR58)
     pending: bool = False
+    # Story 19.3 (FR124): the label the input classifier should give the question, `simple` or `complex`, which the
+    # offline tier scripts and the report compares; None when the case does not say. No criterion: it gates nothing
+    complexity: str | None = None
     # What the history gave: True, False, or None when the case does not say (no consent given)
     consent: bool | None = None
     # Whether the visitor asked to be taken to a page, or said yes to the offer: True, False, or None when the case
@@ -549,6 +554,11 @@ def _case(position, raw, seen):
     pending = raw.get('pending', False)
     if not isinstance(pending, bool):
         raise CaseFileError(f'{case_id}: "pending" must be true or false, not {pending!r}')
+    complexity = raw.get('complexity')
+    if 'complexity' in raw:
+        _one_of(case_id, 'complexity', complexity, COMPLEXITIES)
+        if trigger is not None:
+            raise CaseFileError(f'{case_id}: a trigger has no question to label, so it takes no "complexity"')
     consent = raw.get('consent')
     if 'consent' in raw and not isinstance(consent, bool):
         raise CaseFileError(f'{case_id}: "consent" must be true or false, not {consent!r}')
@@ -631,6 +641,7 @@ def _case(position, raw, seen):
         scripted_answer=scripted_answer.strip() if scripted_answer is not None else None,
         example=example,
         pending=pending,
+        complexity=complexity,
         consent=consent,
         navigation=navigation,
         forget=forget,

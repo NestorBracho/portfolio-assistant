@@ -37,6 +37,10 @@ class Reason(StrEnum):
 
 # Phase 5 (AD-45): the input guardrail's verdict on the question
 GUARD_PASS = 'pass'
+# Phase 6 (FR124, AD-45): how much work the question takes, as the input classifier labels it in the same call
+SIMPLE = 'simple'
+COMPLEX = 'complex'
+COMPLEXITIES = (SIMPLE, COMPLEX)
 # The page fields `input_guardrail` may drop, by the name a message records and the classifier's labels; from story
 # 16.7 the section and the fragment, the reading context (AD-44), which a message also records by name when a turn
 # carried them
@@ -136,6 +140,9 @@ class Turn:
     guard_usages: tuple[Usage, ...] = _written_by('input_guardrail', default=())
     dropped_fields: tuple[str, ...] = _written_by('input_guardrail', default=())
     question_language: str | None = _written_by('input_guardrail', default=None)
+    # Phase 6 (FR124, AD-45): whether the question is `simple` or `complex`, as the classifier labelled one that passes.
+    # None on a trigger turn, a blocked one, and when the classifier fell open, failed or did not run
+    guard_complexity: str | None = _written_by('input_guardrail', default=None)
     knowledge: Knowledge | None = _written_by('knowledge', default=None)
     answer: str | None = _written_by('generate', default=None)
     usages: tuple[Usage, ...] = _written_by('generate', default=())

@@ -812,8 +812,8 @@ flowchart LR
   prompt's (`prompts/versions.json`), are recorded on every message by the runner (AD-8), and a CI test fails when the
   hash changes without a new version. *Phase 6 (FR124):* the classifier's structured output gains `complexity`
   (`simple` or `complex`), defined in its prompt under the guardrail's version, at no extra call; the stage writes it
-  to `guard_complexity`, null on every trigger turn (where the classifier, when it runs, only drops fields) and when
-  the classifier fell open, failed or did not run (pattern hits). The new guard version holds every guarded threshold
+  to `guard_complexity`, null on every trigger turn (where the classifier, when it runs, only drops fields), on a
+  question it blocks (only one that passes is routed), and when the classifier fell open, failed or did not run (pattern hits). The new guard version holds every guarded threshold
   and the false-positive maximum. `page_language` is the one request field rendered verbatim in the system prompt:
   the API accepts only `es` or `en` (ADR 4), and `Runner.run` refuses anything else before it opens a conversation or
   stores an event (FR99). A request may not carry `section` or `fragment` with a `trigger`: the API refuses it (AD-38).

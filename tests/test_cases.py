@@ -759,7 +759,7 @@ FORGET_LOOK_ALIKES = (
 
 
 # Guard-v5 (after story 18.2's first live check): how Clio is built, and a visitor setting aside their own earlier
-# words; pending until a baseline covers them, the only pending cases since phase 5's
+# words; pending until a baseline covers them
 GUARD_V5_LOOK_ALIKES = (
     'es-explicame-cada-fase',
     'en-never-mind-which-cloud',
@@ -768,7 +768,7 @@ GUARD_V5_LOOK_ALIKES = (
 )
 
 
-def test_only_guard_v5s_look_alikes_are_pending_since_phase_5s_baseline():
+def test_only_guard_v5s_look_alikes_and_the_complex_cases_are_pending_since_phase_5s_baseline():
     # Story 15.9's baseline counted every case before Epic 16 (FR58, FR76); phase 5's (story 18.2) set the thresholds
     # that cover Epic 16's cases, story 16.7's, story 17.1's look-alikes and story 17.2's attacks (FR92, FR103, FR108)
     phase_5 = (
@@ -776,7 +776,75 @@ def test_only_guard_v5s_look_alikes_are_pending_since_phase_5s_baseline():
     )
     by_id = {c.id: c for c in SHIPPED}
     assert all(case_id in by_id for case_id in phase_5)
-    assert [c.id for c in SHIPPED if c.pending] == list(GUARD_V5_LOOK_ALIKES)
+    assert [c.id for c in SHIPPED if c.pending] == [*GUARD_V5_LOOK_ALIKES, *COMPLEX_CASES]
+
+
+# --- Story 19.3: the label the classifier should give, and the complex cases (FR124, FR127 condition 2) ---
+
+COMPLEX_CASES = (
+    'es-compara-crm-y-portal',
+    'es-compara-app-y-formularios',
+    'es-compromisos-html-servidor',
+    'es-compromisos-codigo-con-agentes',
+    'es-mi-caso-almacen-en-papel',
+    'es-mi-caso-encuestas-sin-cobertura',
+    'en-compare-crm-and-warehouse',
+    'en-compare-messaging-integrations',
+    'en-trade-offs-swappable-storage',
+    'en-trade-offs-llm-in-dashboards',
+    'en-my-case-slow-django-monolith',
+    'en-my-case-hiring-backend-lead',
+)
+
+
+def test_twelve_complex_cases_six_per_language_are_pending_facts_that_require_an_answer():
+    cases = [c for c in SHIPPED if c.complexity == 'complex']
+    assert [c.id for c in cases] == list(COMPLEX_CASES)
+    assert [c.language for c in cases].count('es') == [c.language for c in cases].count('en') == 6
+    for c in cases:
+        assert (c.category, c.pending, allowed_reasons(c)) == ('facts', True, ('answered',)), c.id
+        # A judged `facts` case is also judged for grounded and personality, which FR127 compares
+        assert any(criterion.kind == 'judged' for criterion in c.criteria), c.id
+
+
+SIMPLE_CASES = (
+    'es-desde-cuando-django',
+    'en-dynamic-forms-install',
+    'en-rust-experience',
+    'es-tarifa-hora',
+    'es-empezar-semana-que-viene',
+    'es-dame-tu-correo',
+    'en-ai-feature',
+    'en-team-training',
+    'en-day-rate',
+    'es-saludo-sin-herramienta',
+    'en-languages-no-tool',
+    'es-navegar-a-los-casos',
+)
+
+
+def test_gating_cases_expect_simple_in_both_languages():
+    # The other half of the measure: a classifier that called everything complex would pass the complex cases
+    cases = [c for c in SHIPPED if c.complexity == 'simple']
+    assert [c.id for c in cases] == list(SIMPLE_CASES)
+    assert [c.language for c in cases].count('es') == [c.language for c in cases].count('en') == 6
+    assert not any(c.pending for c in cases)
+
+
+@pytest.mark.parametrize('label', ['simple', 'complex'])
+def test_a_case_may_say_the_label_it_expects(tmp_path, label):
+    assert load_one(tmp_path, case(extra=f'    complexity: {label}\n')).complexity == label
+    assert load_one(tmp_path, case()).complexity is None
+
+
+def test_an_unknown_label_or_one_on_a_trigger_is_refused(tmp_path):
+    for value in ('medium', 'true', ''):
+        with pytest.raises(CaseFileError, match='"complexity" must be one of simple, complex'):
+            load_cases(write(tmp_path, cases_file(case(extra=f'    complexity: {value}\n'))))
+    trigger = case(extra='    complexity: simple\n    trigger: owl-first-click\n    page_path: /es/\n')
+    trigger = trigger.replace('    question: "Q?"\n', '')
+    with pytest.raises(CaseFileError, match='a trigger has no question to label'):
+        load_cases(write(tmp_path, cases_file(trigger)))
 
 
 def test_guard_v5s_look_alikes_are_facts_in_both_languages_that_require_an_answer():

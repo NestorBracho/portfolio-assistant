@@ -413,12 +413,13 @@ So that a router can later choose the model at no extra cost, and the label is g
 complex question as FR124 does (reasoning over several sources: comparing projects, weighing trade-offs, relating
 Nestor's work to the visitor's situation; or a long, structured answer) and greetings, single facts, contact and
 scheduling as simple (FR124, AD-45)
-**And** the guardrail's version becomes `guard-v6`, with its hash in `prompts/versions.json`
+**And** the guardrail's version becomes `guard-v7` (19.1 took `guard-v6`), with its hash in `prompts/versions.json`
 **And** the classifier's `max_tokens` still fits the schema, and no extra call is made
 
 **Given** `input_guardrail`
 **When** it runs
-**Then** it writes `guard_complexity`, and null on every trigger turn, on a fall-open, a failure, and a pattern hit
+**Then** it writes `guard_complexity`, and null on every trigger turn, on a fall-open, a failure, a pattern hit,
+and a question the classifier blocks
 (AD-45, AD-17)
 **And** the message stores the label through an additive migration, and a log line carries it, never the question
 (FR134, AD-8)
@@ -440,8 +441,8 @@ schema and falls open as today
 
 **Given** this story's pull request (FR132, step 2)
 **When** the live check runs
-**Then** every guarded threshold and the false-positive maximum hold under `guard-v6`; the classifier's p95 is
-reported against `guard-v5`'s, and the label adds no measurable time (NFR35)
+**Then** every guarded threshold and the false-positive maximum hold under `guard-v7`; the classifier's p95 is
+reported against `guard-v6`'s, and the label adds no measurable time (NFR35)
 **And** the share of new complex cases labelled complex is reported; fewer than ten is a finding for the prompt, not a
 gate failure, since the router does not exist yet
 

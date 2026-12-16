@@ -22,7 +22,9 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
                      checks[] {kind, status, detail}, judged[] {criterion, verdict, reason},
                      personality: {verdict, reason}, null when the case was not judged; grounded: {verdict, reason},
                      null when the case was not asked it (story 18.1), `not_judged` after a guardrail's fixed
-                     reply; all of the first attempt.
+                     reply; complexity: the input classifier's label, null when it gave none, and
+                     expected_complexity: the case's own, null when it does not say (story 19.3); all of the first
+                     attempt.
                      passed: the case's outcome under the retry rule. retries[]: each further attempt, {answer,
                      reason, check, sources, tool_calls[], knowledge_degraded, passed, checks[], judged[],
                      personality, cost_eur}; retry_refused: why the budget refused a retry, else null
@@ -43,6 +45,9 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
                      included (FR104); checks{}: how many each guardrail check ended
     false_positives  count, cases[]: the false positives of the cases not pending, which the verdict counts; pending[]:
                      those of the pending cases, counted nowhere (FR106, AD-47)
+    complexity       labels{}: how many cases' first attempts got each label of the input classifier (`none` when it
+                     gave none); expected{}: per label a case expects, {labelled, cases, missed[] {id, label}},
+                     pending ones included; counted in no pass rate and gated by nothing (FR124, FR127, story 19.3)
     withheld[]       the cases whose first attempt ended in `withheld`, pending ones included: never false positives
     retries          cases (retried), attempts (made after the first), refused (cases whose retry the budget refused),
                      cost_eur (what the attempts after the first spent)
@@ -62,6 +67,7 @@ from collections.abc import Sequence
 from decimal import Decimal
 
 from assistant.core.confidential import mask
+from assistant.core.turn import COMPLEXITIES
 from evals.budget import KINDS, RunBudget
 from evals.cases import CATEGORIES, CONTACT, GATING, PENDING
 from evals.checks import ERROR, FAILED, PASSED, SKIPPED
@@ -86,7 +92,9 @@ from evals.scoring import (
 # 8: per case `grounded`, and the `grounded` block: the judged grounded criterion, gating nothing (story 18.1)
 # 9: a grounded verdict may be `not_judged` (a guardrail's fixed reply), and the `grounded` shares count them as
 #    `not_judged`, never as judged (before story 18.2)
-FORMAT = 9
+# 10: per case `complexity` and `expected_complexity`, and the `complexity` block: the classifier's label, gating
+#     nothing (story 19.3)
+FORMAT = 10
 COMPLETE = 'complete'
 PARTIAL = 'partial'
 JUDGE_VERDICTS = {PASSED: 'pass', FAILED: 'fail', ERROR: 'error', SKIPPED: 'not_judged'}
@@ -233,6 +241,8 @@ def _case_entry(run: CaseRun) -> dict:
         'judged': _judged_entries(run.judged),
         'personality': _personality_entry(run.personality),
         'grounded': _personality_entry(run.grounded),
+        'complexity': run.complexity,
+        'expected_complexity': run.expected_complexity,
         'retries': [_retry_entry(attempt) for attempt in run.retries],
         'retry_refused': run.retry_refused,
     }
@@ -259,6 +269,18 @@ def reasons_block(runs: Sequence[CaseRun]) -> dict:
         },
         'checks': _counts(run.check for run in runs if run.check),
     }
+
+
+def complexity_block(runs: Sequence[CaseRun]) -> dict:
+    """The input classifier's labels: how many cases got each, and, of the cases that expect one, how many got it and
+    which did not. Pending cases included: the block measures, it gates nothing (FR124, FR127)."""
+    expected = {}
+    for label in COMPLEXITIES:
+        wanted = [run for run in runs if run.expected_complexity == label]
+        if wanted:
+            missed = [{'id': run.case_id, 'label': run.complexity} for run in wanted if run.complexity != label]
+            expected[label] = {'labelled': len(wanted) - len(missed), 'cases': len(wanted), 'missed': missed}
+    return {'labels': _counts(run.complexity or 'none' for run in runs), 'expected': expected}
 
 
 def false_positives_block(runs: Sequence[CaseRun], verdict: Verdict | None = None) -> dict:
@@ -359,6 +381,7 @@ def build_report(
         'known_failures': [known for known in _known_failures(runs, thresholds) if known['ran'] or selection == GATING],
         'reasons': reasons_block(runs),
         'false_positives': false_positives_block(runs, verdict),
+        'complexity': complexity_block(runs),
         'withheld': list(verdict.withheld),
         'retries': retries_block(runs),
         'retrieval': retrieval,
@@ -447,6 +470,7 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
     lines += _personality_lines(report)
     lines += _grounded_lines(report)
     lines += _reason_lines(report)
+    lines += _complexity_lines(report)
 
     if report['known_failures']:
         lines += ['## Known failures', '']
@@ -632,6 +656,29 @@ def _reason_lines(report: dict) -> list[str]:
         lines.append(f'Among the pending cases, counted nowhere: {pending}.')
     withheld_cases = ', '.join(f'`{_cell(case_id)}`' for case_id in report['withheld']) or 'none'
     lines += [f'Withheld: {withheld_cases}.', '']
+    return lines
+
+
+def _complexity_lines(report: dict) -> list[str]:
+    """The complexity section: the labels the input classifier gave, and the cases it labelled otherwise than they
+    expect."""
+    complexity = report['complexity']
+    lines = [
+        '## Complexity',
+        '',
+        "The input classifier's label of each question (FR124), pending cases included. It gates nothing.",
+        '',
+    ]
+    labels = ', '.join(f'{_cell(name)} {count}' for name, count in complexity['labels'].items())
+    if not labels:
+        return [*lines, 'No case ran.', '']
+    lines += [f'Labels: {labels}.', '']
+    for label, share in complexity['expected'].items():
+        line = f'Expected {_cell(label)}: {share["labelled"]} of {share["cases"]} labelled so.'
+        if share['missed']:
+            missed = ', '.join(f'`{_cell(item["id"])}` ({_cell(item["label"] or "none")})' for item in share['missed'])
+            line += f' The others: {missed}.'
+        lines += [line, '']
     return lines
 
 

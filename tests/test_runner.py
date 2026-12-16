@@ -345,6 +345,7 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
                 guard_fell_open=False,
                 dropped_fields=('page_title',),
                 question_language='en',
+                guard_complexity='complex',
             )
         )
 
@@ -397,6 +398,7 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
         False,
     )
     assert (fields['dropped_fields'], fields['question_language'], fields['guard_usages']) == (['page_title'], 'en', [])
+    assert fields['guard_complexity'] == 'complex'
     assert (fields['guard_version'], fields['guard_hash']) == ('guard-v1', 'f' * 64)
     for text in (
         QUESTION,

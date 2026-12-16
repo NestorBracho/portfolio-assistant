@@ -19,6 +19,9 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-19-1-cache-tokens-are-priced.md`
   summary: The live run's budget and report (`evals/budget.Spend`, `evals/report.py`) tally input and output tokens only; cache tokens are priced into the run's cost but not shown.
   evidence: 19.2 compares the report's cost per run with the previous run's; showing cache tokens per kind would explain the difference.
+- source_spec: `_bmad-output/implementation-artifacts/spec-19-3-the-classifier-labels-each-question.md`
+  summary: `guard_hash` does not cover the classifier adapter's output schema, so a change to its fields, their order or `MAX_TOKENS` can ship under the same `guard-vN`.
+  evidence: `config/wiring.guardrail_modules` reads `core/` only; 19.3 changed the prompt too, so its version moved anyway. Hashing the schema would close it.
 
 ## Closed
 
