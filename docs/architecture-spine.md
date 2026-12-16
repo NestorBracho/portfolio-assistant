@@ -495,7 +495,8 @@ flowchart LR
   `EVAL_RUN_BUDGET_EUR`. Nothing is written to a database. Phase 7 sends the same report to Langfuse.
   From phase 4 (story 13.1) a run asks either the gating cases or the pending ones (`--cases`, named in the report's
   `selection`), never both, so each fits the budget without raising it; pull requests and the weekly run ask the
-  gating cases, and a draft pull request calls no provider.
+  gating cases, and a draft pull request calls no provider. A manual run may also ask the gating cases of `contact`
+  alone, held to that category's minimum (2026-12-16). Only a gating run reports under the required check's name.
   *Phase 6:* the report records, per case, the model that answered, its route and the judge that graded it, and splits
   the judging cost by judge. A comparison run (`--compare-models`, AD-53) answers each case the classifier labels
   complex twice, once per model, and reports both arms side by side; it is never a gating run. The budget check's
@@ -519,6 +520,9 @@ flowchart LR
   call that stops at `max_tokens` never runs its tool calls: its text, if any, is the answer, otherwise the turn ends
   with `tool_limit`; `cut_off` reflects the last call. Thinking stays disabled on these calls (ADR 7), with the instruction
   line Anthropic recommends for tools without thinking; the `tools` cases decide whether that holds.
+  *The answer's language (2026-12-16):* when the final text is in the other language, or opens in it
+  (`core/answer_language`), `generate` makes one extra call, without tools, to have it rewritten. It shares the loop's cap
+  check and its 60 s; when it cannot be made, fails or drifts again, the first answer stands.
   *Phase 6 (FR125, FR126):* the model is chosen per turn: `LanguageModel.complete` takes the model id the router wrote
   on the turn (AD-53), and every call of the turn's loop uses it. Both models get the same prompt version, tools and
   citation contract; the prompt is never forked per model. Thinking and the output cap are settings per model

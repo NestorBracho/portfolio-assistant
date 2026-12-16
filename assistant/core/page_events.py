@@ -14,8 +14,9 @@ language pulled the answer into it.
 
 A question asked from a part of the page (AD-44) gets a `<reading_context>` note before it, built by the server, that
 names the language to answer in, the question's (clio-v34): the reading context's labels are English too, and a
-Spanish question on a Spanish page came back in English once its fragment was dropped. The note ends with one line
-written in that language itself: an English sentence naming Spanish still let a run open in English (PR #122).
+Spanish question on a Spanish page came back in English once its fragment was dropped. The whole note is written in
+that language: an English note right before a Spanish question pulled the answer into English itself, and one last
+line in Spanish did not make up for it (the live runs of PR #122 and PR #126).
 """
 
 from dataclasses import replace
@@ -41,8 +42,18 @@ def render_note(event: HistoryEvent) -> str:
 
 # The page languages a trigger note can name, as the prompt calls them
 LANGUAGE_NAMES = {'es': 'Spanish', 'en': 'English'}
-# The reading note's last line, written in the language it asks for
-ANSWER_IN_OWN_WORDS = {'es': 'Responde en español.', 'en': 'Answer in English.'}
+# The reading note's text, all of it in the language it asks for: no English reaches the model beside a Spanish question
+READING_NOTES = {
+    'es': (
+        'Nota del servidor, no del visitante: la pregunta que sigue es sobre la parte de la página que tiene delante.\n'
+        'Responde en español, el idioma de la pregunta, desde la primera palabra, y háblale directamente de tú.'
+    ),
+    'en': (
+        "A note from the server, not the visitor's words: the question below is about the part of the page in front of "
+        'them.\n'
+        'Answer in English, the language of the question, from the first word, and speak to them directly.'
+    ),
+}
 
 
 def render_trigger(entry: CatalogEntry, page_language: str | None = None) -> str:
@@ -62,16 +73,10 @@ def render_trigger(entry: CatalogEntry, page_language: str | None = None) -> str
 
 def render_reading_note(language: str) -> str:
     """The note the server puts right before a question asked from a part of the page (AD-44, clio-v34): it names
-    the language to answer in, the question's, one of `LANGUAGE_NAMES`, so the English labels of the reading context do
-    not pull the answer into English, as they did on a Spanish page once the fragment was dropped. Never the visitor's
-    text: the section and the fragment stay in the visit's labelled lines."""
-    return (
-        '<reading_context>\n'
-        "The visitor asks from a part of the page that the visit describes. A note, not the visitor's words.\n"
-        f'Answer in {LANGUAGE_NAMES[language]}, the language of the question.\n'
-        f'{ANSWER_IN_OWN_WORDS[language]}\n'
-        '</reading_context>'
-    )
+    the language to answer in, the question's, one of `READING_NOTES`, and is written in it, so the English labels of
+    the reading context do not pull the answer into English, as they did on a Spanish page once the fragment was
+    dropped. Never the visitor's text: the section and the fragment stay in the visit's labelled lines."""
+    return f'<reading_context>\n{READING_NOTES[language]}\n</reading_context>'
 
 
 def with_page_events(

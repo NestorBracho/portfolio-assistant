@@ -334,7 +334,9 @@ only reads the index.
    budget below: `gating` (the default) asks every case that is not `pending`, the ones the thresholds count;
    `pending` asks the pending cases alone (FR58), and its verdict fails only on what fails any run (a blocking check,
    a check in error or skipped, a case without a check), never on a rate. Run `--cases pending` when a story
-   adds or changes pending cases, to see how they do before the thresholds cover them.
+   adds or changes pending cases, to see how they do before the thresholds cover them. `contact` asks the gating cases
+   of that category alone, held to its own minimum, for about 0.20 EUR: run it a few times to see whether a change to
+   how Clio handles contact works before paying for a gating run, which it never replaces.
 
 Before any call it refuses, naming what is missing: an empty key, `CONFIDENTIAL_TERMS` in CI (and any case
 placeholder the list cannot fill there; CI is the `CI` environment variable, which GitHub Actions sets, so a local
@@ -365,7 +367,9 @@ core alone, so it measured another system than production's), never a pass.
 `.github/workflows/evals.yml` runs the live tier as the job `live-evals`, the check `main`'s protection will require
 once story 10.2 sets the thresholds (FR34, FR35, story 9.3; see step 3 below). It runs on every pull request to
 `main`, every Monday at 05:17 UTC on `main`, and by hand (Actions, Evaluations, Run workflow), when it measures the
-branch chosen there (`main` by default) with the cases chosen there: `gating` (the default) or `pending`. Pull
+branch chosen there (`main` by default) with the cases chosen there: `gating` (the default), `pending` or `contact`. Only a
+gating run reports as `live-evals`; the others go by `evals-pending` and `evals-contact`, so they never satisfy the
+required check. Pull
 requests and the weekly run always ask the gating cases (`run_evals --cases`, above). A **draft** pull request never
 calls a provider: the job passes at once and its summary says so; marking the pull request ready for review runs the
 live tier on it (the workflow listens for `ready_for_review`), and so does every later push while it is ready. Keep a

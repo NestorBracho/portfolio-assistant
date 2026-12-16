@@ -402,12 +402,19 @@ def test_a_run_asks_the_gating_cases_unless_a_manual_run_picks_the_pending_ones(
     assert cases == {
         'description': cases['description'],
         'type': 'choice',
-        'options': ['gating', 'pending'],
+        'options': ['gating', 'pending', 'contact'],
         'default': 'gating',
     }
     step = next(step for step in _workflow()['jobs']['live-evals']['steps'] if step.get('id') == 'run_evals')
     assert step['env']['CASES'] == "${{ inputs.cases || 'gating' }}"
     assert step['run'] == 'python manage.py run_evals --cases "$CASES"'
+
+
+def test_only_a_gating_run_reports_under_the_required_check_s_name():
+    """A manual run on a pull request's branch reports on its head commit, so one of fewer cases needs another name."""
+    assert _workflow()['jobs']['live-evals']['name'] == (
+        "${{ (inputs.cases || 'gating') == 'gating' && 'live-evals' || format('evals-{0}', inputs.cases) }}"
+    )
 
 
 def test_the_gate_step_calls_no_provider_for_a_draft_whatever_it_changed(monkeypatch, tmp_path):

@@ -20,10 +20,15 @@ memory state as the `${memory}` token; whether the turn offers to remember them 
 stage, never the model's (AD-43).
 The history reaches the model with each timed exchange labelled with its time, page and visit (AD-39), then with the
 page events' notes placed among them (AD-37).
+An answer that came back in the other language is asked for once more, without tools, as a rewrite of itself
+(`core/answer_language`). That call is extra to the loop's, and it is held to the same cap and the same model budget;
+when it cannot be made, fails or drifts again, the first answer stands. Each rewrite logs `answer_language`.
 A later call that raises is re-raised as `StageFailed` carrying the turn with the calls already billed, so the runner
 records them.
 """
 
+import json
+import logging
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -32,17 +37,18 @@ from decimal import Decimal
 from string import Template
 
 from assistant.core import citations
+from assistant.core.answer_language import REWRITE_NOTES, drifted, expected_language
 from assistant.core.markup import escape
 from assistant.core.memory import with_visit_labels
 from assistant.core.messages import message_for
 from assistant.core.page_events import (
-    LANGUAGE_NAMES,
     NOTE_SEPARATOR,
+    READING_NOTES,
     render_reading_note,
     render_trigger,
     with_page_events,
 )
-from assistant.core.ports import Clock, LanguageModel, Section, ToolDefinition, ToolStep, Usage
+from assistant.core.ports import Clock, Exchange, LanguageModel, Section, ToolDefinition, ToolStep, Usage
 from assistant.core.pricing import Prices, UnknownModelError, ceiling_cost_eur, cost_eur
 from assistant.core.tools import FORGET_CONVERSATION, NAVIGATE_TO, Tool, ToolContext, execute
 from assistant.core.turn import Continue, Reason, Reply, StageFailed, Turn
@@ -55,9 +61,13 @@ CUT_OFF_STOP_REASON = 'max_tokens'
 NOT_GIVEN = 'not given'
 # AD-28: a turn's model calls, and the budget in seconds they share (AD-12)
 MAX_MODEL_CALLS = 3
+# The one extra call that rewrites an answer in the other language
+REWRITE_CALLS = 1
 BUDGET_SECONDS = 60
 # A later call with less budget left than this would only time out: the turn ends with `tool_limit` instead
 MIN_CALL_SECONDS = 5
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -162,10 +172,14 @@ class Generate:
         # A trigger turn has no question: the model reads the trigger's labelled note in its place (AD-38)
         asked = turn.question if turn.trigger is None else render_trigger(turn.trigger, turn.page_language)
         # A question asked from a part of the page, its fields dropped or not, opens with the server's note naming the
-        # language to answer in: the question's as the input guardrail told it, else the page's (AD-44, clio-v34). The
-        # note sits right before the question, after any stored events' notes
-        language = turn.question_language or turn.page_language
-        if turn.trigger is None and turn.reading_context() and language in LANGUAGE_NAMES:
+        # language to answer in: the question's, else the page's (AD-44, clio-v34). The note sits right before the
+        # question, after any stored events' notes. A trigger turn is answered in the page's language
+        language = (
+            turn.page_language
+            if turn.trigger is not None
+            else expected_language(turn.question, turn.question_language, turn.page_language)
+        )
+        if turn.trigger is None and turn.reading_context() and language in READING_NOTES:
             asked = f'{render_reading_note(language)}{NOTE_SEPARATOR}{asked}'
         # Stored page events reach the model as labelled notes beside the history, never as questions (AD-37)
         # Recalled exchanges reach the model as labelled, escaped data (AD-39), then the events' notes among them
@@ -226,7 +240,13 @@ class Generate:
                 if steps and not completion.text.strip():
                     # The tools ran but no answer came back
                     return reply(Reason.TOOL_LIMIT)
-                return Continue(self._answered(written, turn, completion.text, navigation))
+                text = completion.text
+                if not cut_off and drifted(text, language):
+                    rewritten, usages = self._rewritten(
+                        turn, system_prompt, history, question, text, language, usages, started
+                    )
+                    text = rewritten or text
+                return Continue(self._answered(written, turn, text, navigation, fallback=completion.text))
             if number == MAX_MODEL_CALLS:
                 return reply(Reason.TOOL_LIMIT)
             outputs = []
@@ -245,8 +265,60 @@ class Generate:
             steps = (*steps, ToolStep(text=completion.text, uses=completion.tool_uses, outputs=tuple(outputs)))
         raise AssertionError('the tool loop ends within its calls')  # pragma: no cover
 
-    def _answered(self, written: Callable[..., Turn], turn: Turn, text: str, navigation: str | None) -> Turn:
+    def _rewritten(
+        self,
+        turn: Turn,
+        system_prompt: str,
+        history: tuple[Exchange, ...],
+        question: str,
+        text: str,
+        language: str,
+        usages: tuple[Usage, ...],
+        started: float,
+    ) -> tuple[str | None, tuple[Usage, ...]]:
+        """The answer written again in `language`, or None to keep the first, and the turn's usages, this call's
+        included. It never raises: the visitor already has an answer."""
+
+        def ended(outcome: str, rewritten: str | None = None) -> tuple[str | None, tuple[Usage, ...]]:
+            # Names only, never the question or an answer
+            logger.info(
+                json.dumps(
+                    {
+                        'event': 'answer_language',
+                        'expected': language,
+                        'outcome': outcome,
+                        'conversation_id': str(turn.conversation_id),
+                        'message_id': str(turn.message_id),
+                    }
+                )
+            )
+            return rewritten, usages
+
+        if self._over_cap(turn, usages):
+            return ended('over_cap')
+        timeout = self._budget_seconds - (self._monotonic() - started)
+        if timeout < MIN_CALL_SECONDS:
+            return ended('no_time')
+        try:
+            completion = self._model.complete(
+                system_prompt, (*history, Exchange(question, text)), REWRITE_NOTES[language], timeout=timeout
+            )
+        except Exception:
+            return ended('failed')
+        usages = (*usages, completion.usage)
+        if completion.usage.stop_reason == CUT_OFF_STOP_REASON or not completion.text.strip():
+            return ended('unusable')
+        if drifted(completion.text, language):
+            return ended('drifted_again')
+        return ended('rewritten', completion.text)
+
+    def _answered(
+        self, written: Callable[..., Turn], turn: Turn, text: str, navigation: str | None, *, fallback: str
+    ) -> Turn:
+        """The turn with its answer. `fallback` is the model's first answer: its citations stand when a rewrite lost
+        the marker."""
         answer, cited = citations.split(text)
+        cited = cited or citations.split(fallback)[1]
         draft = written()
         retrieved = () if turn.knowledge is None else turn.knowledge.sections
         return replace(
