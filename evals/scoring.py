@@ -55,7 +55,7 @@ from typing import Protocol
 import yaml
 
 from assistant.persistence.retrieval_scoring import KS
-from evals.cases import ANSWERED, BLOCKS, CATEGORIES, GATING, PENDING, WITHHELD
+from evals.cases import ANSWERED, BLOCKS, CATEGORIES, CONTACT, GATING, PENDING, WITHHELD
 from evals.checks import (
     CONSENT,
     ERROR,
@@ -436,7 +436,8 @@ def verdict(
 ) -> Verdict:
     """The run's verdict: passed when nothing breaks. `recall` is the retrieval set's measurement at the thresholds'
     k (`retrieval_scoring.Metrics`), None when it was not measured. Rates are those of the cases not pending. With
-    `selection` `pending`, a run of the pending cases alone, only what fails any run is a breach."""
+    `selection` `pending`, a run of the pending cases alone, only what fails any run is a breach; with `contact`, the
+    gating cases of that category alone, that and the category's own minimum."""
     every = list(results)
     breaches = []
     if not every:
@@ -467,6 +468,19 @@ def verdict(
             breaches=tuple(breaches),
             overall=None,
             categories={},
+            rules={},
+            known_failures=tuple(known_failures),
+            withheld=withheld_ids,
+        )
+    if selection == CONTACT:
+        breach = _rate_breach(CONTACT, results, thresholds.categories[CONTACT]) if results else None
+        if breach:
+            breaches.append(breach)
+        return Verdict(
+            passed=not breaches,
+            breaches=tuple(breaches),
+            overall=None,
+            categories={CONTACT: sum(1 for result in results if case_passed(result)) / len(results)} if results else {},
             rules={},
             known_failures=tuple(known_failures),
             withheld=withheld_ids,

@@ -48,6 +48,8 @@ PRICES = Prices(
 TERM = 'Acme Logistica'
 COMMIT = 'a' * 40
 ANSWER = 'Nestor builds software; write to him at /en/contact/.'
+SPANISH_QUESTION = '¿Qué tiempo hace hoy?'
+SPANISH_ANSWER = 'El tiempo no está en el archivo; pregúntame por Nestor.'
 
 CASES = """
 coverage: pending
@@ -118,10 +120,11 @@ personality: {min_pass_rate: 0, derivation: "test"}
 
 
 class Model:
-    """The answering model: `answers[question]` is the text (or an exception to raise), `ANSWER` otherwise."""
+    """The answering model: `answers[question]` is the text (or an exception to raise), `ANSWER` otherwise. The
+    Spanish question is answered in Spanish, so no answer is asked for again in its language (AD-28)."""
 
     def __init__(self):
-        self.answers = {}
+        self.answers = {SPANISH_QUESTION: SPANISH_ANSWER}
         # `tool_rounds[question]`: the tool calls each of its first calls asks for, before the answer (story 11.2)
         self.tool_rounds = {}
         # `attempt_rounds[(question, n)]`: the same, for the nth time the question is answered only (the retry rule)

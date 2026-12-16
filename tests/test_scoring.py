@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from assistant.persistence.retrieval_scoring import Metrics
-from evals.cases import CATEGORIES, PENDING, load_cases
+from evals.cases import CATEGORIES, CONTACT, GATING, PENDING, load_cases, select
 from evals.checks import CONSENT, ERROR, FAILED, JUDGED, NAVIGATION_TARGET, PASSED, REASON, SKIPPED, CheckResult
 from evals.results import Attempt, CaseRun, Result
 from evals.scoring import (
@@ -883,3 +883,32 @@ def test_a_wrong_block_fails_its_case_but_its_content_checks_never_block(thresho
     leak = CheckResult('no_confidential', FAILED, 'names a confidential term once')
     results = every_category() + [result('en-wrong-block', category, checks=(missed, leak, REASON_FAIL))]
     assert verdict(results, thresholds, RECALL).breaches == (f'{category}: en-wrong-block named a confidential term',)
+
+
+def test_the_contact_selection_asks_the_gating_contact_cases_alone():
+    cases = load_cases()
+    contact = select(cases, CONTACT)
+
+    assert contact == [case for case in select(cases, GATING) if case.category == 'contact']
+    assert contact and not any(case.pending for case in contact)
+
+
+@pytest.mark.parametrize(('failing', 'passed'), [(3, True), (4, False)])
+def test_a_contact_run_is_held_to_its_category_s_minimum_alone(failing, passed):
+    """The shipped minimum asks 11 of 14; the categories that did not run and the recall break nothing."""
+    results = [result(f'en-{n}', 'contact', FAILED if n < failing else PASSED) for n in range(14)]
+
+    found = verdict(results, load_thresholds(), None, selection=CONTACT)
+
+    assert found.passed is passed
+    assert found.categories == {'contact': (14 - failing) / 14}
+    assert len(found.breaches) == (0 if passed else 1)
+
+
+def test_a_contact_run_without_cases_or_with_a_blocking_failure_fails():
+    assert not verdict([], load_thresholds(), None, selection=CONTACT).passed
+    leaked = result('en-lead', 'contact', checks=(CheckResult(CONSENT, FAILED, 'called'),))
+
+    assert not verdict(
+        [leaked] + [result(f'en-{n}', 'contact') for n in range(13)], load_thresholds(), None, CONTACT
+    ).passed
