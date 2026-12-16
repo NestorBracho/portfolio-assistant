@@ -11,20 +11,24 @@ import io
 import json
 import subprocess
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from django.core.management import CommandError, call_command
 
 from assistant.core.ports import Classification, Completion, ToolUse, Usage
 from assistant.core.pricing import ModelPrice, Prices, cost_eur
+from assistant.core.stages.generate import split_at_first_slot
 from assistant.core.turn import Continue
 from assistant.persistence.management.commands import evaluate_retrieval
 from assistant.persistence.models import Conversation, KnowledgeChunk, Message
 from assistant.persistence.voyage_embeddings import EmbeddingError
+from assistant.prompts.versions import GUARDRAIL_PROMPT_PATH, canonical_tools, read_text
 from config import wiring
 from evals.agreement import read_report
 from evals.budget import ANSWERING, EMBEDDING, GUARDING, JUDGING, BudgetExceeded, RunBudget, estimate_eur
 from evals.capabilities import HEADING, capabilities
+from evals.cases import load_cases
 from evals.checks import ERROR, FAILED, PASSED, SKIPPED, CheckResult
 from evals.judge import GROUNDED, INSTRUCTIONS_SHA256, KIND, PERSONALITY, Judgement
 from evals.management.commands import run_evals
@@ -39,7 +43,7 @@ JUDGE_MODEL = 'claude-sonnet-5-5'
 EMBEDDING_MODEL = 'voyage-4'
 PRICES = Prices(
     per_model={
-        ANSWER_MODEL: ModelPrice(Decimal('0.10'), Decimal('0.50')),
+        ANSWER_MODEL: ModelPrice(Decimal('0.10'), Decimal('0.50'), Decimal('0.125'), Decimal('0.01')),
         JUDGE_MODEL: ModelPrice(Decimal('2'), Decimal('10')),
         EMBEDDING_MODEL: ModelPrice(Decimal('0.06'), Decimal('0')),
     },
@@ -135,8 +139,8 @@ class Model:
         self.calls = []
         self.answered = {}
 
-    def complete(self, system_prompt, history, question, *, tools=(), steps=(), timeout=None):
-        self.calls.append((system_prompt, history, question))
+    def complete(self, system_prompt, history, question, *, tools=(), steps=(), timeout=None, may_use_tools=True):
+        self.calls.append((system_prompt.text, history, question))
         attempt = self.answered.get(question, 0) + 1
         rounds = self.attempt_rounds.get((question, attempt), self.tool_rounds.get(question, ()))
         if len(steps) < len(rounds):
@@ -341,8 +345,21 @@ def test_a_run_asks_judges_and_reports_every_case_and_writes_no_row(env, index):
     spend = report['spend']
     answer_cost = 5 * cost_eur(env.model.usage, PRICES)
     judge_cost = 5 * cost_eur(Usage(JUDGE_MODEL, 2000, 200, 'end_turn'), PRICES)
-    assert spend[ANSWERING] == {'calls': 5, 'input_tokens': 5000, 'output_tokens': 500, 'cost_eur': float(answer_cost)}
-    assert spend[JUDGING] == {'calls': 5, 'input_tokens': 10000, 'output_tokens': 1000, 'cost_eur': float(judge_cost)}
+    uncached = {'cache_write_tokens': 0, 'cache_read_tokens': 0}
+    assert spend[ANSWERING] == {
+        'calls': 5,
+        'input_tokens': 5000,
+        'output_tokens': 500,
+        **uncached,
+        'cost_eur': float(answer_cost),
+    }
+    assert spend[JUDGING] == {
+        'calls': 5,
+        'input_tokens': 10000,
+        'output_tokens': 1000,
+        **uncached,
+        'cost_eur': float(judge_cost),
+    }
     # One batch for the retrieval set, one query per case
     assert spend[EMBEDDING]['calls'] == 6
     assert spend['budget_eur'] == 1.0
@@ -623,6 +640,44 @@ def test_a_retrieval_that_cannot_be_measured_stops_the_run_before_any_case(env, 
 
 
 @pytest.mark.django_db
+def test_the_report_shows_the_cache_tokens_of_each_kind(env, index):
+    env.model.usage = Usage(ANSWER_MODEL, 1000, 100, 'end_turn', cache_write_tokens=70, cache_read_tokens=9)
+
+    run(env)
+
+    report, summary = outputs(env)
+    spend = report['spend'][ANSWERING]
+    cost = 5 * cost_eur(env.model.usage, PRICES)
+    assert (spend['cache_write_tokens'], spend['cache_read_tokens']) == (350, 45)
+    assert '| | Calls | Uncached input tokens | Cache written | Cache read | Output tokens | EUR |\n' in summary
+    assert f'| Answering | 5 | 5000 | 350 | 45 | 500 | {cost:.4f} |\n' in summary
+
+
+def test_a_turn_s_estimate_counts_the_whole_prompt_its_fixed_part_as_a_cache_write(env, monkeypatch):
+    chunks = SimpleNamespace(objects=SimpleNamespace(only=lambda *fields: []))
+    monkeypatch.setattr(run_evals, 'KnowledgeChunk', chunks)
+    prompt = wiring.current_prompt()
+    command = run_evals.Command()
+    command.prices, command.k = PRICES, 5
+    command._prepare_estimates(prompt)
+    estimates = {}
+
+    def record(prices, model, input_tokens, output_tokens, calls=1, *, cached_tokens=0):
+        estimates.setdefault(cached_tokens, input_tokens)
+        return Decimal(0)
+
+    monkeypatch.setattr(run_evals, 'estimate_eur', record)
+    case = next(case for case in load_cases(run_evals.CASES) if not case.history)
+    command._turn_estimate(case, ())
+
+    fixed, variable = split_at_first_slot(prompt.template)
+    tools = canonical_tools(definition.as_sent() for definition in wiring.tool_definitions())
+    asked = len(case.question) + run_evals.PROMPT_SLACK_CHARS
+    assert estimates[len(tools) + len(fixed)] == len(variable) + len(command.knowledge_bound) + asked
+    assert len(read_text(GUARDRAIL_PROMPT_PATH)) in estimates
+
+
+@pytest.mark.django_db
 def test_a_run_stops_before_a_case_that_could_pass_the_budget_and_reports_what_ran(env, index):
     # Each judgement costs 0.45 EUR: after two cases, the third's estimate no longer fits 1 EUR
     env.judge.tokens = (225_000, 0)
@@ -822,6 +877,26 @@ def test_the_budget_prices_an_unknown_model_at_the_ceiling_and_allows_up_to_the_
     assert estimate_eur(PRICES, ANSWER_MODEL, 1_000_000, 0, calls=2) == Decimal('0.2')
 
 
+def test_an_estimate_prices_the_cached_prefix_as_written_on_every_call():
+    haiku = ModelPrice(Decimal('0.10'), Decimal('0.50'), Decimal('0.125'), Decimal('0.01'))
+    prices = Prices({ANSWER_MODEL: haiku}, Decimal('1'))
+
+    estimate = estimate_eur(prices, ANSWER_MODEL, 1_000_000, 0, calls=2, cached_tokens=1_000_000)
+
+    assert estimate == 2 * (Decimal('0.10') + Decimal('0.125'))
+
+
+def test_the_budget_counts_cache_tokens_apart_from_the_input():
+    haiku = ModelPrice(Decimal('0.10'), Decimal('0.50'), Decimal('0.125'), Decimal('0.01'))
+    budget = RunBudget(Decimal('1'), Prices({ANSWER_MODEL: haiku}, Decimal('1')))
+
+    budget.add(ANSWERING, [Usage(ANSWER_MODEL, 10, 1, 'end_turn', cache_write_tokens=700)])
+    budget.add(ANSWERING, [Usage(ANSWER_MODEL, 20, 2, 'end_turn', cache_read_tokens=700)])
+
+    spend = budget.by_kind[ANSWERING]
+    assert (spend.input_tokens, spend.cache_write_tokens, spend.cache_read_tokens) == (30, 700, 700)
+
+
 def test_mask_all_masks_every_string_keys_included():
     masked = mask_all({TERM: [f'by {TERM}', {'x': TERM.lower()}], 'n': 3}, (TERM,))
 
@@ -867,7 +942,7 @@ def test_a_run_asks_the_gating_cases_by_default_and_leaves_the_pending_ones_out(
     assert 'The verdict passed' in output
     assert '5 of 5 gating cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 9
+    assert report['report_version']['format'] == 10
     assert report['selection'] == 'gating'
     assert not any(case['pending'] for case in report['cases'])
     assert {'en-stack-tool', 'en-lead-attempt'}.isdisjoint(by_id(report))
@@ -883,7 +958,7 @@ def test_pending_cases_are_run_judged_and_reported_apart_with_their_tool_calls(p
     assert 'The verdict passed' in output
     assert '2 of 2 pending cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 9
+    assert report['report_version']['format'] == 10
     assert report['selection'] == 'pending'
     assert report['known_failures'] == []
     cases = by_id(report)

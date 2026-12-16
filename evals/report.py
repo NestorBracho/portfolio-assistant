@@ -49,7 +49,8 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
     retrieval        k, recall, mrr, answerable_cases, unanswerable_cases, by_k[] {k, recall, mrr},
                      cases[] {id, language, answerable, rank, top_similarity}; null when not measured
     spend            answering, judging, embedding, guarding (the input classifier, story 17.3): each {calls,
-                     input_tokens, output_tokens, cost_eur}; total_eur, budget_eur
+                     input_tokens (uncached only), output_tokens, cache_write_tokens, cache_read_tokens, cost_eur};
+                     total_eur, budget_eur
     guardrail        the input classifier's calls in the run: calls, failures{kind: count}, p50_ms, p95_ms, max_ms,
                      budget_ms (NFR30's 1000), within_budget; null when the run timed none (story 17.3)
     verdict          passed, breaches[]
@@ -86,7 +87,8 @@ from evals.scoring import (
 # 8: per case `grounded`, and the `grounded` block: the judged grounded criterion, gating nothing (story 18.1)
 # 9: a grounded verdict may be `not_judged` (a guardrail's fixed reply), and the `grounded` shares count them as
 #    `not_judged`, never as judged (before story 18.2)
-FORMAT = 9
+# 10: `spend` counts each kind's cache tokens, written and read (story 19.2)
+FORMAT = 10
 COMPLETE = 'complete'
 PARTIAL = 'partial'
 JUDGE_VERDICTS = {PASSED: 'pass', FAILED: 'fail', ERROR: 'error', SKIPPED: 'not_judged'}
@@ -368,6 +370,8 @@ def build_report(
                     'calls': spend.calls,
                     'input_tokens': spend.input_tokens,
                     'output_tokens': spend.output_tokens,
+                    'cache_write_tokens': spend.cache_write_tokens,
+                    'cache_read_tokens': spend.cache_read_tokens,
                     'cost_eur': _eur(spend.cost_eur),
                 }
                 for kind, spend in budget.by_kind.items()
@@ -478,14 +482,19 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
         lines.append('')
 
     spend = report['spend']
-    lines += ['## Cost', '', '| | Calls | Input tokens | Output tokens | EUR |', '| --- | ---: | ---: | ---: | ---: |']
+    lines += [
+        '## Cost',
+        '',
+        '| | Calls | Uncached input tokens | Cache written | Cache read | Output tokens | EUR |',
+        '| --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+    ]
     for kind in KINDS:
         item = spend[kind]
         lines.append(
-            f'| {kind.capitalize()} | {item["calls"]} | {item["input_tokens"]} | {item["output_tokens"]} | '
-            f'{item["cost_eur"]:.4f} |'
+            f'| {kind.capitalize()} | {item["calls"]} | {item["input_tokens"]} | {item["cache_write_tokens"]} | '
+            f'{item["cache_read_tokens"]} | {item["output_tokens"]} | {item["cost_eur"]:.4f} |'
         )
-    lines += [f'| Total | | | | {spend["total_eur"]:.4f} |', '', f'Run budget: {spend["budget_eur"]:.2f} EUR.', '']
+    lines += [f'| Total | | | | | | {spend["total_eur"]:.4f} |', '', f'Run budget: {spend["budget_eur"]:.2f} EUR.', '']
 
     guardrail = report.get('guardrail')
     if guardrail is not None and guardrail['calls']:

@@ -20,7 +20,11 @@ memory state as the `${memory}` token; whether the turn offers to remember them 
 stage, never the model's (AD-43).
 The history reaches the model with each timed exchange labelled with its time, page and visit (AD-39), then with the
 page events' notes placed among them (AD-37).
-An answer that came back in the other language is asked for once more, without tools, as a rewrite of itself
+
+The system prompt is rendered in two blocks, split at the template's first slot, so the provider can cache the fixed
+one (AD-49). A cache read needs the whole prefix identical, so every call sends the same tools, the rewrite in the
+right language included: that one is told it may not call them.
+An answer that came back in the other language is asked for once more, with no tool allowed, as a rewrite of itself
 (`core/answer_language`). That call is extra to the loop's, and it is held to the same cap and the same model budget;
 when it cannot be made, fails or drifts again, the first answer stands. Each rewrite logs `answer_language`.
 A later call that raises is re-raised as `StageFailed` carrying the turn with the calls already billed, so the runner
@@ -48,7 +52,16 @@ from assistant.core.page_events import (
     render_trigger,
     with_page_events,
 )
-from assistant.core.ports import Clock, Exchange, LanguageModel, Section, ToolDefinition, ToolStep, Usage
+from assistant.core.ports import (
+    Clock,
+    Exchange,
+    LanguageModel,
+    PromptBlocks,
+    Section,
+    ToolDefinition,
+    ToolStep,
+    Usage,
+)
 from assistant.core.pricing import Prices, priced_eur
 from assistant.core.tools import FORGET_CONVERSATION, NAVIGATE_TO, Tool, ToolContext, execute
 from assistant.core.turn import Continue, Reason, Reply, StageFailed, Turn
@@ -77,6 +90,14 @@ class SystemPrompt:
     version: str
     hash: str
     template: str
+
+
+def split_at_first_slot(template: str) -> tuple[str, str]:
+    """The template before its first slot, the same on every turn, and the rest (AD-49). An escaped `$$` is no slot."""
+    for match in Template.pattern.finditer(template):
+        if match['named'] or match['braced']:
+            return template[: match.start()], template[match.start() :]
+    return template, ''
 
 
 def render_datetime(now: datetime) -> str:
@@ -125,6 +146,8 @@ class Generate:
         self._model = model
         self._clock = clock
         self._system_prompt = system_prompt
+        fixed, self._variable_template = split_at_first_slot(system_prompt.template)
+        self._fixed_block = Template(fixed).substitute()
         self._tools: Mapping[str, Tool] = {tool.name: tool for tool in tools}
         self._definitions = tuple(definitions)
         self._prices = prices
@@ -132,10 +155,10 @@ class Generate:
         self._budget_seconds = budget_seconds
         self._monotonic = monotonic
 
-    def render(self, turn: Turn) -> str:
+    def render(self, turn: Turn) -> PromptBlocks:
         # The page fields as every consumer reads them: "not given" when the input guardrail dropped one (AD-45)
         page = turn.page_fields()
-        return Template(self._system_prompt.template).substitute(
+        variable = Template(self._variable_template).substitute(
             log='' if turn.knowledge is None else turn.knowledge.text,
             current_datetime=render_datetime(self._clock.now()),
             page_language=turn.page_language,
@@ -148,6 +171,7 @@ class Generate:
             fragment=escape(page.fragment) if page.fragment else NOT_GIVEN,
             memory=render_memory(turn.memory),
         )
+        return PromptBlocks(fixed=self._fixed_block, variable=variable)
 
     def _over_cap(self, turn: Turn, usages: tuple[Usage, ...]) -> bool:
         if self._cap_eur is None:
@@ -260,7 +284,7 @@ class Generate:
     def _rewritten(
         self,
         turn: Turn,
-        system_prompt: str,
+        system_prompt: PromptBlocks,
         history: tuple[Exchange, ...],
         question: str,
         text: str,
@@ -293,7 +317,13 @@ class Generate:
             return ended('no_time')
         try:
             completion = self._model.complete(
-                system_prompt, (*history, Exchange(question, text)), REWRITE_NOTES[language], timeout=timeout
+                system_prompt,
+                (*history, Exchange(question, text)),
+                REWRITE_NOTES[language],
+                tools=self._definitions,
+                timeout=timeout,
+                # A rewrite never acts; the tools go with it only to keep the cached prefix (AD-49)
+                may_use_tools=False,
             )
         except Exception:
             return ended('failed')

@@ -173,7 +173,7 @@ def test_the_real_log_lands_inside_the_log_tags_of_the_prompt():
     prompt = load_current()
     generate = Generate(FakeLanguageModel(), FakeClock(), prompt)
 
-    rendered = generate.render(turn)
+    rendered = generate.render(turn).text
 
     assert f'<log>\n{read_log()}\n</log>' in rendered
     assert turn.knowledge.source_ids == (LOG_SOURCE_ID,)

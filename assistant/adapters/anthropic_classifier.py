@@ -3,7 +3,8 @@
 One synchronous call per turn to `GUARDRAIL_MODEL`, on a client of its own: `timeout=GUARDRAIL_TIMEOUT_S` (1.5 s by
 default) and no retry, outside the 60 s budget of `generate` (AD-12). Thinking is off and `max_tokens` is one the
 schema's longest answer always fits in. The system prompt is `prompts/guardrail.md`, read by the wiring; the user
-message is the visitor's fields, each escaped inside a label the prompt calls data, so no text can close a label.
+message is the visitor's fields, each escaped inside a label the prompt calls data, so no text can close a label. The
+whole system prompt is fixed, so it goes as one block marked for the provider's cache (AD-49).
 
 The output is structured (`output_config.format`, a JSON schema), as the judge's (AD-23): `verdict` (`pass`,
 `injection`, `off_topic`), `language` (`es`, `en`, `unknown`) and `drop` (page field names), compared
@@ -19,6 +20,7 @@ from collections.abc import Mapping
 
 import anthropic
 
+from assistant.adapters.anthropic_cache import cached_block
 from assistant.adapters.anthropic_usage import usage_of
 from assistant.core.markup import escape
 from assistant.core.ports import Classification
@@ -121,7 +123,7 @@ class AnthropicClassifier:
             response = self._client.messages.create(
                 model=self.model,
                 max_tokens=MAX_TOKENS,
-                system=self._instructions,
+                system=[cached_block(self._instructions)],
                 messages=[{'role': 'user', 'content': render_fields(question, page_fields)}],
                 thinking={'type': 'disabled'},
                 output_config={'format': {'type': 'json_schema', 'schema': SCHEMA}},

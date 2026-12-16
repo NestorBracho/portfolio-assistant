@@ -57,9 +57,9 @@ class FakeLanguageModel:
         self.calls = []
         self.requests = []
 
-    def complete(self, system_prompt, history, question, *, tools=(), steps=(), timeout=None):
-        self.calls.append((system_prompt, history, question))
-        self.requests.append({'tools': tools, 'steps': steps, 'timeout': timeout})
+    def complete(self, system_prompt, history, question, *, tools=(), steps=(), timeout=None, may_use_tools=True):
+        self.calls.append((system_prompt.text, history, question))
+        self.requests.append({'tools': tools, 'steps': steps, 'timeout': timeout, 'may_use_tools': may_use_tools})
         if not self.script:
             return self.completion
         answer = self.script[min(len(self.requests), len(self.script)) - 1]
