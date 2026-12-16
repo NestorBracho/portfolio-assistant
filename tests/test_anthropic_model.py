@@ -298,3 +298,15 @@ def test_settings_refuse_an_output_cap_of_300_or_less(monkeypatch, value):
 
 def test_settings_accept_a_higher_output_cap(monkeypatch):
     assert _load_settings(monkeypatch, ANTHROPIC_MAX_TOKENS='2048', **SETTINGS).ANTHROPIC_MAX_TOKENS == 2048
+
+
+def test_the_cache_tokens_are_read_apart_from_the_uncached_input():
+    # Story 19.1 (FR114): `input_tokens` stays the uncached input only
+    response = _response()
+    response.usage = SimpleNamespace(
+        input_tokens=30, output_tokens=42, cache_creation_input_tokens=0, cache_read_input_tokens=4000
+    )
+
+    completion = AnthropicModel('claude-haiku-5-5', client=FakeClient(response)).complete(SYSTEM_PROMPT, (), QUESTION)
+
+    assert completion.usage == Usage('claude-haiku-5-5-20261001', 30, 42, 'end_turn', 0, 4000)

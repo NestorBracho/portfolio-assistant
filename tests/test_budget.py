@@ -219,6 +219,7 @@ def test_the_cap_prices_and_rate_default_to_todays_values(monkeypatch):
         'ANTHROPIC_PRICE_CHEAP_OUTPUT_USD_PER_MTOK',
         'ANTHROPIC_PRICE_STRONG_INPUT_USD_PER_MTOK',
         'ANTHROPIC_PRICE_STRONG_OUTPUT_USD_PER_MTOK',
+        *CACHE_PRICE_VARIABLES,
         'ANTHROPIC_USD_TO_EUR',
         'EMBEDDING_MODEL',
         'EMBEDDING_PRICE_USD_PER_MTOK',
@@ -237,6 +238,11 @@ def test_the_cap_prices_and_rate_default_to_todays_values(monkeypatch):
     assert prices.price_for('claude-haiku-5-5').output_usd_per_mtok == Decimal('0.50')
     assert prices.price_for('claude-sonnet-5-5').input_usd_per_mtok == Decimal('2')
     assert prices.price_for('claude-sonnet-5-5').output_usd_per_mtok == Decimal('10')
+    # The 5-minute cache write and the cache read, as checked on 2026-12-14 (story 19.1)
+    assert prices.price_for('claude-haiku-5-5').cache_write_usd_per_mtok == Decimal('0.125')
+    assert prices.price_for('claude-haiku-5-5').cache_read_usd_per_mtok == Decimal('0.01')
+    assert prices.price_for('claude-sonnet-5-5').cache_write_usd_per_mtok == Decimal('2.50')
+    assert prices.price_for('claude-sonnet-5-5').cache_read_usd_per_mtok == Decimal('0.10')
     assert prices.usd_to_eur == Decimal('1.00')
 
 
@@ -310,10 +316,19 @@ def test_a_rate_of_zero_stops_startup(monkeypatch):
         _load_settings(monkeypatch, ANTHROPIC_USD_TO_EUR='0', **SETTINGS)
 
 
+CACHE_PRICE_VARIABLES = tuple(
+    f'ANTHROPIC_PRICE_{slot}_CACHE_{side}_USD_PER_MTOK'
+    for slot in ('CHEAP', 'STRONG', 'GUARDRAIL')
+    for side in ('WRITE', 'READ')
+)
+
+
 def _without_prices(monkeypatch):
     for slot in ('CHEAP', 'STRONG'):
         for side in ('INPUT', 'OUTPUT'):
             monkeypatch.delenv(f'ANTHROPIC_PRICE_{slot}_{side}_USD_PER_MTOK', raising=False)
+    for name in CACHE_PRICE_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
 
 
 def test_a_known_model_takes_its_own_default_price_whichever_slot_names_it(monkeypatch):
@@ -321,8 +336,66 @@ def test_a_known_model_takes_its_own_default_price_whichever_slot_names_it(monke
     module = _load_settings(
         monkeypatch, ANTHROPIC_MODEL_CHEAP='claude-sonnet-5-5', ANTHROPIC_MODEL_STRONG='claude-haiku-5-5', **SETTINGS
     )
-    assert module.MODEL_PRICES.price_for('claude-haiku-5-5') == ModelPrice(Decimal('0.10'), Decimal('0.50'))
-    assert module.MODEL_PRICES.price_for('claude-sonnet-5-5') == ModelPrice(Decimal('2'), Decimal('10'))
+    assert module.MODEL_PRICES.price_for('claude-haiku-5-5') == ModelPrice(
+        Decimal('0.10'), Decimal('0.50'), Decimal('0.125'), Decimal('0.01')
+    )
+    assert module.MODEL_PRICES.price_for('claude-sonnet-5-5') == ModelPrice(
+        Decimal('2'), Decimal('10'), Decimal('2.50'), Decimal('0.10')
+    )
+
+
+def test_opus_is_known_with_its_cache_rates(monkeypatch):
+    _without_prices(monkeypatch)
+    module = _load_settings(monkeypatch, ANTHROPIC_MODEL_STRONG='claude-opus-5-5', **SETTINGS)
+    assert module.MODEL_PRICES.price_for('claude-opus-5-5') == ModelPrice(
+        Decimal('4'), Decimal('20'), Decimal('5'), Decimal('0.20')
+    )
+
+
+def test_the_cache_rates_take_their_environment_overrides(monkeypatch):
+    _without_prices(monkeypatch)
+    module = _load_settings(
+        monkeypatch,
+        ANTHROPIC_PRICE_CHEAP_CACHE_WRITE_USD_PER_MTOK='0.2',
+        ANTHROPIC_PRICE_CHEAP_CACHE_READ_USD_PER_MTOK='0.02',
+        **SETTINGS,
+    )
+    price = module.MODEL_PRICES.price_for(module.ANTHROPIC_MODEL_CHEAP)
+    assert (price.cache_write_usd_per_mtok, price.cache_read_usd_per_mtok) == (Decimal('0.2'), Decimal('0.02'))
+
+
+@pytest.mark.parametrize('side', ['WRITE', 'READ'])
+def test_one_cache_rate_without_the_other_stops_startup(monkeypatch, side):
+    _without_prices(monkeypatch)
+    with pytest.raises(
+        ImproperlyConfigured,
+        match='Set both ANTHROPIC_PRICE_CHEAP_CACHE_WRITE_USD_PER_MTOK and '
+        'ANTHROPIC_PRICE_CHEAP_CACHE_READ_USD_PER_MTOK, or neither',
+    ):
+        _load_settings(monkeypatch, **{f'ANTHROPIC_PRICE_CHEAP_CACHE_{side}_USD_PER_MTOK': '0.2'}, **SETTINGS)
+
+
+def test_a_cache_rate_of_zero_stops_startup(monkeypatch):
+    _without_prices(monkeypatch)
+    with pytest.raises(ImproperlyConfigured, match='ANTHROPIC_PRICE_STRONG_CACHE_READ_USD_PER_MTOK'):
+        _load_settings(
+            monkeypatch,
+            ANTHROPIC_PRICE_STRONG_CACHE_WRITE_USD_PER_MTOK='2.5',
+            ANTHROPIC_PRICE_STRONG_CACHE_READ_USD_PER_MTOK='0',
+            **SETTINGS,
+        )
+
+
+def test_another_model_may_be_priced_without_cache_rates(monkeypatch):
+    _without_prices(monkeypatch)
+    module = _load_settings(
+        monkeypatch,
+        ANTHROPIC_MODEL_CHEAP='claude-new-1',
+        ANTHROPIC_PRICE_CHEAP_INPUT_USD_PER_MTOK='1',
+        ANTHROPIC_PRICE_CHEAP_OUTPUT_USD_PER_MTOK='5',
+        **SETTINGS,
+    )
+    assert module.MODEL_PRICES.price_for('claude-new-1') == ModelPrice(Decimal('1'), Decimal('5'))
 
 
 @pytest.mark.parametrize('slot', ['CHEAP', 'STRONG'])

@@ -448,7 +448,10 @@ def test_the_default_judge_is_priced_for_evaluation_only(monkeypatch):
 
     module = _load_settings(monkeypatch, **SETTINGS)
 
-    assert module.EVAL_PRICES.price_for('claude-sonnet-5-5') == ModelPrice(Decimal('2'), Decimal('10'))
+    # With its known cache rates (story 19.1)
+    assert module.EVAL_PRICES.price_for('claude-sonnet-5-5') == ModelPrice(
+        Decimal('2'), Decimal('10'), Decimal('2.50'), Decimal('0.10')
+    )
     assert 'claude-sonnet-5-5' not in module.MODEL_PRICES.per_model
     for model, price in module.MODEL_PRICES.per_model.items():
         assert module.EVAL_PRICES.price_for(model) == price
@@ -512,7 +515,24 @@ def test_a_judge_price_equal_to_the_configured_one_is_accepted(monkeypatch):
         monkeypatch, EVAL_JUDGE_PRICE_INPUT_USD_PER_MTOK='2.0', EVAL_JUDGE_PRICE_OUTPUT_USD_PER_MTOK='10', **SETTINGS
     )
 
-    assert module.EVAL_PRICES.price_for('claude-sonnet-5-5') == ModelPrice(Decimal('2'), Decimal('10'))
+    # The cache rates are inherited from the price already configured (story 19.1)
+    assert module.EVAL_PRICES.price_for('claude-sonnet-5-5') == ModelPrice(
+        Decimal('2'), Decimal('10'), Decimal('2.50'), Decimal('0.10')
+    )
+
+
+def test_a_set_judge_price_inherits_the_known_cache_rates_of_its_model(monkeypatch):
+    module = _load_settings(
+        monkeypatch,
+        EVAL_JUDGE_MODEL='claude-opus-5-5',
+        EVAL_JUDGE_PRICE_INPUT_USD_PER_MTOK='4',
+        EVAL_JUDGE_PRICE_OUTPUT_USD_PER_MTOK='20',
+        **SETTINGS,
+    )
+
+    assert module.EVAL_PRICES.price_for('claude-opus-5-5') == ModelPrice(
+        Decimal('4'), Decimal('20'), Decimal('5'), Decimal('0.20')
+    )
 
 
 def test_an_invalid_judge_price_stops_startup(monkeypatch):
@@ -576,3 +596,19 @@ def test_the_scripted_judge_can_script_an_error_and_refuses_anything_else():
     assert _statuses(ScriptedJudge({CRITERIA[0]: ERROR}).judge(REQUEST)) == [ERROR, PASSED]
     with pytest.raises(ValueError):
         ScriptedJudge({CRITERIA[0]: 'skipped'})
+
+
+def test_the_judges_cache_tokens_are_kept_and_priced():
+    # Story 19.1 (FR114, AD-15): cache tokens without a configured rate count at the ceiling, never as free
+    response = _response()
+    response.usage = SimpleNamespace(
+        input_tokens=1000, output_tokens=100, cache_creation_input_tokens=0, cache_read_input_tokens=5000
+    )
+    judge, _, _ = _judge(response)
+
+    judgement = judge.judge(REQUEST)
+
+    [usage] = judgement.usages
+    assert (usage.input_tokens, usage.cache_write_tokens, usage.cache_read_tokens) == (1000, 0, 5000)
+    # PRICES has no cache rate: the whole call at the ceiling, its cache reads at the highest input rate
+    assert judgement.cost_eur == Decimal('0.003') + Decimal(5000) * 2 / 1_000_000

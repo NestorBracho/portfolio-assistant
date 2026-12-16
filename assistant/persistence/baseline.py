@@ -6,10 +6,14 @@ against the conversations (by status and visitor type). The command prints one r
 compares a phase 1 run with a phase 2 run line by line. Story 18.1 adds, after the tools, what the guardrails did: the
 blocks per reason and per check, the page fields dropped, the fall-opens and the latency of blocked turns against
 answered ones (FR109, NFR30). Story 16.7 adds, after them, how many turns carried reading context and what they cost
-(NFR29).
+(NFR29). Story 19.1 (FR114, FR134) counts an unpriced message at the ceiling instead of as zero, its answering tokens
+(cache tokens included) at the highest configured prices plus its recorded classifier and embedding costs, as the
+cap's spend does, and adds to the cost section the cost by component and the cache tokens written and read.
 
 The `baseline_report` command reads `Message.objects.values(*METRIC_FIELDS)` for a UTC date range and hands the rows
-to `report()`, with the leads created in the same range as `LEAD_FIELDS` rows, then prints `render()` of the result.
+to `report()`, with the leads created in the same range as `LEAD_FIELDS` rows and the configured prices, then prints
+`render()` of the result. `report()` gives every row a `counted_cost_eur` (its cost, or its ceiling when unpriced)
+before the sections read it.
 This module imports no Django: a row is any mapping with the keys in `METRIC_FIELDS` (or `LEAD_FIELDS`), so its tests
 need no database.
 
@@ -26,6 +30,8 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
+from assistant.core.ports import Usage
+from assistant.core.pricing import Prices, ceiling_cost_eur
 from assistant.core.turn import READING_CONTEXT, Reason
 
 # The only columns the report reads. No visitor text, ever.
@@ -58,7 +64,26 @@ METRIC_FIELDS = (
     # Story 16.7 (NFR29): which reading-context fields a turn carried, by name (`section`, `fragment`); never their
     # text, which is not stored
     'reading_context',
+    # Story 19.1 (FR114, FR134): the answering model's cache tokens and the cost by component
+    'cache_write_tokens',
+    'cache_read_tokens',
+    'cost_answering_eur',
+    'cost_classifier_eur',
+    'cost_embedding_eur',
 )
+
+# What `report()` adds to every row: the message's cost as the report counts it, and an unpriced message's answering
+# tokens at the ceiling (None when priced)
+COUNTED_COST = 'counted_cost_eur'
+ANSWERING_CEILING = 'answering_ceiling_eur'
+# The tokens of a message's answering calls, cache tokens included
+ANSWERING_TOKENS = ('input_tokens', 'output_tokens', 'cache_write_tokens', 'cache_read_tokens')
+COMPONENTS = (
+    ('answering', 'cost_answering_eur'),
+    ('classifier', 'cost_classifier_eur'),
+    ('embedding', 'cost_embedding_eur'),
+)
+COMPONENT_FIELDS = tuple(field for _, field in COMPONENTS)
 
 # The only columns of a lead the report reads: never its name, company, email or message (NFR16)
 LEAD_FIELDS = ('conversation_id', 'status', 'visitor_type')
@@ -125,24 +150,73 @@ def latency(rows: Sequence[Row]) -> Section:
     )
 
 
+def _has_answering_tokens(row: Row) -> bool:
+    return any(row.get(name) is not None for name in ANSWERING_TOKENS)
+
+
+def _unpriced(row: Row) -> bool:
+    """A message saved without a cost (django_store's `cost_unknown` path) that billed tokens or recorded a
+    component."""
+    return row['cost_eur'] is None and (
+        _has_answering_tokens(row) or any(row.get(field) is not None for field in COMPONENT_FIELDS)
+    )
+
+
+def _answering_ceiling_eur(row: Row, prices: Prices) -> Decimal | None:
+    """An unpriced message's answering tokens, cache tokens included, at the highest configured prices (AD-15), when
+    its answering cost is not recorded; None otherwise."""
+    if not _unpriced(row) or row.get('cost_answering_eur') is not None or not _has_answering_tokens(row):
+        return None
+    tokens = {name: row.get(name) or 0 for name in ANSWERING_TOKENS}
+    return ceiling_cost_eur(Usage(model_id='', stop_reason='', **tokens), prices)
+
+
+def _counted_eur(row: Row, answering_ceiling: Decimal | None) -> Decimal:
+    if row['cost_eur'] is not None:
+        return row['cost_eur']
+    recorded = sum((row.get(field) or Decimal(0) for field in COMPONENT_FIELDS), Decimal(0))
+    return recorded + (answering_ceiling or Decimal(0))
+
+
+def counted_cost_eur(row: Row, prices: Prices) -> Decimal:
+    """A message's cost as the cap's spend counts it (`spend_eur`): its stored cost, else its recorded components plus,
+    when its answering cost is not recorded, its answering tokens at the ceiling; never zero for billed tokens."""
+    return _counted_eur(row, _answering_ceiling_eur(row, prices))
+
+
+def _total(rows: Iterable[Row]) -> Decimal:
+    """The rows' counted cost; a row that did not pass through `report()` counts its stored cost alone."""
+    return sum((row.get(COUNTED_COST, row['cost_eur'] or Decimal(0)) for row in rows), Decimal(0))
+
+
 def cost(rows: Sequence[Row]) -> Section:
-    total = sum((row['cost_eur'] or Decimal(0) for row in rows), Decimal(0))
+    """The total and the average per conversation, unpriced messages counted at the ceiling; then how many messages
+    recorded their components (from story 19.1), the cost by component, an unrecorded answering cost of an unpriced
+    message at the ceiling, and the answering model's cache tokens written and read. Over a range with no priced
+    message older than story 19.1, the component lines add up to the total."""
+    total = _total(rows)
     conversations = len({row['conversation_id'] for row in rows})
     average = _eur(total / conversations) if conversations else NOT_AVAILABLE
-    # Billed tokens whose price was unknown at save time (django_store's cost_unknown path): spend the total misses
-    unpriced = sum(
-        1
-        for row in rows
-        if row['cost_eur'] is None and (row['input_tokens'] is not None or row['output_tokens'] is not None)
-    )
-    return Section(
-        'Cost, all reasons',
-        (
-            ('total', _eur(total)),
-            ('average per conversation', average),
-            ('unpriced messages', f'{unpriced} (counted as 0)'),
-        ),
-    )
+    unpriced = sum(1 for row in rows if _unpriced(row))
+    # From story 19.1 a message with any call records its components, and one with an answering call its cache tokens
+    recorded = [
+        row for row in rows if any(row.get(field) is not None for field in (*COMPONENT_FIELDS, 'cache_write_tokens'))
+    ]
+    lines = [
+        ('total', _eur(total)),
+        ('average per conversation', average),
+        ('unpriced messages', f'{unpriced} (counted at the ceiling)'),
+        ('recorded by component', str(len(recorded))),
+    ]
+    for name, field in COMPONENTS:
+        amount = sum((row.get(field) or Decimal(0) for row in rows), Decimal(0))
+        if name == 'answering':
+            # An unrecorded answering cost of an unpriced message is the ceiling the total counted for it
+            amount += sum((row.get(ANSWERING_CEILING) or Decimal(0) for row in rows), Decimal(0))
+        lines.append((f'cost {name}', _eur(amount)))
+    for label, field in (('cache tokens written', 'cache_write_tokens'), ('cache tokens read', 'cache_read_tokens')):
+        lines.append((label, str(sum(row.get(field) or 0 for row in rows))))
+    return Section('Cost, all reasons', tuple(lines))
 
 
 def cut_off(rows: Sequence[Row]) -> Section:
@@ -234,14 +308,14 @@ def tools(rows: Sequence[Row]) -> Section:
 def _mean_cost(rows: Sequence[Row]) -> str:
     if not rows:
         return NOT_AVAILABLE
-    total = sum((row['cost_eur'] or Decimal(0) for row in rows), Decimal(0))
-    return _eur(total / len(rows))
+    return _eur(_total(rows) / len(rows))
 
 
 def reading_context(rows: Sequence[Row]) -> Section:
     """Story 16.7 (NFR29): the share of messages whose turn carried reading context (a section, a fragment or both),
-    and the mean cost of a message with and without it, unpriced ones counted as 0. Over the messages that recorded it
-    (`reading_context` not null), so a range that spans the deploy is not diluted by older ones. Prints no text."""
+    and the mean cost of a message with and without it, unpriced ones counted at the ceiling (story 19.1). Over the
+    messages that recorded it (`reading_context` not null), so a range that spans the deploy is not diluted by older
+    ones. Prints no text."""
     recorded = [row for row in rows if row.get('reading_context') is not None]
     carried = [row for row in recorded if row['reading_context']]
     without = [row for row in recorded if not row['reading_context']]
@@ -299,6 +373,11 @@ def guardrails(rows: Sequence[Row]) -> Section:
     return Section('Guardrails, all reasons (nearest rank)', tuple(lines))
 
 
+def _with_counted_cost(row: Row, prices: Prices) -> dict[str, object]:
+    ceiling = _answering_ceiling_eur(row, prices)
+    return {**row, COUNTED_COST: _counted_eur(row, ceiling), ANSWERING_CEILING: ceiling}
+
+
 # In print order. The leads print after them, last
 SECTIONS: tuple[Callable[[Sequence[Row]], Section], ...] = (
     volume,
@@ -313,8 +392,9 @@ SECTIONS: tuple[Callable[[Sequence[Row]], Section], ...] = (
 )
 
 
-def report(rows: Iterable[Row], lead_rows: Iterable[Row] = ()) -> list[Section]:
-    rows = list(rows)
+def report(rows: Iterable[Row], lead_rows: Iterable[Row] = (), *, prices: Prices) -> list[Section]:
+    """The sections, from the message rows, the lead rows and the prices an unpriced message is counted with."""
+    rows = [_with_counted_cost(row, prices) for row in rows]
     return [*(build(rows) for build in SECTIONS), leads(rows, list(lead_rows))]
 
 

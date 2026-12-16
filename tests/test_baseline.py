@@ -8,9 +8,20 @@ from pathlib import Path
 
 import pytest
 
+from assistant.core.pricing import ModelPrice, Prices
 from assistant.core.turn import Reason
 from assistant.persistence import baseline
-from assistant.persistence.baseline import Section, percentile, render, report
+from assistant.persistence.baseline import Section, percentile, render
+
+# The prices an unpriced message is counted with: a ceiling of 1 USD in, 5 out, 1.25 cache write and 1 cache read
+# (the highest input rate, above the configured 0.1) per million tokens, at 1 EUR per USD
+PRICES = Prices(
+    per_model={
+        'claude-cheap': ModelPrice(Decimal('0.5'), Decimal('5'), Decimal('1.25'), Decimal('0.05')),
+        'claude-strong': ModelPrice(Decimal('1'), Decimal('2'), Decimal('1'), Decimal('0.1')),
+    },
+    usd_to_eur=Decimal(1),
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 CONVERSATIONS = [uuid.uuid4() for _ in range(3)]
@@ -36,6 +47,11 @@ def row(
     dropped_fields=None,
     guard_fell_open=None,
     reading_context=None,
+    cache_write_tokens=None,
+    cache_read_tokens=None,
+    cost_answering_eur=None,
+    cost_classifier_eur=None,
+    cost_embedding_eur=None,
 ):
     return {
         'conversation_id': conversation,
@@ -57,7 +73,16 @@ def row(
         'dropped_fields': dropped_fields,
         'guard_fell_open': guard_fell_open,
         'reading_context': reading_context,
+        'cache_write_tokens': cache_write_tokens,
+        'cache_read_tokens': cache_read_tokens,
+        'cost_answering_eur': cost_answering_eur,
+        'cost_classifier_eur': cost_classifier_eur,
+        'cost_embedding_eur': cost_embedding_eur,
     }
+
+
+def report(rows, lead_rows=()):
+    return baseline.report(rows, lead_rows, prices=PRICES)
 
 
 def known_set():
@@ -120,7 +145,7 @@ def test_the_known_set():
     cost = numbers['Cost, all reasons']
     assert cost['total'] == '0.030000 EUR'
     assert cost['average per conversation'] == '0.010000 EUR'
-    assert cost['unpriced messages'] == '0 (counted as 0)'
+    assert cost['unpriced messages'] == '0 (counted at the ceiling)'
     assert numbers['Cut-off answers'] == {'cut off': '2', 'answered': '20', 'share': '10.0 %'}
 
 
@@ -134,7 +159,13 @@ def test_the_average_counts_every_conversation_and_rounds_to_the_stored_precisio
     assert cost == {
         'total': '0.000001 EUR',
         'average per conversation': '0.000000 EUR',
-        'unpriced messages': '0 (counted as 0)',
+        'unpriced messages': '0 (counted at the ceiling)',
+        'recorded by component': '0',
+        'cost answering': '0.000000 EUR',
+        'cost classifier': '0.000000 EUR',
+        'cost embedding': '0.000000 EUR',
+        'cache tokens written': '0',
+        'cache tokens read': '0',
     }
 
 
@@ -144,8 +175,9 @@ def test_euros_round_half_up_at_a_tie():
     assert lines(report(rows))['Cost, all reasons']['average per conversation'] == '0.000001 EUR'
 
 
-def test_messages_with_tokens_but_no_cost_are_counted_as_unpriced():
+def test_messages_with_tokens_but_no_cost_are_counted_as_unpriced_at_the_ceiling():
     rows = [
+        # Before story 19.1: no cache tokens, no components. 1200 x 1 + 300 x 5 = 2700 USD per million
         row(CONVERSATIONS[0], cost_eur=None, input_tokens=1200, output_tokens=300),
         row(CONVERSATIONS[0], cost_eur=None, input_tokens=900),
         row(CONVERSATIONS[1], cost_eur=None, output_tokens=0),
@@ -154,8 +186,82 @@ def test_messages_with_tokens_but_no_cost_are_counted_as_unpriced():
         row(CONVERSATIONS[2], cost_eur=Decimal('0.002000'), input_tokens=500, output_tokens=100),
     ]
     cost = lines(report(rows))['Cost, all reasons']
-    assert cost['unpriced messages'] == '3 (counted as 0)'
-    assert cost['total'] == '0.002000 EUR'
+    assert cost['unpriced messages'] == '3 (counted at the ceiling)'
+    # 0.002 + 0.0027 + 0.0009 + 0
+    assert cost['total'] == '0.005600 EUR'
+
+
+def test_an_unpriced_message_counts_its_cache_tokens_at_the_ceiling_and_its_recorded_components():
+    rows = [
+        # 1000 x 1 + 100 x 5 + 2000 x 1.25 + 10000 x 1 = 14000 USD per million, plus the classifier and embedding
+        row(
+            CONVERSATIONS[0],
+            cost_eur=None,
+            input_tokens=1000,
+            output_tokens=100,
+            cache_write_tokens=2000,
+            cache_read_tokens=10000,
+            cost_classifier_eur=Decimal('0.000300'),
+            cost_embedding_eur=Decimal('0.000010'),
+        ),
+        row(
+            CONVERSATIONS[1],
+            cost_eur=Decimal('0.001500'),
+            input_tokens=100,
+            output_tokens=10,
+            cache_write_tokens=0,
+            cache_read_tokens=4000,
+            cost_answering_eur=Decimal('0.001000'),
+            cost_classifier_eur=Decimal('0.000400'),
+            cost_embedding_eur=Decimal('0.000100'),
+        ),
+    ]
+    assert lines(report(rows))['Cost, all reasons'] == {
+        'total': '0.015810 EUR',
+        'average per conversation': '0.007905 EUR',
+        'unpriced messages': '1 (counted at the ceiling)',
+        'recorded by component': '2',
+        'cost answering': '0.015000 EUR',
+        'cost classifier': '0.000700 EUR',
+        'cost embedding': '0.000110 EUR',
+        'cache tokens written': '2000',
+        'cache tokens read': '14000',
+    }
+
+
+def test_the_counted_cost_of_one_message():
+    priced = row(CONVERSATIONS[0], cost_eur=Decimal('0.000700'), input_tokens=10)
+    static = row(CONVERSATIONS[0], reason='disabled', cost_eur=None, cost_classifier_eur=None)
+    cache_only = row(CONVERSATIONS[0], cost_eur=None, input_tokens=0, output_tokens=0, cache_read_tokens=1_000_000)
+    assert baseline.counted_cost_eur(priced, PRICES) == Decimal('0.000700')
+    assert baseline.counted_cost_eur(static, PRICES) == 0
+    assert baseline.counted_cost_eur(cache_only, PRICES) == Decimal('1')
+
+
+def test_unpriced_rows_count_as_spend_eur_does_and_the_components_add_up_to_the_total():
+    rows = [
+        # No answering call, the classifier's cost recorded (an off_topic turn whose classifier was unpriced)
+        row(CONVERSATIONS[0], reason='off_topic', cost_eur=None, cost_classifier_eur=Decimal('0.000400')),
+        # Answering priced and recorded, an unknown classifier stored at its ceiling: no ceiling for the answering
+        row(
+            CONVERSATIONS[1],
+            cost_eur=None,
+            input_tokens=1000,
+            output_tokens=100,
+            cache_write_tokens=0,
+            cache_read_tokens=0,
+            cost_answering_eur=Decimal('0.001000'),
+            cost_classifier_eur=Decimal('0.000600'),
+        ),
+        # Before story 19.1: tokens, no components; 2000 x 1 + 200 x 5 = 3000 USD per million at the ceiling
+        row(CONVERSATIONS[2], cost_eur=None, input_tokens=2000, output_tokens=200),
+    ]
+    cost = lines(report(rows))['Cost, all reasons']
+    assert cost['unpriced messages'] == '3 (counted at the ceiling)'
+    assert cost['total'] == '0.005000 EUR'
+    components = sum(Decimal(cost[f'cost {name}'].split()[0]) for name in ('answering', 'classifier', 'embedding'))
+    assert f'{components} EUR' == cost['total']
+    assert (cost['cost answering'], cost['cost classifier']) == ('0.004000 EUR', '0.001000 EUR')
 
 
 def test_no_answered_message_gives_n_a_for_latency_and_cut_off():
@@ -304,6 +410,11 @@ def test_the_fields_hold_no_text():
         'dropped_fields',
         'guard_fell_open',
         'reading_context',
+        'cache_write_tokens',
+        'cache_read_tokens',
+        'cost_answering_eur',
+        'cost_classifier_eur',
+        'cost_embedding_eur',
     )
     for text_field in ('question', 'answer', 'error_kind', 'bad_answer_note', 'source_ids'):
         assert text_field not in baseline.METRIC_FIELDS

@@ -68,12 +68,16 @@ class HistoryEvent:
 
 @dataclass(frozen=True)
 class Usage:
-    """One model call as billed: never a cost, which only `pricing` computes (AD-15)."""
+    """One model call as billed: never a cost, which only `pricing` computes (AD-15). `input_tokens` is the uncached
+    input only, as the provider reports it; the tokens written to and read from the provider's prompt cache are counted
+    apart (phase 6, FR114), so no token is priced twice."""
 
     model_id: str
     input_tokens: int
     output_tokens: int
     stop_reason: str
+    cache_write_tokens: int = 0
+    cache_read_tokens: int = 0
 
 
 @dataclass(frozen=True)

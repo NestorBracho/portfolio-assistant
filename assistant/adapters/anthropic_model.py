@@ -9,7 +9,8 @@ turn's earlier tool steps follow the question as the assistant's text and `tool_
 
 import anthropic
 
-from assistant.core.ports import Completion, Exchange, ToolDefinition, ToolStep, ToolUse, Usage
+from assistant.adapters.anthropic_usage import usage_of
+from assistant.core.ports import Completion, Exchange, ToolDefinition, ToolStep, ToolUse
 
 DEFAULT_MAX_TOKENS = 1024
 TIMEOUT_SECONDS = 30
@@ -84,10 +85,5 @@ class AnthropicModel:
             for block in response.content
             if block.type == 'tool_use'
         )
-        usage = Usage(
-            model_id=response.model,
-            input_tokens=response.usage.input_tokens,
-            output_tokens=response.usage.output_tokens,
-            stop_reason=response.stop_reason or '',
-        )
+        usage = usage_of(response, self._model)
         return Completion(text=text, usage=usage, tool_uses=tool_uses)

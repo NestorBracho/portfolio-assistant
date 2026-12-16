@@ -334,6 +334,114 @@ def test_an_error_after_generate_wrote_an_answer_stores_null_citations(store):
     assert Message.objects.get(pk=turn.message_id).cited_source_ids is None
 
 
+# Story 19.1 (FR114, FR134, AD-8, AD-15): cache tokens, and the cost by component
+
+CACHE_PRICES = pricing.Prices(
+    per_model={
+        'claude-haiku-5-5': pricing.ModelPrice(Decimal('1'), Decimal('5'), Decimal('1.25'), Decimal('0.1')),
+        'claude-plain': pricing.ModelPrice(Decimal('2'), Decimal('4')),
+        'voyage-4': pricing.ModelPrice(Decimal('0.06'), Decimal('0')),
+    },
+    usd_to_eur=Decimal('1'),
+)
+GUARD = Usage(model_id='claude-haiku-5-5', input_tokens=400, output_tokens=20, stop_reason='end_turn')
+
+
+def test_save_records_the_cache_tokens_and_the_cost_by_component():
+    store = DjangoConversationStore(CACHE_PRICES)
+    first = Usage('claude-haiku-5-5', 100, 50, 'tool_use', cache_write_tokens=4000, cache_read_tokens=0)
+    second = Usage('claude-haiku-5-5', 30, 60, 'end_turn', cache_write_tokens=0, cache_read_tokens=4000)
+
+    message = save(store, store.open(None), knowledge=_retrieved(), usages=(first, second), guard_usages=(GUARD,))
+
+    # Answering: 130 x 1 + 110 x 5 + 4000 x 1.25 + 4000 x 0.1 = 6080 USD per million; classifier 400 + 100 = 500;
+    # embedding 50000 x 0.06 = 3000
+    assert (message.input_tokens, message.output_tokens) == (130, 110)
+    assert (message.cache_write_tokens, message.cache_read_tokens) == (4000, 4000)
+    assert message.cost_answering_eur == Decimal('0.006080')
+    assert message.cost_classifier_eur == Decimal('0.000500')
+    assert message.cost_embedding_eur == Decimal('0.003000')
+    assert message.cost_eur == Decimal('0.009580')
+
+
+def test_a_turn_without_a_component_stores_it_null():
+    store = DjangoConversationStore(CACHE_PRICES)
+
+    message = save(store, store.open(None), reason=Reason.OFF_TOPIC, answer='Off topic.', guard_usages=(GUARD,))
+
+    assert (message.cache_write_tokens, message.cache_read_tokens, message.cost_answering_eur) == (None, None, None)
+    assert message.cost_embedding_eur is None
+    assert message.cost_classifier_eur == message.cost_eur == Decimal('0.000500')
+
+
+@pytest.mark.parametrize(
+    'usage',
+    [
+        Usage('claude-unpriced-9', 100, 40, 'end_turn'),
+        # Priced, but no cache rate for the tokens it read
+        Usage('claude-plain', 100, 40, 'end_turn', cache_read_tokens=1000),
+    ],
+    ids=['unknown-model', 'missing-cache-rate'],
+)
+def test_an_unpriced_answering_call_leaves_its_cost_null_and_keeps_the_other_components(usage, caplog):
+    store = DjangoConversationStore(CACHE_PRICES)
+    conversation_id = store.open(None)
+
+    message = save(store, conversation_id, usages=(usage,), guard_usages=(GUARD,), knowledge=_retrieved())
+
+    assert message.cost_eur is None and message.cost_answering_eur is None
+    assert (message.cost_classifier_eur, message.cost_embedding_eur) == (Decimal('0.000500'), Decimal('0.003000'))
+    [warning] = [record for record in caplog.records if record.name == 'assistant.adapters.django_store']
+    assert warning.event == 'cost_unknown'
+    # The month's spend counts it at the ceiling (input 2, output 5, cache read 2: no cache rate is below the highest
+    # input rate), its cache tokens included, plus its recorded components: 100 x 2 + 40 x 5 + cache reads x 2, then
+    # 0.0005 + 0.003
+    expected = (Decimal(200 + 200) + Decimal(usage.cache_read_tokens) * 2) / 1_000_000
+    assert store.spend_eur(START - timedelta(days=1), START + timedelta(days=1)) == expected + Decimal('0.003500')
+
+
+UNPRICED_GUARD = Usage('claude-unpriced-9', 400, 20, 'end_turn')
+UNPRICED_EMBEDDING = Usage('voyage-unpriced', 50_000, 0, 'embedding')
+HAIKU_ANSWER = Usage('claude-haiku-5-5', 100, 40, 'end_turn')
+
+
+@pytest.mark.parametrize(
+    ('fields', 'stored', 'spend'),
+    [
+        # An off_topic turn whose only call is an unpriced classifier: 400 x 2 + 20 x 5 at the ceiling
+        (
+            {'reason': Reason.OFF_TOPIC, 'answer': 'Off topic.', 'guard_usages': (UNPRICED_GUARD,)},
+            (None, Decimal('0.000900'), None),
+            Decimal('0.000900'),
+        ),
+        # An answered turn (100 x 1 + 40 x 5) with an unpriced classifier
+        (
+            {'usages': (HAIKU_ANSWER,), 'guard_usages': (UNPRICED_GUARD,)},
+            (Decimal('0.000300'), Decimal('0.000900'), None),
+            Decimal('0.001200'),
+        ),
+        # An unpriced embedding: 50000 x 2 at the ceiling
+        (
+            {'usages': (HAIKU_ANSWER,), 'knowledge': _retrieved(usages=(UNPRICED_EMBEDDING,))},
+            (Decimal('0.000300'), None, Decimal('0.100000')),
+            Decimal('0.100300'),
+        ),
+    ],
+    ids=['classifier-only', 'answered-with-classifier', 'embedding'],
+)
+def test_an_unpriced_classifier_or_embedding_is_stored_at_the_ceiling_and_counted(fields, stored, spend, caplog):
+    store = DjangoConversationStore(CACHE_PRICES)
+    conversation_id = store.open(None)
+
+    message = save(store, conversation_id, **fields)
+
+    assert message.cost_eur is None
+    assert (message.cost_answering_eur, message.cost_classifier_eur, message.cost_embedding_eur) == stored
+    [warning] = [record for record in caplog.records if record.name == 'assistant.adapters.django_store']
+    assert warning.event == 'cost_unknown'
+    assert store.spend_eur(START - timedelta(days=1), START + timedelta(days=1)) == spend
+
+
 class TestSpend:
     """`spend_eur` sums the messages of `[start, end)` (AD-7), counting unpriced tokens at the ceiling (story 2.2)."""
 
@@ -351,7 +459,7 @@ class TestSpend:
     def add(self):
         conversation = Conversation.objects.create()
 
-        def add(created_at, cost_eur=None, input_tokens=None, output_tokens=None):
+        def add(created_at, cost_eur=None, input_tokens=None, output_tokens=None, **fields):
             Message.objects.create(
                 conversation=conversation,
                 created_at=created_at,
@@ -362,6 +470,7 @@ class TestSpend:
                 cost_eur=cost_eur,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                **fields,
             )
 
         return add
@@ -389,6 +498,44 @@ class TestSpend:
         # 2 + (2 + 5) * 1.25
         assert DjangoConversationStore(self.CEILING_PRICES).spend_eur(*self.NOV) == Decimal('10.75')
         assert Message.objects.filter(cost_eur__isnull=True).count() == 1
+
+    def test_an_unpriced_messages_cache_tokens_and_recorded_components_count(self, add):
+        add(
+            datetime(2026, 11, 6, tzinfo=UTC),
+            None,
+            0,
+            0,
+            cache_write_tokens=1_000_000,
+            cache_read_tokens=1_000_000,
+            cost_classifier_eur=Decimal('0.5'),
+            cost_embedding_eur=Decimal('0.25'),
+        )
+        # No model configures a cache rate: both count at the highest input price, 2; (2 + 2) * 1.25 + 0.5 + 0.25
+        assert DjangoConversationStore(self.CEILING_PRICES).spend_eur(*self.NOV) == Decimal('5.75')
+
+    def test_a_priced_messages_components_are_not_counted_twice(self, add):
+        add(
+            datetime(2026, 11, 6, tzinfo=UTC),
+            Decimal('1'),
+            10,
+            10,
+            cost_answering_eur=Decimal('0.5'),
+            cost_classifier_eur=Decimal('0.5'),
+        )
+        assert DjangoConversationStore(self.CEILING_PRICES).spend_eur(*self.NOV) == Decimal('1')
+
+    def test_cache_tokens_alone_reach_the_cap(self):
+        store = DjangoConversationStore(CACHE_PRICES)
+        budget = Budget(store, Decimal('0.1'))
+        turn = make_turn(store.open(None))
+        assert isinstance(budget(turn), Continue)
+
+        # A call whose only cost is its cache reads: 1M x 0.1 USD
+        cached = Usage('claude-haiku-5-5', 0, 0, 'end_turn', cache_read_tokens=1_000_000)
+        save(store, store.open(None), usages=(cached,))
+
+        outcome = budget(turn)
+        assert isinstance(outcome, Reply) and outcome.reason is Reason.BUDGET_REACHED
 
     def test_an_unpriced_message_of_another_month_is_ignored(self, add):
         add(datetime(2026, 12, 1, tzinfo=UTC), None, 1_000_000, 1_000_000)

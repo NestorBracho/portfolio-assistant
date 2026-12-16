@@ -36,7 +36,7 @@ from django.utils import timezone
 
 from assistant.adapters.django_store import DjangoConversationStore
 from assistant.core.guardrails.patterns import markup_tags
-from assistant.core.pricing import Prices, UnknownModelError, ceiling_cost_eur, cost_eur
+from assistant.core.pricing import Prices, priced_eur
 from assistant.core.stages import input_guardrail
 from assistant.core.stages.budget import month_bounds
 from assistant.core.stages.input_guardrail import InputGuardrail
@@ -52,14 +52,9 @@ NONE = 'none'
 
 
 def _cost(usages, prices: Prices) -> Decimal:
-    """The calls' cost, a model without a price at the highest configured prices, never as free (AD-15)."""
-    total = Decimal(0)
-    for usage in usages:
-        try:
-            total += cost_eur(usage, prices)
-        except UnknownModelError:
-            total += ceiling_cost_eur(usage.input_tokens, usage.output_tokens, prices)
-    return total
+    """The calls' cost, a model without a price, or cache tokens without a rate, at the highest configured prices,
+    never as free (AD-15)."""
+    return sum((priced_eur(usage, prices) for usage in usages), Decimal(0))
 
 
 def stored_questions(limit: int, now) -> list[dict]:

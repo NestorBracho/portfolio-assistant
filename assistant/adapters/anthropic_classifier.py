@@ -19,8 +19,9 @@ from collections.abc import Mapping
 
 import anthropic
 
+from assistant.adapters.anthropic_usage import usage_of
 from assistant.core.markup import escape
-from assistant.core.ports import Classification, Usage
+from assistant.core.ports import Classification
 from assistant.core.turn import GUARD_PASS, PAGE_FIELDS, Reason
 
 # The longest answer the schema allows is about 30 tokens; a cut here is a failure, never a verdict
@@ -131,12 +132,7 @@ class AnthropicClassifier:
             return Classification(verdict=None, failure=ERROR)
         try:
             stop_reason = response.stop_reason or ''
-            usage = Usage(
-                model_id=response.model or self.model,
-                input_tokens=response.usage.input_tokens,
-                output_tokens=response.usage.output_tokens,
-                stop_reason=stop_reason,
-            )
+            usage = usage_of(response, self.model)
         except Exception:  # A response without its usage cannot be priced or read: an error, never a verdict
             return Classification(verdict=None, failure=ERROR)
         if stop_reason == 'refusal':

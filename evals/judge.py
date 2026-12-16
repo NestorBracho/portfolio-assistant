@@ -53,9 +53,10 @@ from typing import Protocol, runtime_checkable
 import anthropic
 from django.conf import settings
 
+from assistant.adapters.anthropic_usage import usage_of
 from assistant.core.confidential import mask
 from assistant.core.ports import Usage
-from assistant.core.pricing import Prices, UnknownModelError, ceiling_cost_eur, cost_eur
+from assistant.core.pricing import Prices, UnknownModelError, priced_eur
 from evals.cases import Case, Exchange
 from evals.checks import ERROR, FAILED, JUDGED, PASSED, CheckResult
 
@@ -346,14 +347,7 @@ class ClaudeJudge:
                 raise _Retry(f'the judge call failed with {_describe(error)}', _retry_after(error)) from None
             raise _Unusable(f'the judge call failed with {_describe(error)}') from None
         stop_reason = response.stop_reason or ''
-        usages.append(
-            Usage(
-                model_id=response.model or self.model,
-                input_tokens=response.usage.input_tokens,
-                output_tokens=response.usage.output_tokens,
-                stop_reason=stop_reason,
-            )
-        )
+        usages.append(usage_of(response, self.model))
         if stop_reason == 'refusal':
             raise _Retry('the judge refused to answer (stop reason refusal)')
         if stop_reason != 'end_turn':
@@ -366,11 +360,9 @@ class ClaudeJudge:
         return tuple(CheckResult(KIND, ERROR, detail) for _ in request.criteria)
 
     def _cost(self, usage):
-        try:
-            return cost_eur(usage, self._prices)
-        except UnknownModelError:
-            # Another model answered than the one priced: it counts at the highest price, never as free (AD-15)
-            return ceiling_cost_eur(usage.input_tokens, usage.output_tokens, self._prices)
+        # Another model answered than the one priced, or cache tokens without a rate: it counts at the highest price,
+        # never as free (AD-15)
+        return priced_eur(usage, self._prices)
 
 
 def require_price(model: str, prices: Prices) -> None:

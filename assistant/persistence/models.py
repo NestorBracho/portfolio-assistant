@@ -107,6 +107,16 @@ class Message(models.Model):
     # empty list when none; never their text, which is not stored. Null when the message predates it. Nullable, so an
     # image that predates the column keeps inserting (AD-14)
     reading_context = models.JSONField(null=True, blank=True)
+    # Phase 6 (FR114, FR134, AD-8, AD-15): the answering model's tokens written to and read from the provider's prompt
+    # cache, beside its uncached `input_tokens` (null when the turn made no answering call), and the turn's cost by
+    # component, each fixed when saved like `cost_eur`: the answering calls, the input classifier's and the question's
+    # embedding. A component is null when the turn made no such call or its price was unknown. Null when the message
+    # predates them. Nullable, so an image that predates the columns keeps inserting (AD-14)
+    cache_write_tokens = models.PositiveIntegerField(null=True, blank=True)
+    cache_read_tokens = models.PositiveIntegerField(null=True, blank=True)
+    cost_answering_eur = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
+    cost_classifier_eur = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
+    cost_embedding_eur = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
     # A bad or invented answer, flagged by Nestor in the admin with a short note (story 4.2). Kept when the purge
     # empties the texts (AD-9). Database defaults too, so an image that predates the columns keeps inserting (AD-14)
     bad_answer = models.BooleanField(default=False, db_default=False)
