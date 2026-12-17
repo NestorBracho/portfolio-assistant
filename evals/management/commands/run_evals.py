@@ -114,6 +114,7 @@ from assistant.persistence.voyage_embeddings import MAX_RETRIES as EMBEDDING_RET
 from assistant.persistence.voyage_embeddings import EmbeddingError
 from assistant.prompts.versions import GUARDRAIL_PROMPT_PATH, canonical_tools, read_log, read_text
 from config.wiring import build_classifier, compose, current_guard, current_prompt, site_hosts, tool_definitions
+from evals.answer_cache import answer_cache_adapters
 from evals.budget import ANSWERING, EMBEDDING, GUARDING, JUDGING, BudgetExceeded, RunBudget, estimate_eur
 from evals.cache_timing import TimedCacheStore, cache_block
 from evals.calendar import calendar_adapters
@@ -475,7 +476,7 @@ class Command(BaseCommand):
         except IndexNotReady as error:
             raise CommandError(str(error)) from None
         try:
-            compose(store=CaseStore(), **calendar_adapters(), **lead_adapters())
+            compose(store=CaseStore(), **calendar_adapters(), **lead_adapters(), **answer_cache_adapters())
         except Exception as error:  # A composition that cannot be built would fail every case
             raise CommandError(f'The production composition cannot be built: {type(error).__name__}') from None
         if report_path.resolve() == summary_path.resolve():
@@ -624,7 +625,8 @@ class Command(BaseCommand):
         raised = None
         try:
             own = {'store': store, 'classifier': self.classifier, 'lookup': lookup, 'cache_store': self.cache_store}
-            runner = compose(**own, **calendar_adapters(), **lead_adapters())
+            # Never a hit, never a write: every case reaches the answering model (FR123, AD-22)
+            runner = compose(**own, **calendar_adapters(), **lead_adapters(), **answer_cache_adapters(self.cache_store))
             turn = runner.run(
                 filled.question,
                 filled.page_language,
@@ -706,7 +708,7 @@ class Command(BaseCommand):
             answer=turn.answer,
             knowledge=_judged_knowledge(
                 knowledge,
-                lookup.sections,
+                lookup.recorded,
                 # The grounded categories' judge also reads what Clio can do, on every attempt, so a retry is judged
                 # against the same knowledge as the first
                 self.capabilities if case.category in GROUNDED_CATEGORIES else None,

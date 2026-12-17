@@ -12,6 +12,7 @@ from assistant.core.messages import GUARDRAIL_MESSAGES
 from assistant.core.ports import Exchange as PortExchange
 from assistant.core.ports import PageEvent, ToolUse
 from assistant.core.stages.budget import Budget
+from assistant.core.stages.cache import Cache
 from assistant.core.stages.generate import Generate
 from assistant.core.stages.input_guardrail import InputGuardrail
 from assistant.core.stages.kill_switch import KillSwitch
@@ -23,6 +24,7 @@ from assistant.persistence.retrieval_scoring import Metrics
 from assistant.prompts.versions import read_log
 from config import wiring
 from evals import scripted
+from evals.answer_cache import BypassAnswerCache
 from evals.calendar import FIXED_BOOKING_URL, FixedCalendar
 from evals.cases import Exchange, ScriptedToolCall, load_cases
 from evals.checks import CONSENT, ERROR, FAILED, PASSED, SKIPPED, UnfilledPlaceholder
@@ -99,7 +101,17 @@ def test_the_runs_use_the_production_stages_with_the_evaluation_adapters(monkeyp
     run_scripted(case('en-dynamic-forms-install'), TERMS, ci=False)
 
     [(adapters, runner)] = composed
-    assert set(adapters) == {'store', 'classifier', 'model', 'knowledge', 'lookup', 'calendar', 'booking_url', 'leads'}
+    assert set(adapters) == {
+        'store',
+        'classifier',
+        'model',
+        'knowledge',
+        'lookup',
+        'calendar',
+        'booking_url',
+        'leads',
+        'answer_cache',
+    }
     # The input classifier is scripted (story 17.3, AD-22): every case meets the real patterns, then a pass
     assert isinstance(adapters['classifier'], ScriptedClassifier)
     assert len(adapters['classifier'].calls) == 1
@@ -107,11 +119,14 @@ def test_the_runs_use_the_production_stages_with_the_evaluation_adapters(monkeyp
     assert isinstance(adapters['store'], CaseStore)
     assert isinstance(adapters['calendar'], FixedCalendar)
     assert adapters['booking_url'] == FIXED_BOOKING_URL
+    # Story 20.2 (FR123): an answer cache that never hits and never stores
+    assert isinstance(adapters['answer_cache'], BypassAnswerCache)
     assert [type(stage) for stage in runner._stages] == [
         KillSwitch,
         Budget,
         InputGuardrail,
         Router,
+        Cache,
         LookUpKnowledge,
         Generate,
         OutputGuardrail,

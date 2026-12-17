@@ -1135,6 +1135,24 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   production, with the cap lowered for a few minutes at a quiet hour: there is no staging.
   Source: assistant/core/stages/router.py, `_capped`; assistant/core/messages.py, `BUDGET_MESSAGES`; docs/runbook.md,
   "Testing the cap's two steps"; story 21.2.
+- **A cached answer is not a static reply.** Every reply that skips the model used to end the pipeline, and a cache hit
+  looked like one more. But a stored answer is the one thing that must still meet the output guardrail, since a term
+  added after it was stored has to withhold it every time it is served. So the `cache` stage never replies: it writes
+  the entry to the turn and the stages after it copy it, `knowledge` from the cited sections read again from the index,
+  `generate` with no model call. Each field keeps its one writer, and the test that withholds a stored answer runs the
+  real output stage. Source: assistant/core/stages/cache.py; tests/test_answer_cache.py; story 20.2.
+- **"Never hits" had to be a port, not a setting.** The evaluations must never be graded on a stored answer, but a
+  switch that turns the cache off would also turn off the code under test. The live and offline tiers pass instead an
+  `AnswerCache` that keys like production and then finds nothing and writes nothing, so every stage and the runner's
+  rules still run, and a case's record says what production would have stored. A lookup's `sections` method also
+  collided with the judge's recording lookup, whose property of the same name became `recorded`. Source:
+  evals/answer_cache.py, evals/lookup.py; story 20.2.
+- **Most of the rules are about what a first turn can carry.** A turn is cacheable only when nothing beyond the question
+  and the page could have shaped its answer: no history, no page events, no trigger, no reading context, nothing
+  dropped, no fall-open, no request to be remembered. After the answer, only plain answers from a current index are
+  stored: `end_turn`, no memory offer, tools only `get_case_study` and `get_stack` with `ok`, retrieval not degraded,
+  and no cache failure, the embedding cache's included. A message records which rule stopped it, so the hit rate can be
+  read by cause later. Source: assistant/core/answer_cache.py; story 20.2.
 
 ## Open questions for the post
 

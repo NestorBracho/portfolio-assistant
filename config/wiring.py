@@ -28,6 +28,7 @@ from assistant.core.catalog import Catalog, CatalogEntry, EntryKind
 from assistant.core.guardrails.patterns import markup_tags
 from assistant.core.messages import GUARDRAIL_MESSAGES
 from assistant.core.ports import (
+    AnswerCache,
     Calendar,
     Clock,
     ConversationStore,
@@ -40,6 +41,7 @@ from assistant.core.ports import (
 )
 from assistant.core.runner import Runner
 from assistant.core.stages.budget import Budget
+from assistant.core.stages.cache import Cache
 from assistant.core.stages.generate import Generate, SystemPrompt
 from assistant.core.stages.input_guardrail import InputGuardrail
 from assistant.core.stages.kill_switch import KillSwitch
@@ -225,6 +227,7 @@ def compose(
     leads: LeadStore | None = None,
     classifier: InputClassifier | None = None,
     cache_store: CacheStore | None = None,
+    answer_cache: AnswerCache | None = None,
 ) -> Runner:
     """The pipeline composition, written once (AD-3, AD-22): each adapter left as None is production's. The
     evaluations pass their own store, calendar with its booking page and lead store (so no run reads Nestor's
@@ -232,7 +235,9 @@ def compose(
     their order, the prompt and the tools are always these. The input classifier is production's only when the model is
     too: a caller that scripts the model scripts the classifier as well (the offline tier) or runs the guardrail's
     patterns alone, so no test calls the Claude API. `cache_store` holds the caches, the Redis alias unless given: the
-    live tier passes an in-memory one (AD-22), which production's knowledge and the forget then use."""
+    live tier passes an in-memory one (AD-22), which production's knowledge and the forget then use. `answer_cache` is
+    production's over `cache_store` unless given: the evaluations pass one that never hits and never stores, so every
+    case reaches the answering model (FR123, AD-22)."""
     clock = SystemClock() if clock is None else clock
     if classifier is None and model is None:
         classifier = build_classifier()
@@ -252,8 +257,10 @@ def compose(
         store = DjangoConversationStore(settings.MODEL_PRICES)
     if cache_store is None:
         cache_store = CacheStore()
-    # Phase 6 (AD-40, AD-51): a forget deletes the entries its conversation recorded through it
-    answer_cache = RedisAnswerCache(cache_store)
+    # Phase 6 (AD-40, AD-50, AD-51): the `cache` stage reads it, the runner writes it, and a forget deletes the entries
+    # its conversation recorded through it
+    if answer_cache is None:
+        answer_cache = RedisAnswerCache(cache_store)
     if knowledge is None:
         knowledge = build_knowledge(cache_store)
     if lookup is None:
@@ -273,15 +280,18 @@ def compose(
     built[tools.NAVIGATE_TO] = tools.navigate_to(lookup, settings.NAVIGATION_FIXED_PATHS, site_hosts())
     # The same store the runner saves to: forgetting empties the conversation it holds (AD-40)
     built[tools.FORGET_CONVERSATION] = tools.forget_conversation(store, answer_cache)
+    guard = current_guard()
     # The pipeline composition: `kill_switch` first, so a disabled turn spends nothing, not even a query; `budget`
     # next, so a turn over the cap reaches neither knowledge nor the model; `input_guardrail` then, so an obvious
     # attack ends before knowledge and the model, and a page field carrying one is dropped, then the classifier judges
     # what the patterns let through, checking the cap before its call (AD-7, AD-45); `router` then chooses the model
     # from the classifier's label and the conversation's route history, spending nothing, and the cheap one past the
-    # cap's first step (AD-53, AD-54); `generate` renders
-    # the core and sections that `knowledge` writes to the turn, then runs the tool loop, checking the cap
-    # before every call; `output_guardrail` last, so an answer naming a confidential term is withheld whole before it
-    # is stored or sent, on trigger turns too (AD-46). The fake-markup pattern covers every tag the prompt template uses
+    # cap's first step (AD-53, AD-54); `cache` then serves a context-free first question from the answer cache, its key
+    # holding the routed model, and on a hit `knowledge` and `generate` copy the entry without retrieval or a model call
+    # (AD-50); `generate` renders the core and sections that `knowledge` writes to the turn, then runs the tool loop,
+    # checking the cap before every call; `output_guardrail` last, so an answer naming a confidential term is withheld
+    # whole before it is stored or sent, on trigger turns and cache hits too (AD-46). The fake-markup pattern covers
+    # every tag the prompt template uses
     stages = (
         KillSwitch(settings.ASSISTANT_ENABLED),
         Budget(store, settings.ANTHROPIC_MONTHLY_BUDGET_EUR),
@@ -291,7 +301,6 @@ def compose(
             prices=settings.MODEL_PRICES,
             cap_eur=settings.ANTHROPIC_MONTHLY_BUDGET_EUR,
         ),
-        # Story 20.2's `cache` stage goes right after it (AD-50)
         Router(
             settings.ROUTER_ENABLED,
             settings.ANTHROPIC_MODEL_CHEAP,
@@ -300,6 +309,7 @@ def compose(
             cap_eur=settings.ANTHROPIC_MONTHLY_BUDGET_EUR,
             degrade_share=settings.BUDGET_DEGRADE_SHARE,
         ),
+        Cache(answer_cache, lookup, prompt=(prompt.version, prompt.hash), guard=guard),
         LookUpKnowledge(knowledge),
         Generate(
             model,
@@ -318,7 +328,7 @@ def compose(
         stages,
         build_catalog(),
         visit_gap=timedelta(minutes=settings.VISIT_GAP_MINUTES),
-        guard=current_guard(),
+        guard=guard,
         answer_cache=answer_cache,
     )
 

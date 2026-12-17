@@ -145,6 +145,10 @@ class MessageAdmin(NoAddNoDeleteMixin, TurnDisplayMixin, admin.ModelAdmin):
         # Phase 6 (FR134): by the model that answered and why the router chose it
         'model_id',
         'route',
+        # Story 20.2 (FR134): by the answer cache's lookup and write, and the embedding cache's outcome
+        'cache_lookup',
+        'cache_write',
+        'embedding_cache',
         'page_language',
         'cut_off',
         'prompt_version',

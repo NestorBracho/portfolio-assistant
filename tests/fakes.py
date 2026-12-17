@@ -9,7 +9,9 @@ from decimal import Decimal
 
 import httpx2
 
+from assistant.core.answer_cache import answer_key
 from assistant.core.ports import (
+    AnswerCacheError,
     Classification,
     Completion,
     Exchange,
@@ -160,6 +162,9 @@ class FakeConversationStore:
         knowledge = turn.knowledge
         if knowledge is not None and knowledge.embedding_cache_key and not turn.forgotten:
             self.keys.setdefault(turn.conversation_id, []).append(knowledge.embedding_cache_key)
+        # As the real store: the answer entry the turn was served from or stored (story 20.2)
+        if answer_key(turn) and not turn.forgotten:
+            self.keys.setdefault(turn.conversation_id, []).append(answer_key(turn))
         # As the real store: only an answered turn showed the offer's button (AD-43)
         if record.reason is Reason.ANSWERED and turn.memory_offer:
             self.offered.add(turn.conversation_id)
@@ -220,13 +225,44 @@ class FakeConversationStore:
 
 
 class FakeAnswerCache:
-    """The caches' entries in memory (phase 6, AD-51): `delete` removes them and records each call. `raises`, when
-    set, is raised instead, though the real port never raises."""
+    """The caches' entries in memory (phase 6, AD-50, AD-51). `key` joins the parts behind a fixed prefix (only the
+    real adapter hashes them); `get` and `put` read and write `entries`, each call recorded, and raise
+    `AnswerCacheError(read_fails)` or `(write_fails)` when set; an entry past `expires[key]` on `clock` is gone, as the
+    real lifetime does. `delete` removes entries and records each call; `raises`, when set, is raised instead, though
+    the real port never raises."""
 
-    def __init__(self, entries=None):
+    def __init__(self, entries=None, *, clock=None, ttl=None):
         self.entries = dict(entries or {})
         self.deleted = []
         self.raises = None
+        self.keys = []
+        self.gets = []
+        self.puts = []
+        self.read_fails = None
+        self.write_fails = None
+        self.clock = clock
+        self.ttl = ttl
+        self.expires = {}
+
+    def key(self, parts):
+        self.keys.append(tuple(parts))
+        return 'answer:' + '|'.join(parts)
+
+    def get(self, key):
+        self.gets.append(key)
+        if self.read_fails is not None:
+            raise AnswerCacheError(self.read_fails)
+        if key in self.expires and self.clock is not None and self.clock.now() >= self.expires[key]:
+            self.entries.pop(key, None)
+        return self.entries.get(key)
+
+    def put(self, key, entry):
+        if self.write_fails is not None:
+            raise AnswerCacheError(self.write_fails)
+        self.puts.append((key, entry))
+        self.entries[key] = entry
+        if self.clock is not None and self.ttl is not None:
+            self.expires[key] = self.clock.now() + self.ttl
 
     def delete(self, keys):
         if self.raises is not None:
@@ -253,12 +289,15 @@ class FakeKnowledgeLookup:
     (id, title, url, language, text), and `urls` any further indexed URLs. Keeps every call; `error`, when set, is
     raised instead of answering."""
 
-    def __init__(self, cases=None, areas=None, error=None, urls=()):
+    def __init__(self, cases=None, areas=None, error=None, urls=(), *, index_version='index-v1', chunks=None):
         self.cases = dict(cases or {})
         self.areas = dict(areas or {})
         self.urls = tuple(urls)
         self.error = error
         self.calls = []
+        # Story 20.2: the index's version and its chunks by id, (title, url, language, text), beside the tool keys'
+        self.index_version = index_version
+        self.chunks = dict(chunks or {})
 
     def _lookup(self, table, key, language):
         if self.error is not None:
@@ -282,6 +321,17 @@ class FakeKnowledgeLookup:
     def stack(self, area, language=None):
         self.calls.append(('stack', area, language))
         return self._lookup(self.areas, area, language)
+
+    def sections(self, ids):
+        self.calls.append(('sections', tuple(ids)))
+        if self.error is not None:
+            raise self.error
+        rows = {row[0]: row for table in (self.cases, self.areas) for rows in table.values() for row in rows}
+        rows.update({chunk_id: (chunk_id, *chunk) for chunk_id, chunk in self.chunks.items()})
+        return self.index_version, tuple(
+            LookedUpSection(section=Section(id=row[0], title=row[1], url=row[2]), language=row[3], text=row[4])
+            for row in (rows[chunk_id] for chunk_id in dict.fromkeys(ids) if chunk_id in rows)
+        )
 
     def page_urls(self):
         self.calls.append(('page_urls',))

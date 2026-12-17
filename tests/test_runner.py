@@ -365,6 +365,9 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
             replace(
                 turn,
                 cut_off=True,
+                # Story 20.2: the answer cache's lookup and key, as `cache` writes them
+                cache_lookup='miss',
+                cache_key='answer:' + 'k' * 64,
                 prompt_version='clio-v1',
                 prompt_hash='abc123',
                 cited_source_ids=('cv/a',),
@@ -393,6 +396,8 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
     assert (fields['knowledge_degraded'], fields['knowledge_degraded_kind']) == (True, 'RuntimeError')
     # The embedding cache's outcome, never its key (AD-52)
     assert fields['embedding_cache'] == 'hit' and 'e' * 64 not in message
+    # Story 20.2 (AD-8, AD-52): the answer cache's lookup and write, never its key. No cache given, so no write
+    assert (fields['cache_lookup'], fields['cache_write']) == ('miss', None) and 'k' * 64 not in message
     assert fields['knowledge_usages'] == [
         {
             'model_id': 'voyage-test',

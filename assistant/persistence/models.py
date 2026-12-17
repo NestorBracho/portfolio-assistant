@@ -135,6 +135,12 @@ class Message(models.Model):
     # the router and on a message that predates it. Nullable, so an image that predates the column keeps inserting
     # (AD-14)
     route = models.CharField(max_length=16, null=True, blank=True)
+    # Phase 6 (FR116, FR117, FR134, AD-8, AD-50, AD-52; story 20.2): the answer cache's lookup (`hit`, `miss`,
+    # `not_cacheable:<rule>`, `read_failed`) and write (`stored`, `not_stored:<rule>`, `write_failed`). The lookup is
+    # null on a turn that ended before the cache stage, the write whenever the lookup was not a miss, both on a message
+    # that predates them. Nullable, so an image that predates the columns keeps inserting (AD-14)
+    cache_lookup = models.CharField(max_length=48, null=True, blank=True)
+    cache_write = models.CharField(max_length=48, null=True, blank=True)
     # A bad or invented answer, flagged by Nestor in the admin with a short note (story 4.2). Kept when the purge
     # empties the texts (AD-9). Database defaults too, so an image that predates the columns keeps inserting (AD-14)
     bad_answer = models.BooleanField(default=False, db_default=False)

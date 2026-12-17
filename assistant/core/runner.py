@@ -37,6 +37,13 @@ on every outcome, the runner deletes through the `AnswerCache` the query-embeddi
 forget deleted only the entries earlier messages recorded. An entry is keyed by its text, not its conversation, so on a
 hit this may delete one another conversation also recorded; that costs it only a miss (AD-40). A delete that fails
 never fails the turn (AD-52).
+
+From story 20.2 (FR117, AD-50, AD-51) the runner writes the answer cache: after the last stage and the memory offer,
+and before the message is saved, a turn whose lookup was a `miss` is stored when `answer_cache.not_storable` finds no
+rule it fails, else recorded `not_stored:<rule>`; a write that fails is `write_failed`, logged with its kind, and the
+turn goes on. A hit is never stored again, so it never extends an entry's lifetime. The entry holds the answer, its
+cited ids, the prompt and the index version, never the question; if the save then fails, the entry has no record and
+expires with its lifetime.
 """
 
 import json
@@ -47,6 +54,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from uuid import UUID
 
+from assistant.core import answer_cache as answer_rules
 from assistant.core.absence import absence_line_for
 from assistant.core.catalog import ID_PATTERN, Catalog
 from assistant.core.memory import MEMORY_OFFER_LINE_ID, MEMORY_STATES, offer_memory_now
@@ -54,6 +62,7 @@ from assistant.core.messages import FALLBACK_LANGUAGE
 from assistant.core.page_events import render_trigger
 from assistant.core.ports import (
     AnswerCache,
+    AnswerCacheError,
     Clock,
     ConversationStore,
     HistoryEvent,
@@ -213,6 +222,7 @@ class Runner:
                 if isinstance(outcome, Reply):
                     answer, reason, sources = outcome.answer, outcome.reason, ()
                     absence, navigation = None, None
+                    turn = self._stored(turn, reason)
                     break
             else:
                 if turn.answer is None or not turn.answer.strip():
@@ -225,14 +235,17 @@ class Runner:
                 )
                 navigation = turn.navigation
                 turn = self._with_memory_offer(turn)
+                turn = self._stored(turn, reason)
         except StageFailed as failed:
             # The stage's own turn holds calls it billed before failing; callers see the original exception
             cause = failed.__cause__ if failed.__cause__ is not None else failed
-            self._delete_own_entries(failed.turn)
-            self._record(failed.turn, Reason.ERROR, None, type(cause).__name__)
+            failed_turn = self._stored(failed.turn, Reason.ERROR)
+            self._delete_own_entries(failed_turn)
+            self._record(failed_turn, Reason.ERROR, None, type(cause).__name__)
             raise cause from None
         except BaseException as error:
             # `turn` is the last turn a stage returned, so it holds the usage already billed
+            turn = self._stored(turn, Reason.ERROR)
             self._delete_own_entries(turn)
             self._record(turn, Reason.ERROR, None, type(error).__name__)
             raise
@@ -252,6 +265,33 @@ class Runner:
             memory_offer=turn.memory_offer,
             memory_offer_line=turn.memory_offer_line,
         )
+
+    def _stored(self, turn: Turn, reason: Reason) -> Turn:
+        """The turn with its answer cache write (AD-50): an entry stored for a miss that every rule allows, else why
+        not. Only a miss is written; any other lookup leaves the write null. Never raises (AD-52)."""
+        if turn.cache_lookup != answer_rules.MISS or not turn.cache_key or self._answer_cache is None:
+            return turn
+        rule = answer_rules.not_storable(turn, reason)
+        if rule is not None:
+            return replace(turn, cache_write=answer_rules.write_outcome(rule))
+        try:
+            self._answer_cache.put(turn.cache_key, answer_rules.entry_for(turn))
+        except Exception as error:  # Never a failed turn: the entry is skipped (AD-52)
+            kind = error.kind if isinstance(error, AnswerCacheError) else type(error).__name__
+            # The kind only: never the key or the answer
+            logger.warning(
+                json.dumps(
+                    {
+                        'event': 'answer_cache_write',
+                        'outcome': answer_rules.WRITE_FAILED,
+                        'error_kind': kind,
+                        'conversation_id': str(turn.conversation_id),
+                        'message_id': str(turn.message_id),
+                    }
+                )
+            )
+            return replace(turn, cache_write=answer_rules.WRITE_FAILED)
+        return replace(turn, cache_write=answer_rules.STORED)
 
     def _delete_own_entries(self, turn: Turn) -> None:
         """After the last stage of a turn that forgot its conversation: deletes the embedding entry the turn wrote or
@@ -433,6 +473,9 @@ def _loggable_fields(record, save_error_kind):
         'knowledge_degraded_kind': None if knowledge is None else knowledge.degraded_kind,
         # Phase 6 (AD-8, AD-52): the embedding cache's outcome, never its key
         'embedding_cache': None if knowledge is None else knowledge.embedding_cache,
+        # Story 20.2 (AD-8, AD-52): the answer cache's lookup and write, never the key
+        'cache_lookup': turn.cache_lookup,
+        'cache_write': turn.cache_write,
         'usages': [_loggable_usage(usage) for usage in turn.usages],
         'knowledge_usages': [] if knowledge is None else [_loggable_usage(usage) for usage in knowledge.usages],
         'cut_off': turn.cut_off,

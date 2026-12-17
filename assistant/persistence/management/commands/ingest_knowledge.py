@@ -24,6 +24,11 @@ with the counts, the tokens and the index version instead.
 Any problem in the files (no front matter, an unknown key, a rule that matches nothing, two chunks with one id) or a
 failed embedding stops it with exit 1 and writes nothing.
 
+From story 20.2 (FR117, AD-50) a run that changes the index version empties the answer cache's prefix, leaving the
+query embeddings and the rate limits alone: a stored answer is served only from the index it was answered from. A
+cache that cannot be emptied is logged (`answer_cache_not_cleared`, with its kind) and never fails the run, since a hit
+also checks the index version. It prints, or logs, how many answers it removed.
+
 Every deploy runs it (story 6.3, FR17), so two runs could overlap: one started by hand during a deploy, say. A run
 holds a PostgreSQL session advisory lock while it reads and writes the table; a second run that finds it held stops
 at once with exit 1, writing nothing, rather than colliding with the first.
@@ -38,7 +43,8 @@ from django.db import connection
 
 from assistant.core.chunking import ChunkingError, check_unique
 from assistant.persistence import blog_feed
-from assistant.persistence.ingestion import sync
+from assistant.persistence.cache_store import ANSWER_PREFIX, CacheFailed, CacheStore
+from assistant.persistence.ingestion import stored_index_version, sync
 from assistant.persistence.knowledge_files import KNOWLEDGE_DIR, KnowledgeError, load_chunks
 from assistant.persistence.voyage_embeddings import EmbeddingError, VoyageEmbeddings
 
@@ -79,6 +85,26 @@ def build_feed_client():
 
 def _feed_failed(language, kind):
     logger.warning('blog feed failed', extra={'event': 'blog_feed_failed', 'language': language, 'error_kind': kind})
+
+
+def clear_answers():
+    """Empties the answer cache's prefix and returns how many entries it removed; None when the cache failed, logged
+    with its kind and never raised."""
+    try:
+        return CacheStore().delete_prefix(ANSWER_PREFIX)
+    except CacheFailed as failed:
+        logger.warning(
+            'answer cache not cleared', extra={'event': 'answer_cache_not_cleared', 'error_kind': failed.kind}
+        )
+        return None
+
+
+def _version_before():
+    """The index version before the run; None when the table is empty or mixes models, which the run then fixes."""
+    try:
+        return stored_index_version()
+    except ValueError:
+        return None
 
 
 def _unique(chunks):
@@ -126,10 +152,13 @@ class Command(BaseCommand):
                     failed.append((language, kind))
                 chunks = [*chunks, *posts]
             _unique(chunks)
+            before = _version_before()
             try:
                 report = sync(chunks, embedder, model)
             except EmbeddingError as error:
                 raise CommandError(f'The embedding failed, nothing was written: {error}') from None
+        # After the run committed: an answer stored from the old index is never served (AD-50)
+        cleared = clear_answers() if report.index_version != before else 0
         if quiet:
             logger.info(
                 'knowledge ingested',
@@ -142,6 +171,7 @@ class Command(BaseCommand):
                     'unchanged': len(report.unchanged),
                     'tokens': report.tokens,
                     'index_version': report.index_version,
+                    'answers_cleared': cleared,
                     'feeds_failed': [language for language, _ in failed],
                 },
             )
@@ -155,6 +185,11 @@ class Command(BaseCommand):
             f'{model}: added {len(report.added)}, changed {len(report.changed)}, removed {len(report.removed)}, '
             f'unchanged {len(report.unchanged)}; {report.tokens} tokens embedded'
         )
+        if report.index_version != before:
+            removed = (
+                'the answer cache could not be emptied' if cleared is None else f'{cleared} cached answers removed'
+            )
+            self.stdout.write(f'The index changed: {removed}')
         self.stdout.write(f'Index version: {report.index_version}')
 
     def _chunks(self):

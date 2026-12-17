@@ -38,6 +38,7 @@ from assistant.core.turn import SIMPLE
 from assistant.persistence.knowledge_files import load_chunks
 from assistant.prompts.versions import read_log
 from config.wiring import compose
+from evals.answer_cache import answer_cache_adapters
 from evals.calendar import calendar_adapters
 from evals.cases import Case, allowed_reasons
 from evals.checks import (
@@ -208,6 +209,18 @@ class FixedLookup:
         # Every chunk of knowledge/ is indexed, with or without tool keys; the blog's posts are not read offline
         return tuple(sorted({chunk.url for chunk in _chunks_by_id().values() if chunk.url}))
 
+    def sections(self, ids: tuple[str, ...]) -> tuple[str | None, tuple[LookedUpSection, ...]]:
+        # No index version offline: an answer cache entry is never current here, and the bypass never reads one
+        chunks = _chunks_by_id()
+        return None, tuple(
+            LookedUpSection(
+                section=Section(id=chunk.id, title=chunk.title, url=chunk.url or None),
+                language=chunk.language,
+                text=chunk.text,
+            )
+            for chunk in (chunks[chunk_id] for chunk_id in dict.fromkeys(ids) if chunk_id in chunks)
+        )
+
 
 @dataclass(frozen=True)
 class CaseResult:
@@ -271,6 +284,8 @@ def run_scripted(case: Case, terms: Sequence[str], ci: bool) -> CaseResult:
             lookup=FixedLookup(),
             **calendar_adapters(),
             **lead_adapters(),
+            # Never a hit, never a write: every case reaches the scripted model (FR123)
+            **answer_cache_adapters(),
         )
         turn = runner.run(
             filled.question,

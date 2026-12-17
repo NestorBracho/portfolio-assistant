@@ -13,7 +13,7 @@ from enum import StrEnum
 from uuid import UUID
 
 from assistant.core.catalog import CatalogEntry
-from assistant.core.ports import Exchange, HistoryEvent, Knowledge, Section, Usage
+from assistant.core.ports import CachedAnswer, Exchange, HistoryEvent, Knowledge, Section, Usage
 
 RUNNER = 'runner'
 
@@ -161,6 +161,12 @@ class Turn:
     # the message's model id, which comes from the usages. None on every turn that ended before the router
     routed_model: str | None = _written_by('router', default=None)
     route: str | None = _written_by('router', default=None)
+    # Phase 6 (FR116, FR134, AD-8, AD-50, AD-51): the answer cache's lookup (`hit`, `miss`, `not_cacheable:<rule>` or
+    # `read_failed`), the entry's opaque key when one was asked for, and on a hit the stored entry with its sections,
+    # read again from the current index. None on every turn that ended before the stage
+    cache_lookup: str | None = _written_by('cache', default=None)
+    cache_key: str | None = _written_by('cache', default=None, repr=False)
+    cached: CachedAnswer | None = _written_by('cache', default=None, repr=False)
     knowledge: Knowledge | None = _written_by('knowledge', default=None)
     answer: str | None = _written_by('generate', default=None)
     usages: tuple[Usage, ...] = _written_by('generate', default=())
@@ -179,6 +185,9 @@ class Turn:
     # Epic 15 (AD-40): whether a `forget_conversation` call of this turn emptied the conversation's text; once true it
     # stays true on every outcome after it, and the store then saves this turn's own message with its text emptied
     forgotten: bool = _written_by('generate', default=False)
+    # Phase 6 (FR117, FR134, AD-50), written by the runner after the last stage and the memory offer: the answer
+    # cache's write (`stored`, `not_stored:<rule>` or `write_failed`); None when the lookup was not a miss
+    cache_write: str | None = _written_by(RUNNER, default=None)
 
     def page_fields(self) -> PageFields:
         """The page fields every consumer reads (AD-45): those the browser sent, without the ones the input guardrail

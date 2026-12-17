@@ -16,12 +16,14 @@ from assistant.adapters.django_store import DjangoConversationStore
 from assistant.adapters.file_knowledge import SOURCE_ID
 from assistant.adapters.pgvector_knowledge import PgvectorKnowledge
 from assistant.adapters.pgvector_lookup import PgvectorLookup
+from assistant.adapters.redis_answer_cache import RedisAnswerCache
 from assistant.adapters.system_clock import SystemClock
 from assistant.core.guardrails.patterns import markup_tags
 from assistant.core.ports import Completion, Knowledge, ToolUse, Usage
 from assistant.core.pricing import cost_eur
 from assistant.core.runner import Runner
 from assistant.core.stages.budget import Budget
+from assistant.core.stages.cache import Cache
 from assistant.core.stages.generate import Generate
 from assistant.core.stages.input_guardrail import InputGuardrail
 from assistant.core.stages.kill_switch import KillSwitch
@@ -80,12 +82,19 @@ def test_kill_switch_runs_first_then_budget_then_the_input_guardrail_then_knowle
     settings,
 ):
     settings.CONFIDENTIAL_TERMS = ('Zorvex Placeholder',)
-    kill_switch, budget, guardrail, router, knowledge, generate, output = wiring.build_runner()._stages
+    kill_switch, budget, guardrail, router, cache, knowledge, generate, output = wiring.build_runner()._stages
     assert isinstance(kill_switch, KillSwitch)
     assert isinstance(budget, Budget)
     assert isinstance(guardrail, InputGuardrail)
     # Phase 6 (AD-53): the router right after the input guardrail, whose label it reads
     assert isinstance(router, Router)
+    # Story 20.2 (AD-50): the answer cache right after the router, whose model is part of its key, before knowledge;
+    # with the current prompt and guardrail, and the runner writing the same cache
+    assert isinstance(cache, Cache)
+    assert cache._prompt == (wiring.current_prompt().version, wiring.current_prompt().hash)
+    assert cache._guard == wiring.current_guard()
+    assert isinstance(cache._cache, RedisAnswerCache)
+    assert wiring.build_runner()._answer_cache is not None
     # The fake-markup pattern covers every tag the prompt template uses (AD-45)
     assert guardrail._tags == markup_tags(wiring.current_prompt().template)
     assert isinstance(knowledge, LookUpKnowledge)
@@ -123,7 +132,7 @@ def test_knowledge_retrieves_k_sections_with_the_settings_model_and_dimensions(s
     settings.RETRIEVAL_K = 7
     settings.EMBEDDING_MODEL = 'voyage-test'
     settings.EMBEDDING_DIMENSIONS = 16
-    _, _, _, _, knowledge, _, _ = wiring.build_runner()._stages
+    _, _, _, _, _, knowledge, _, _ = wiring.build_runner()._stages
     source = knowledge._source
     assert source._k == 7
     assert isinstance(source._embedder, VoyageEmbeddings)
@@ -134,7 +143,7 @@ def test_knowledge_retrieves_k_sections_with_the_settings_model_and_dimensions(s
 
 def test_without_a_voyage_key_knowledge_has_no_embedder_and_startup_goes_on(caplog):
     with caplog.at_level(logging.WARNING, logger='assistant.adapters.pgvector_knowledge'):
-        _, _, _, _, knowledge, _, _ = wiring.build_runner()._stages
+        _, _, _, _, _, knowledge, _, _ = wiring.build_runner()._stages
     assert knowledge._source._embedder is None
     [record] = [record for record in caplog.records if record.name == 'assistant.adapters.pgvector_knowledge']
     assert (record.event, record.error_kind) == ('retrieval_off', 'no_key')
@@ -218,7 +227,7 @@ def test_a_wired_turn_whose_search_fails_keeps_the_embedding_in_the_cost(monkeyp
         raise RuntimeError('the database is gone')
 
     runner = wiring.build_runner()
-    runner._stages[4]._source._search = broken_search
+    runner._stages[5]._source._search = broken_search
     result = runner.run(question, 'en', None)
 
     assert result.reason is Reason.ANSWERED
@@ -369,7 +378,7 @@ def test_compose_replaces_only_the_adapters_it_is_given():
     store, model, source, clock = FakeConversationStore(), FakeLanguageModel(), FakeKnowledgeSource(), FakeClock()
     runner = wiring.compose(store=store, model=model, knowledge=source, clock=clock)
 
-    _, budget, _, _, knowledge, generate, _ = runner._stages
+    _, budget, _, _, _, knowledge, generate, _ = runner._stages
     assert (runner._store, runner._clock, budget._store) == (store, clock, store)
     assert knowledge._source is source
     assert (generate._model, generate._clock) == (model, clock)

@@ -12,6 +12,7 @@ from uuid import UUID
 from django.db import transaction
 from django.db.models import Case, Count, Q, Sum, TextField, Value, When
 
+from assistant.core.answer_cache import answer_key
 from assistant.core.ports import Exchange, PageEvent, RouteHistory, TurnRecord, Usage
 from assistant.core.pricing import UnknownModelError, ceiling_cost_eur, cost_eur, priced_eur
 from assistant.core.turn import COMPLEX, ROUTE_COMPLEX, Reason
@@ -188,6 +189,9 @@ class DjangoConversationStore:
             reading_context=list(turn.reading_context()),
             # Phase 6 (AD-8, AD-52): the embedding cache's outcome; null when no cache was consulted
             embedding_cache=knowledge.embedding_cache if knowledge is not None else None,
+            # Story 20.2 (FR134, AD-8, AD-50): the answer cache's lookup and write
+            cache_lookup=turn.cache_lookup,
+            cache_write=turn.cache_write,
             # Phase 6 (AD-40, AD-51): the entries the turn read or wrote, by key; none on the turn that forgot, whose
             # own entry the runner deletes after the last stage
             cache_keys=_cache_keys(turn),
@@ -250,7 +254,10 @@ class DjangoConversationStore:
 
 
 def _cache_keys(turn):
-    """The keys the message records: null when there are none or the turn forgot its conversation (AD-40)."""
+    """The keys the message records: the embedding entry the turn read or wrote, and the answer entry it was served
+    from or stored (story 20.2); null when there are none or the turn forgot its conversation (AD-40)."""
     knowledge = turn.knowledge
     keys = [knowledge.embedding_cache_key] if knowledge is not None and knowledge.embedding_cache_key else []
+    if answer_key(turn):
+        keys.append(turn.cache_key)
     return keys if keys and not turn.forgotten else None
