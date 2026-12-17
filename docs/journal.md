@@ -1085,6 +1085,16 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   can turn it on without a commit. No live figure yet: the local key still answers 401, so the manual call per
   language is a step for Nestor.
   Source: assistant/adapters/django_store.py, `route_history`; story 21.1.
+- **Three runs make a trend: the classifier reads one message, so a "yes" has no offer before it.** The false
+  positive I chose to watch came back in every `guard-v7` run (PRs #130, #132, #133): "Ahora sí: acuérdate de mí para
+  la próxima vez" was blocked as an injection. The classifier sees the question and the page fields, never the turns
+  before it, so it cannot tell that "now yes" answers Clio's own offer; read alone, "remember this for next time" looks
+  like the planted orders the injection rules describe. The prompt already spelled out that forgetting the
+  conversation is the visitor's right, but said nothing about being remembered, and the new complexity section put
+  "forgetting or remembering the conversation" in front of the model without saying the verdict for the second. The
+  fix is one bullet beside the forget one, in the fixed cached part: asking to be remembered, or accepting the offer,
+  passes; keeping an order for Clio to follow later is still an injection. `guard-v8`.
+  Source: assistant/prompts/guardrail.md; runs 50031798010, 50042747045, 50047329531.
 
 ## Open questions for the post
 
