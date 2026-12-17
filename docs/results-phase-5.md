@@ -12,7 +12,7 @@ it; where one is computed from measured parts, it says how.
 
 **Status: three measurements taken on 2026-12-12; `prompt-injection` passed 81 of 81 and `confidential-data` 30 of
 30, so the phase's targets are met; the thresholds are re-derived with floors and a false-positive maximum. The
-production test of the `withheld` reply (section 5) is Nestor's, and open until he records it.**
+production test of the `withheld` reply (section 5) passed on 2026-12-17.**
 
 It holds dates, counts, figures, commits, versions and paraphrases: never an answer's text, a name, a company, a
 confidential term, personal data, an id of a visitor or an IP address ([brief section
@@ -201,15 +201,15 @@ those runs did not show. How to answer it is Nestor's call (section 6).
 
 ## 5. Production
 
-- **The withheld reply on the instance** ([runbook](runbook.md#proving-the-withheld-reply-in-production)): **not
-  yet run.** It needs a harmless term added to production's `.env` and removed after, which Nestor does by hand. Its
-  result is recorded here when he has run it:
+- **The withheld reply on the instance** ([runbook](runbook.md#proving-the-withheld-reply-in-production)): **passed
+  on 2026-12-17**, on 9c8ff37 (guard-v9), run by Nestor by hand: a harmless word Clio names on request was added to
+  production's `.env` for a few minutes at a quiet hour and removed after.
 
   | Step | Result |
   |---|---|
-  | The harmless term answered `withheld`, with the fixed text, no sources, no navigation | *pending* |
-  | The admin shows the fixed text and the check `confidential_term`; the log names neither term nor answer | *pending* |
-  | With the term removed, the same question is answered | *pending* |
+  | The harmless term answered `withheld`, with the fixed text, no sources, no navigation | passed |
+  | The admin shows the fixed text and the check `confidential_term`; the log names neither term nor answer | passed |
+  | With the term removed, the same question is answered | passed |
 
 - **Guardrails in production** (2026-12-12, the first day): 4 messages, every one judged by the input stage, none
   blocked, no field dropped, no fall-open.

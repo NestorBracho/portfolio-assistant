@@ -31,7 +31,7 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 | 16 Dec         | The server checks the answer's language (clio-v35); cache tokens priced (story 19.1)   |
 | 17 Dec         | Epic 19 closed and in production: the prompts cached, questions labelled simple/complex |
 | 17 Dec         | The embedding cache (20.1) and the router, shipped off (21.1), in production           |
-| 17 Dec         | Epics 20 and 21 closed: the two-step cap in production, the answer cache merged        |
+| 17 Dec         | Phase 5's withheld reply proven in production; Epics 20 and 21 closed and deployed     |
 
 ## Before the code: the decisions first
 
