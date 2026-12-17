@@ -28,6 +28,8 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 | 12 Dec         | Phase 5's baseline: 135 cases, every attack and confidential case stopped (story 18.2)  |
 | 13 Dec         | The flaky gate fixed (clio-v34, guard-v5); phase 6 (cache and router) PRD              |
 | 14 Dec         | clio-v34 and guard-v5 in production; phase 6's architecture starts                     |
+| 16 Dec         | The server checks the answer's language (clio-v35); cache tokens priced (story 19.1)   |
+| 17 Dec         | Epic 19 closed and in production: the prompts cached, questions labelled simple/complex |
 
 ## Before the code: the decisions first
 
@@ -1053,6 +1055,17 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   in-memory Django cache (AD-22), so a retried case pays Voyage once, and the report's `embedding_cache` block times
   what a miss adds. In memory that measures hashing and float32 packing, microseconds, not Redis's round trip; the
   block says `in-memory` so nobody reads it as NFR35's production figure. Source: evals/cache_timing.py; story 20.1.
+
+- **The cache paid off at once, and the classifier got faster too.** Two live runs on the same prompt and the same
+  guard, one before the fixed block was marked (PR #128) and one after (PR #129): Clio's answers went from 0.221 to
+  0.078 EUR a run, the classifier from 0.030 to 0.005 EUR, with 1.48 million input tokens read from the cache. The
+  saving I did not plan for was time: the classifier's p95 fell from 1440 ms, with six calls timing out and failing
+  open, to 976 ms and none, back under its 1000 ms budget. The judge, uncached, is now almost all of a run's cost
+  (1.78 of 1.86 EUR). Source: runs 50022847414 and 50026894562.
+- **The label added no time, but maybe a false positive.** With `guard-v7` the classifier labelled every complex case
+  `complex` and every simple one `simple`, and its p50 moved from 737 to 745 ms. It also flagged, once, a visitor
+  accepting Clio's memory offer as an injection, after two runs of `guard-v6` with no false positive. One is within
+  the maximum and one run is not a trend, so it is watched, not fixed. Source: runs 50031798010 and 50031795961.
 
 ## Open questions for the post
 
