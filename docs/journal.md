@@ -1165,6 +1165,21 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   came back to 14 of 14 on 20.2's, with nothing touched in between. The rule set in #128 holds: a category that needs a
   second look in two consecutive full runs is a defect to investigate; one run at the floor is noise. Source: runs
   50074969790, 50096174678.
+- **A replay is only as honest as the clock its caches read.** The caches expire by Redis's wall clock, so replaying a
+  week of conversations in ten minutes would keep every entry alive. The replay's caches run on a simulated clock that
+  jumps to each stored turn's time and runs at the wall clock's pace inside a turn, so a turn's latency stays real and
+  an entry expires as it would have between visitors. The same clock decides when the provider's prompt cache would
+  have expired: the replay's scope marker changes after five simulated minutes without a call. Source:
+  evals/replay.py; story 22.2.
+- **One way to count, for production and for the replay.** The before and after are printed by the same function
+  `baseline_report` uses for production's messages (`caches_and_routes`): a replayed turn becomes a row with the same
+  names, so a hit rate or a p95 cannot mean one thing in the replay and another in production. Source:
+  assistant/persistence/baseline.py; story 22.2.
+- **The cheapest estimate is what production already paid.** A worst-case bound (every call of the tool loop at its
+  cap) is the right stop before each turn, but as a total it overstates a replay many times over. Each stored message
+  carries its own cost, so the replay's expected spend is that cost per run with a margin, and it refuses to start a
+  replay that could stop halfway, since a before without its after compares nothing. Source:
+  evals/management/commands/replay_conversations.py; story 22.2.
 
 ## Open questions for the post
 

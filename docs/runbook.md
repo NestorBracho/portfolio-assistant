@@ -785,3 +785,77 @@ The filled file holds only synthetic questions and masked answers, so it can be 
 after the run's commit; if Nestor prefers to keep it out of the repository, only the figures are recorded. Under 90 %
 the command prints a warning: rewrite the criteria or the judge's instructions in a pull request of their own, run the
 live tier again and measure the agreement again before story 10.2 sets thresholds, recording each round.
+
+## Replaying the stored conversations
+
+Story 22.2 (FR133, AD-55): `replay_conversations` replays the conversations stored on the instance, whole and in the
+order they happened, through Clio's production pipeline with every store, cache and clock in memory, once as Clio was
+before phase 6 ("before": no answer or embedding cache, no mark for the provider's prompt cache, the router off) and
+once as configured ("after": both caches and the provider's prompt cache on, the router as `ROUTER_ENABLED` says). It
+writes no row, creates no lead, sends no email, reads no calendar and touches no Redis; it reads the index as a turn
+does. It prints counts and figures only, never a question or an answer. Story 23.1 copies its figures into
+`docs/results-phase-6.md`.
+
+It runs on the instance, since only there are the conversations, with the **evaluation workspace's** Anthropic key,
+passed for the run and never written to `.env`; it refuses production's `ANTHROPIC_API_KEY`. Its spend lands on that
+workspace's monthly limit, not on the visitors' cap. The embeddings use the instance's own `VOYAGE_API_KEY` (a fraction
+of a cent).
+
+**What it costs.** About what production paid for the same turns, per run: production's last measured figure is about
+0.004 EUR a conversation (docs/results-phase-5.md, section Cost), so both runs spend about 0.008 EUR per conversation
+replayed, about 0.25 to 0.4 EUR for the 30 to 50 conversations the 90 days hold at today's traffic. The command prints
+its own estimate first, with a margin: the stored cost of those turns (a turn production paid nothing for, such as a
+cached answer or a static reply, at the mean of the others), times the runs, half again, so about 0.36 to 0.6 EUR for
+the same conversations. It refuses to start when that is above `--max-spend-eur`. With `--router on` the after run may send complex questions to the strong model, which costs
+far more per call: run `--estimate-only` first and read the bound it prints.
+
+1. On the laptop, open a shell on the host (PowerShell, AWS CLI and the Session Manager plugin; [host runbook, section
+   2](runbook-production-host.md#2-get-a-shell-ssm)):
+
+   ```powershell
+   aws ssm start-session --target <instance-id>
+   ```
+
+2. On the host, as root, in `/opt/portfolio-assistant`, the estimate first. It needs no key and makes no call:
+
+   ```sh
+   sudo -i
+   cd /opt/portfolio-assistant
+   COMPOSE="docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml"
+   $COMPOSE exec cron python manage.py replay_conversations --estimate-only
+   ```
+
+   It prints the conversations and turns it would replay, how many it left out (a message a forget or the purge
+   emptied, or beyond `--limit`), the expected spend and the most one turn can cost with a full history. Pick
+   `--max-spend-eur` at least the expected spend plus that bound, rounded up; it defaults to `EVAL_RUN_BUDGET_EUR`.
+
+3. The run, with the evaluation key read without echo, so it is neither on screen nor in the shell's history:
+
+   ```sh
+   read -rs REPLAY_ANTHROPIC_API_KEY && export REPLAY_ANTHROPIC_API_KEY
+   $COMPOSE exec -e REPLAY_ANTHROPIC_API_KEY cron python manage.py replay_conversations --max-spend-eur <amount>
+   unset REPLAY_ANTHROPIC_API_KEY
+   ```
+
+   `<amount>` is the figure picked in step 2. `-e REPLAY_ANTHROPIC_API_KEY` with no value passes the shell's variable
+   into that one command. Options: `--limit N`
+   (the oldest N conversations), `--runs before|after|both`, `--router on|off` for the after run, and
+   `--no-prompt-cache-answering` or `--no-prompt-cache-classifier` to judge each prompt cache mark on its own (AD-49).
+
+4. Read the output. Per run: the conversations and turns replayed, turns skipped (a trigger the catalog no longer
+   knows), turns in error by kind, turns the classifier fell open on (a run whose classifier failed looks cheaper than
+   it is), the largest start lag (how far a turn started after its stored time because the turns before it were still
+   running), the cost per conversation and by component, the provider's cache tokens written and
+   read per prompt, then the same caches-and-routes section `baseline_report` prints for production (hit rate per
+   cache, share of turns per model and route, mean cost and p95 by model and by answer cache outcome). Then the before
+   and after side by side, with `comparable: yes` only when both runs replayed every turn and none was in error. Last,
+   the replay's own spend by kind. A run that stops (the spend limit, the provider refusing the key, or three turns in a
+   row failing the same way, as a workspace past its monthly limit does) prints what it replayed and exits 1; so does
+   `Ctrl-C`, after printing what was spent.
+
+The p95 is measured from the instance, with the providers' real latency; the answer cache's hits cost nothing and
+take milliseconds. The replay scopes the provider's prompt cache per conversation (a marker that changes after five
+minutes without a call to that prompt), so it never credits a read that two different visitors would not have
+shared: production, whose visitors share the fixed block when they come within five minutes of each other, may read it
+a little more often. What was never stored is not replayed: the page title,
+the text of the reading context and the memory state.

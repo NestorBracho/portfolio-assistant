@@ -8,7 +8,10 @@ blocks per reason and per check, the page fields dropped, the fall-opens and the
 answered ones (FR109, NFR30). Story 16.7 adds, after them, how many turns carried reading context and what they cost
 (NFR29). Story 19.1 (FR114, FR134) counts an unpriced message at the ceiling instead of as zero, its answering tokens
 (cache tokens included) at the highest configured prices plus its recorded classifier and embedding costs, as the
-cap's spend does, and adds to the cost section the cost by component and the cache tokens written and read.
+cap's spend does, and adds to the cost section the cost by component and the cache tokens written and read. Story 22.2
+(FR134) adds, last before the leads, each cache's hit rate, the share of messages per model and per route, and the mean
+cost and p95 latency by model and by answer cache outcome (`caches_and_routes`), which `replay_conversations` prints
+too.
 
 The `baseline_report` command reads `Message.objects.values(*METRIC_FIELDS)` for a UTC date range and hands the rows
 to `report()`, with the leads created in the same range as `LEAD_FIELDS` rows and the configured prices, then prints
@@ -70,6 +73,12 @@ METRIC_FIELDS = (
     'cost_answering_eur',
     'cost_classifier_eur',
     'cost_embedding_eur',
+    # Story 22.2 (FR134, NFR35): the model that answered, the router's route and the caches' outcomes, by name; never a
+    # cache key
+    'model_id',
+    'route',
+    'cache_lookup',
+    'embedding_cache',
 )
 
 # What `report()` adds to every row: the message's cost as the report counts it, and an unpriced message's answering
@@ -373,6 +382,68 @@ def guardrails(rows: Sequence[Row]) -> Section:
     return Section('Guardrails, all reasons (nearest rank)', tuple(lines))
 
 
+# What a message's answer cache lookup is grouped under for cost and latency: each `not_cacheable:<rule>` as one
+NOT_CACHEABLE = 'not_cacheable'
+NONE = 'none'
+
+
+def _lookup_group(value: object) -> str:
+    if value is None:
+        return NONE
+    return NOT_CACHEABLE if str(value).startswith(NOT_CACHEABLE) else str(value)
+
+
+def _hit_rate(values: Sequence[object]) -> str:
+    """Hits over the lookups that were made: null (no cache consulted) and `not_cacheable:<rule>` (a turn the cache
+    was never read for, such as a follow-up) are left out, so the rate says how often a lookup found an entry."""
+    made = [value for value in values if value is not None and not str(value).startswith(NOT_CACHEABLE)]
+    return _counted(sum(1 for value in made if value == 'hit'), len(made)) if made else NOT_AVAILABLE
+
+
+def _cost_and_p95(label: str, rows: Sequence[Row]) -> list[tuple[str, str]]:
+    return [
+        (f'{label} messages', str(len(rows))),
+        (f'{label} mean cost', _mean_cost(rows)),
+        (f'{label} p95', _p95([row['latency_ms'] for row in rows])),
+    ]
+
+
+def caches_and_routes(rows: Sequence[Row]) -> Section:
+    """Story 22.2 (FR134, NFR35): the hit rate of each cache over the lookups made (`_hit_rate`), each cache's outcomes
+    as shares of the messages that recorded one, the share of messages per answering model (`none` when no model
+    answered: a static reply or a cache hit) and per route, then each model's and each answer cache outcome's mean cost
+    and p95 latency, unpriced messages counted at the ceiling. `replay_conversations` prints this same section for its
+    before and after runs, so production and the replay are computed one way (AD-55). Names, counts and figures only:
+    never a key."""
+    lookups = [row.get('cache_lookup') for row in rows]
+    embeddings = [row.get('embedding_cache') for row in rows]
+    lines = [
+        ('answer cache hit rate', _hit_rate(lookups)),
+        ('embedding cache hit rate', _hit_rate(embeddings)),
+    ]
+    made = sum(1 for value in lookups if value is not None)
+    lines += [(f'answer cache {name}', _counted(n, made)) for name, n in _by_name(lookups, NONE) if name != NONE]
+    made = sum(1 for value in embeddings if value is not None)
+    lines += [(f'embedding cache {name}', _counted(n, made)) for name, n in _by_name(embeddings, NONE) if name != NONE]
+    lines += [
+        (f'model {name}', _counted(n, len(rows))) for name, n in _by_name((row.get('model_id') for row in rows), NONE)
+    ]
+    lines += [
+        (f'route {name}', _counted(n, len(rows))) for name, n in _by_name((row.get('route') for row in rows), NONE)
+    ]
+    by_model: dict[str, list[Row]] = {}
+    for row in rows:
+        by_model.setdefault(str(row.get('model_id') or NONE), []).append(row)
+    for name in sorted(by_model, key=lambda value: (value == NONE, value.casefold())):
+        lines += _cost_and_p95(f'model {name}', by_model[name])
+    by_lookup: dict[str, list[Row]] = {}
+    for row in rows:
+        by_lookup.setdefault(_lookup_group(row.get('cache_lookup')), []).append(row)
+    for name in sorted(by_lookup, key=lambda value: (value == NONE, value.casefold())):
+        lines += _cost_and_p95(f'answer cache {name}', by_lookup[name])
+    return Section('Caches and routes, all reasons (nearest rank)', tuple(lines))
+
+
 def _with_counted_cost(row: Row, prices: Prices) -> dict[str, object]:
     ceiling = _answering_ceiling_eur(row, prices)
     return {**row, COUNTED_COST: _counted_eur(row, ceiling), ANSWERING_CEILING: ceiling}
@@ -389,6 +460,7 @@ SECTIONS: tuple[Callable[[Sequence[Row]], Section], ...] = (
     tools,
     guardrails,
     reading_context,
+    caches_and_routes,
 )
 
 

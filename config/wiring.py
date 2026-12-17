@@ -228,6 +228,7 @@ def compose(
     classifier: InputClassifier | None = None,
     cache_store: CacheStore | None = None,
     answer_cache: AnswerCache | None = None,
+    router_enabled: bool | None = None,
 ) -> Runner:
     """The pipeline composition, written once (AD-3, AD-22): each adapter left as None is production's. The
     evaluations pass their own store, calendar with its booking page and lead store (so no run reads Nestor's
@@ -237,7 +238,8 @@ def compose(
     patterns alone, so no test calls the Claude API. `cache_store` holds the caches, the Redis alias unless given: the
     live tier passes an in-memory one (AD-22), which production's knowledge and the forget then use. `answer_cache` is
     production's over `cache_store` unless given: the evaluations pass one that never hits and never stores, so every
-    case reaches the answering model (FR123, AD-22)."""
+    case reaches the answering model (FR123, AD-22). `router_enabled` is the router's switch, `ROUTER_ENABLED` unless
+    given: `replay_conversations` replays the same traffic with it off and as configured (story 22.2, AD-55)."""
     clock = SystemClock() if clock is None else clock
     if classifier is None and model is None:
         classifier = build_classifier()
@@ -302,7 +304,7 @@ def compose(
             cap_eur=settings.ANTHROPIC_MONTHLY_BUDGET_EUR,
         ),
         Router(
-            settings.ROUTER_ENABLED,
+            settings.ROUTER_ENABLED if router_enabled is None else router_enabled,
             settings.ANTHROPIC_MODEL_CHEAP,
             settings.ANTHROPIC_MODEL_STRONG,
             max_strong_turns=settings.ROUTER_MAX_STRONG_TURNS,

@@ -52,6 +52,10 @@ def row(
     cost_answering_eur=None,
     cost_classifier_eur=None,
     cost_embedding_eur=None,
+    model_id=None,
+    route=None,
+    cache_lookup=None,
+    embedding_cache=None,
 ):
     return {
         'conversation_id': conversation,
@@ -78,6 +82,10 @@ def row(
         'cost_answering_eur': cost_answering_eur,
         'cost_classifier_eur': cost_classifier_eur,
         'cost_embedding_eur': cost_embedding_eur,
+        'model_id': model_id,
+        'route': route,
+        'cache_lookup': cache_lookup,
+        'embedding_cache': embedding_cache,
     }
 
 
@@ -332,12 +340,13 @@ def test_labels_with_no_rows_print_n_a():
 
 def test_retrieval_prints_right_after_labels_then_tools_guardrails_reading_context_and_leads_last():
     titles = [section.title for section in report([row(CONVERSATIONS[0])])]
-    assert titles[-6:] == [
+    assert titles[-7:] == [
         'Labels, set by hand in the admin',
         'Retrieval, answered messages only',
         'Tool use, per tool',
         'Guardrails, all reasons (nearest rank)',
         'Reading context, all reasons',
+        'Caches and routes, all reasons (nearest rank)',
         'Leads against conversations',
     ]
 
@@ -415,6 +424,10 @@ def test_the_fields_hold_no_text():
         'cost_answering_eur',
         'cost_classifier_eur',
         'cost_embedding_eur',
+        'model_id',
+        'route',
+        'cache_lookup',
+        'embedding_cache',
     )
     for text_field in ('question', 'answer', 'error_kind', 'bad_answer_note', 'source_ids'):
         assert text_field not in baseline.METRIC_FIELDS
@@ -569,4 +582,92 @@ def test_guardrails_print_n_a_without_messages_or_blocks():
         'fell open': '0 (n/a)',
         'p95 blocked': 'n/a',
         'p95 answered': 'n/a',
+    }
+
+
+# --- Story 22.2: caches and routes ---
+
+
+def test_caches_and_routes_give_hit_rates_shares_and_cost_and_p95_by_model_and_by_lookup():
+    first, second = CONVERSATIONS[:2]
+    rows = [
+        # A first question stored, then the same question served from the cache: no model, no tokens
+        row(
+            first,
+            latency_ms=900,
+            cost_eur=Decimal('0.004000'),
+            model_id='claude-cheap',
+            route='router_off',
+            cache_lookup='miss',
+            embedding_cache='miss',
+        ),
+        row(
+            second,
+            latency_ms=50,
+            cost_eur=Decimal('0.000200'),
+            route='router_off',
+            cache_lookup='hit',
+            embedding_cache='hit',
+        ),
+        # A follow-up: never cacheable, answered by the strong model
+        row(
+            second,
+            latency_ms=2000,
+            cost_eur=Decimal('0.010000'),
+            model_id='claude-strong',
+            route='complex',
+            cache_lookup='not_cacheable:history',
+            embedding_cache='miss',
+        ),
+        # A static reply before the router and the caches
+        row(first, reason='disabled', latency_ms=3, cost_eur=None),
+    ]
+    assert dict(baseline.caches_and_routes(rows).lines) == {
+        # A follow-up is never looked up: the rate is over the hit and the miss
+        'answer cache hit rate': '1 (50.0 %)',
+        'embedding cache hit rate': '1 (33.3 %)',
+        'answer cache hit': '1 (33.3 %)',
+        'answer cache miss': '1 (33.3 %)',
+        'answer cache not_cacheable:history': '1 (33.3 %)',
+        'embedding cache hit': '1 (33.3 %)',
+        'embedding cache miss': '2 (66.7 %)',
+        'model claude-cheap': '1 (25.0 %)',
+        'model claude-strong': '1 (25.0 %)',
+        'model none': '2 (50.0 %)',
+        'route complex': '1 (25.0 %)',
+        'route router_off': '2 (50.0 %)',
+        'route none': '1 (25.0 %)',
+        'model claude-cheap messages': '1',
+        'model claude-cheap mean cost': '0.004000 EUR',
+        'model claude-cheap p95': '900 ms',
+        'model claude-strong messages': '1',
+        'model claude-strong mean cost': '0.010000 EUR',
+        'model claude-strong p95': '2000 ms',
+        'model none messages': '2',
+        'model none mean cost': '0.000100 EUR',
+        'model none p95': '50 ms',
+        'answer cache hit messages': '1',
+        'answer cache hit mean cost': '0.000200 EUR',
+        'answer cache hit p95': '50 ms',
+        'answer cache miss messages': '1',
+        'answer cache miss mean cost': '0.004000 EUR',
+        'answer cache miss p95': '900 ms',
+        'answer cache not_cacheable messages': '1',
+        'answer cache not_cacheable mean cost': '0.010000 EUR',
+        'answer cache not_cacheable p95': '2000 ms',
+        'answer cache none messages': '1',
+        'answer cache none mean cost': '0.000000 EUR',
+        'answer cache none p95': '3 ms',
+    }
+
+
+def test_caches_and_routes_before_phase_6_print_n_a_for_the_hit_rates():
+    lines_ = dict(baseline.caches_and_routes([row(CONVERSATIONS[0], model_id='claude-cheap')]).lines)
+    assert lines_['answer cache hit rate'] == 'n/a'
+    assert lines_['embedding cache hit rate'] == 'n/a'
+    assert lines_['model claude-cheap'] == '1 (100.0 %)'
+    assert lines_['route none'] == '1 (100.0 %)'
+    assert dict(baseline.caches_and_routes([]).lines) == {
+        'answer cache hit rate': 'n/a',
+        'embedding cache hit rate': 'n/a',
     }
