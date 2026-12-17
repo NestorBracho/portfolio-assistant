@@ -13,15 +13,12 @@
   summary: The patterns drop a selected fragment that quotes an attack or prompt markup (a code block with `<section>`, a passage quoting "ignore previous instructions"), though the classifier prompt says such passages are kept.
   evidence: AD-45 drops any page field a pattern hits; the question still goes on. `guard_report` (18.1) over real traffic, and a look-alike pending case once the knowledge holds such a passage, would measure how often it happens.
 
-- source_spec: `_bmad-output/implementation-artifacts/spec-19-1-cache-tokens-are-priced.md`
-  summary: `evals/budget.estimate_eur` prices every estimated input token at the uncached input rate, so once 19.2 marks the prompt for the cache a first call's cache write (1.25x input) can cost more than its estimate.
-  evidence: not reachable in 19.1 (no `cache_control` is sent); 19.2 should estimate the fixed block at the cache-write rate.
-- source_spec: `_bmad-output/implementation-artifacts/spec-19-1-cache-tokens-are-priced.md`
-  summary: The live run's budget and report (`evals/budget.Spend`, `evals/report.py`) tally input and output tokens only; cache tokens are priced into the run's cost but not shown.
-  evidence: 19.2 compares the report's cost per run with the previous run's; showing cache tokens per kind would explain the difference.
-
 ## Closed
 
 - From story 1.5: `baseline_report` counted a message saved without a cost (`cost_unknown`) as zero. Closed by story
   19.1 (FR114): an unpriced message now counts at the ceiling, its answering tokens (cache tokens included) at the
   highest configured prices plus its recorded classifier and embedding costs, in `baseline_report` as in `spend_eur`.
+- From story 19.1: `evals/budget.estimate_eur` priced the prompt at the uncached input rate. Closed by story 19.2: the
+  tools and the fixed block, and the classifier's prompt, are estimated at the cache-write rate on every call.
+- From story 19.1: the live run's budget and report did not show cache tokens. Closed by story 19.2: `Spend` and the
+  report's cost table count them by kind, written and read (report format 10).

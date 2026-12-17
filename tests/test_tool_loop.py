@@ -95,7 +95,7 @@ def test_an_answer_without_tools_is_one_call_as_before():
 
     assert isinstance(outcome, Continue)
     assert len(model.calls) == 1
-    assert model.requests == [{'tools': DEFINITIONS, 'steps': (), 'timeout': None}]
+    assert model.requests == [{'tools': DEFINITIONS, 'steps': (), 'timeout': None, 'may_use_tools': True}]
     assert outcome.turn.answer == 'The portal is a case.'
     assert (outcome.turn.tool_calls, outcome.turn.tool_sections) == ((), ())
 
@@ -455,7 +455,7 @@ def test_without_tools_the_model_gets_no_definitions():
 
     Generate(model, FakeClock(), PROMPT)(_turn())
 
-    assert model.requests == [{'tools': (), 'steps': (), 'timeout': None}]
+    assert model.requests == [{'tools': (), 'steps': (), 'timeout': None, 'may_use_tools': True}]
 
 
 def test_the_runner_records_a_later_failure_with_call_1s_usage_and_tool_call():

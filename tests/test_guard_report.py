@@ -114,7 +114,10 @@ def test_it_judges_the_stored_questions_and_prints_counts_per_outcome_check_and_
     assert sorted(scripted.questions[1:]) == sorted([PASSING, OFF_TOPIC, TIMING_OUT])
     # The warm-up and the two calls that got a response are billed; the timeout got none
     cost = guard_report._cost((GUARD_USAGE,) * 3, guard_report.settings.MODEL_PRICES)
-    assert f'3 billed calls (the warm-up included), 1200 input and 60 output tokens, {cost:.6f} EUR' in output
+    assert (
+        '3 billed calls (the warm-up included), 1200 uncached input, 0 cache-written, 0 cache-read and 60 output '
+        f'tokens, {cost:.6f} EUR'
+    ) in output
 
 
 def test_it_prints_no_question_and_no_id_and_changes_no_row(stored, classifier):

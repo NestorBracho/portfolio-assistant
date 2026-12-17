@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-30-2026 15:45
-last_updated: 12-12-2026 17:30
+last_updated: 16-12-2026 23:10
 project: portfolio-assistant
 project_key: NOKEY
 tracking_system: file-system
@@ -357,6 +357,6 @@ development_status:
   # Each of 19.1, 19.2 and 19.3 is gated on its own pull request (FR132 step 2).
   epic-19: in-progress
   19-1-cache-tokens-are-priced-and-each-message-says-what-each-part-cost: review  # Usage cache tokens, cache rates per model (Haiku 0.125/0.01, Sonnet 2.50/0.10, Opus 5.5 5/0.20, checked 2026-12-14), ceiling over the whole Usage; message cache tokens and cost by component (migration 0015); spend_eur and baseline_report count unpriced rows at the ceiling; guard-v6 (hash only, no verdict change)
-  19-2-the-prompts-reach-the-provider-as-a-fixed-block-marked-for-its-cache: backlog
+  19-2-the-prompts-reach-the-provider-as-a-fixed-block-marked-for-its-cache: review  # two system blocks split at ${log}, one breakpoint on the fixed one, the classifier's prompt marked too; the rewrite call sends the tools with tool_choice none; estimates at the cache-write rate, report format 10; clio-v35 and guard-v6 unchanged; pending: the real token count and the live check
   19-3-the-classifier-labels-each-question-simple-or-complex: backlog
   epic-19-retrospective: optional

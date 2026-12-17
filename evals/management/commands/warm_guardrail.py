@@ -6,7 +6,8 @@ migrations, and goes on whatever it prints. It waits up to `TIMEOUT_SECONDS`, lo
 call completes. A long quiet spell may let the schema go cold again; then the first visitor's call can fall open. The
 question is a fixed, harmless one of this command's own, never a visitor's. It prints the verdict, the failure's kind,
 the time and the call's tokens: never a text. The call is not a message, so it adds nothing to the month's spend (AD-7):
-a few hundred tokens of the cheap model per deploy.
+the classifier's prompt once, of the cheap model, per deploy. `cache written` or `cache read` above zero says the
+provider cached the prompt (AD-49).
 
 Exit code 0 when the classifier gave a verdict; 1 when it fell open (the deploy logs that and goes on).
 
@@ -36,7 +37,12 @@ class Command(BaseCommand):
         classification = classifier.classify(QUESTION, {})
         elapsed_ms = round((time.monotonic() - started) * 1000)
         usage = classification.usage
-        tokens = 'no response' if usage is None else f'{usage.input_tokens} in, {usage.output_tokens} out'
+        tokens = (
+            'no response'
+            if usage is None
+            else f'{usage.input_tokens} uncached in, {usage.cache_write_tokens} cache written, '
+            f'{usage.cache_read_tokens} cache read, {usage.output_tokens} out'
+        )
         if classification.failure is not None:
             raise CommandError(
                 f'the input classifier fell open ({classification.failure}) after {elapsed_ms} ms; {tokens}'

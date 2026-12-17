@@ -102,7 +102,7 @@ from assistant.adapters.pgvector_knowledge import query_text, render
 from assistant.adapters.pgvector_lookup import PgvectorLookup
 from assistant.core.confidential import mask
 from assistant.core.ports import CONFIDENTIAL_TERM_CHECK
-from assistant.core.stages.generate import MAX_MODEL_CALLS, REWRITE_CALLS
+from assistant.core.stages.generate import MAX_MODEL_CALLS, REWRITE_CALLS, split_at_first_slot
 from assistant.core.tools import expand_fixed_paths, navigable_paths
 from assistant.persistence.management.commands.ingest_knowledge import build_embedder
 from assistant.persistence.models import KnowledgeChunk
@@ -484,8 +484,12 @@ class Command(BaseCommand):
         self.knowledge_bound = render(core, largest)
         # Every answer call carries the tool definitions too, as sent
         tools_chars = len(canonical_tools(definition.as_sent() for definition in tool_definitions()))
-        self.prompt_chars = len(prompt.template) + len(self.knowledge_bound) + tools_chars + PROMPT_SLACK_CHARS
-        self.guard_prompt_chars = len(read_text(GUARDRAIL_PROMPT_PATH) or '') + PROMPT_SLACK_CHARS
+        # The prefix marked for the provider's cache (AD-49), estimated as written on every call: the tools and the
+        # prompt's fixed block for an answer, the whole prompt for the classifier
+        fixed, variable = split_at_first_slot(prompt.template)
+        self.cached_chars = tools_chars + len(fixed)
+        self.prompt_chars = len(variable) + len(self.knowledge_bound) + PROMPT_SLACK_CHARS
+        self.guard_cached_chars = len(read_text(GUARDRAIL_PROMPT_PATH) or '')
 
     def _turn_estimate(self, case, criteria):
         history = sum(len(exchange.question) + len(exchange.answer) for exchange in case.history)
@@ -495,6 +499,7 @@ class Command(BaseCommand):
             self.prompt_chars + history + len(asked(case)),
             settings.ANTHROPIC_MAX_TOKENS,
             anthropic_model.MAX_RETRIES + MAX_MODEL_CALLS + REWRITE_CALLS,
+            cached_tokens=self.cached_chars,
         )
         embedding = estimate_eur(
             self.prices,
@@ -507,8 +512,9 @@ class Command(BaseCommand):
         guarding = estimate_eur(
             self.prices,
             settings.GUARDRAIL_MODEL,
-            self.guard_prompt_chars + len(asked(case)) + len(case.page_title or ''),
+            PROMPT_SLACK_CHARS + len(asked(case)) + len(case.page_title or ''),
             anthropic_classifier.MAX_TOKENS,
+            cached_tokens=self.guard_cached_chars,
         )
         estimate = answer + embedding + guarding
         if criteria:

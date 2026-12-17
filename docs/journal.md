@@ -1006,6 +1006,18 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   to 0.65 EUR. The price is written down instead of hidden: at 80 % per case, `contact` goes from passing 70 % of the
   time to 91 %. It would have helped in two of the six red runs at hand; the other four were a real defect, and had to
   fail. Source: run 49889034787, both attempts; docs/adr/0009, amendment of 2026-12-16.
+- **A safety rule and a cache rule wanted opposite things from the same call.** The call that rewrites an answer in the
+  right language was sent without tools, so it could never act. But the tools come first in the provider's cached
+  prefix, so that call would have written a second copy of the prompt and read nothing. Sending the tools with
+  `tool_choice: none` gives both: the provider documents that changing the tool choice leaves the tools and system
+  caches alone. The rule "every call sends the same tools" was written before that call existed, and only a test that
+  compares the rewrite's prefix with the loop's shows the conflict. Source: assistant/core/stages/generate.py,
+  `_rewritten`; story 19.2.
+- **The proof of a cache is what is sent, not what was meant.** A cache that never hits raises no error: it only costs
+  25 % more on that part. So the offline test drives production's composition through the real adapters and compares the
+  JSON of each request across nine different turns, a tool loop and a rewrite. The real token count is still missing:
+  the local key answers 401, so the two blocks' sizes (29,234 and 5,407 characters, for a 512-token minimum) are
+  characters, not tokens, until the count is run. Source: tests/test_prompt_cache.py; story 19.2.
 
 ## Open questions for the post
 

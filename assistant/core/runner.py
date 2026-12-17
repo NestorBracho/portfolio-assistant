@@ -426,5 +426,7 @@ def _loggable_usage(usage):
         'model_id': usage.model_id,
         'input_tokens': usage.input_tokens,
         'output_tokens': usage.output_tokens,
+        'cache_write_tokens': usage.cache_write_tokens,
+        'cache_read_tokens': usage.cache_read_tokens,
         'stop_reason': usage.stop_reason,
     }

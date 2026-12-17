@@ -12,6 +12,7 @@ from assistant.core.ports import (
     Completion,
     Exchange,
     LanguageModel,
+    PromptBlocks,
     ToolDefinition,
     ToolOutput,
     ToolStep,
@@ -21,7 +22,11 @@ from assistant.core.ports import (
 from assistant.core.pricing import ModelPrice
 from tests.test_project import _load_settings
 
-SYSTEM_PROMPT = 'You are Clio.'
+SYSTEM_PROMPT = PromptBlocks(fixed='You are Clio.\n', variable='Today is Monday.')
+SYSTEM_AS_SENT = [
+    {'type': 'text', 'text': 'You are Clio.\n', 'cache_control': {'type': 'ephemeral'}},
+    {'type': 'text', 'text': 'Today is Monday.'},
+]
 HISTORY = (Exchange('Hi', 'Hello.'), Exchange('Who is Nestor?', 'A software engineer.'))
 QUESTION = 'What does he build?'
 
@@ -61,7 +66,7 @@ def test_the_adapter_sends_one_capped_unstreamed_call_with_the_history_and_quest
         {
             'model': 'claude-haiku-5-5',
             'max_tokens': 1024,
-            'system': SYSTEM_PROMPT,
+            'system': SYSTEM_AS_SENT,
             'messages': [
                 {'role': 'user', 'content': 'Hi'},
                 {'role': 'assistant', 'content': 'Hello.'},

@@ -8,8 +8,9 @@ tokens and cost apart for answering, judging, embedding and guarding (the input 
 the budget.
 
 An estimate errs high: input tokens are counted as at most one per character of the text sent, output tokens at the
-call's cap, and every attempt the client may make is paid. `estimate_eur` prices that for one model. Pure Python: no
-Django, no network.
+call's cap, and every attempt the client may make is paid. `estimate_eur` prices that for one model, the part of the
+prompt marked for the provider's cache as written on every attempt, which costs more than plain input and more than a
+read (AD-49). Pure Python: no Django, no network.
 """
 
 from dataclasses import dataclass
@@ -30,19 +31,31 @@ class BudgetExceeded(Exception):
     """The next call could pass the run's budget; the message names the call, the spend and the estimate."""
 
 
-def estimate_eur(prices: Prices, model: str, input_tokens: int, output_tokens: int, calls: int = 1) -> Decimal:
-    """What `calls` calls to `model` of at most `input_tokens` in and `output_tokens` out can cost."""
-    usage = Usage(model_id=model, input_tokens=input_tokens, output_tokens=output_tokens, stop_reason='estimate')
+def estimate_eur(
+    prices: Prices, model: str, input_tokens: int, output_tokens: int, calls: int = 1, *, cached_tokens: int = 0
+) -> Decimal:
+    """What `calls` calls to `model` of at most `input_tokens` in and `output_tokens` out can cost, with at most
+    `cached_tokens` more in the prefix marked for the cache, priced as a cache write."""
+    usage = Usage(
+        model_id=model,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        stop_reason='estimate',
+        cache_write_tokens=cached_tokens,
+    )
     return calls * priced_eur(usage, prices)
 
 
 @dataclass
 class Spend:
-    """The calls of one kind: how many, their tokens and their cost in euros."""
+    """The calls of one kind: how many, their tokens and their cost in euros. `input_tokens` is the uncached input
+    only, as in `Usage`."""
 
     calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    cache_write_tokens: int = 0
+    cache_read_tokens: int = 0
     cost_eur: Decimal = Decimal(0)
 
 
@@ -67,6 +80,8 @@ class RunBudget:
             spend.calls += 1
             spend.input_tokens += usage.input_tokens
             spend.output_tokens += usage.output_tokens
+            spend.cache_write_tokens += usage.cache_write_tokens
+            spend.cache_read_tokens += usage.cache_read_tokens
             spend.cost_eur += cost
             total += cost
         return total

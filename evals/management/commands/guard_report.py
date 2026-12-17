@@ -157,11 +157,13 @@ class Command(BaseCommand):
         else:
             spend = _cost(usages, prices)
             tokens_in = sum(usage.input_tokens for usage in usages)
+            cache_write = sum(usage.cache_write_tokens for usage in usages)
+            cache_read = sum(usage.cache_read_tokens for usage in usages)
             tokens_out = sum(usage.output_tokens for usage in usages)
             self.stdout.write(
                 f'Classifier: {settings.GUARDRAIL_MODEL}, {len(usages)} billed calls (the warm-up included), '
-                f'{tokens_in} input and {tokens_out} output tokens, {spend:.6f} EUR (not a message: the monthly cap '
-                'does not count it)'
+                f'{tokens_in} uncached input, {cache_write} cache-written, {cache_read} cache-read and {tokens_out} '
+                f'output tokens, {spend:.6f} EUR (not a message: the monthly cap does not count it)'
             )
 
     def _print(self, version, guard_hash, limit, judged, outcomes, checks, fell_open, by_reason, patterns_only):
