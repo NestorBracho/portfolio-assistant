@@ -62,6 +62,9 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
                      total_eur, budget_eur
     guardrail        the input classifier's calls in the run: calls, failures{kind: count}, p50_ms, p95_ms, max_ms,
                      budget_ms (NFR30's 1000), within_budget; null when the run timed none (story 17.3)
+    embedding_cache  the query-embedding cache of the run, in memory (AD-22): backend, lookups, outcomes{hit, miss,
+                     failed}, miss_p50_ms, miss_p95_ms, miss_max_ms (the read and the write a miss adds), budget_ms
+                     (NFR35's 50), within_budget; null when the run timed none (story 20.1)
     second_measurement  null unless the run measured a category a second time, its minimum being the only breach
                      (2026-12-16): category, first_breach, passed, breaches[] (what the second measurement broke by
                      itself), stopped (why it did not ask every case, else null), pass_rate {passed, cases, rate},
@@ -107,9 +110,10 @@ from evals.scoring import (
 # 11: `spend` counts each kind's cache tokens, written and read (story 19.2)
 # 12: per case `complexity` and `expected_complexity`, and the `complexity` block: the classifier's label, gating
 #     nothing (story 19.3)
-# 13: `report_version.strong_model` and `.router_enabled`, per case `model` and `route`, and the `routes` block (story
+# 13: the `embedding_cache` block: the query-embedding cache's outcomes and the time it adds to a miss (story 20.1)
+# 14: `report_version.strong_model` and `.router_enabled`, per case `model` and `route`, and the `routes` block (story
 #     21.1)
-FORMAT = 13
+FORMAT = 14
 COMPLETE = 'complete'
 PARTIAL = 'partial'
 JUDGE_VERDICTS = {PASSED: 'pass', FAILED: 'fail', ERROR: 'error', SKIPPED: 'not_judged'}
@@ -406,6 +410,7 @@ def build_report(
     selection: str = GATING,
     guardrail: dict | None = None,
     second: SecondMeasurement | None = None,
+    embedding_cache: dict | None = None,
 ) -> dict:
     """The report, every string masked with `terms`. `breaches` are the verdict's plus any of the run itself (a stop);
     the report's verdict passes only when there are none."""
@@ -445,6 +450,7 @@ def build_report(
             'budget_eur': _eur(budget.limit_eur),
         },
         'guardrail': guardrail,
+        'embedding_cache': embedding_cache,
         'second_measurement': second_measurement_block(second),
         'verdict': {
             'passed': not breaches and (verdict.passed or (second is not None and second.passed)),
@@ -582,6 +588,22 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
             '',
             f'{guardrail["calls"]} calls; p50 {guardrail["p50_ms"]} ms, p95 {guardrail["p95_ms"]} ms (NFR30: at most '
             f'{guardrail["budget_ms"]} ms), max {guardrail["max_ms"]} ms; fell open: {failures}.',
+            '',
+        ]
+
+    cache = report.get('embedding_cache')
+    if cache is not None and cache['lookups']:
+        outcomes = ', '.join(f'{outcome} {count}' for outcome, count in cache['outcomes'].items())
+        timing = (
+            'no miss to time'
+            if cache['miss_p95_ms'] is None
+            else f'a miss adds p50 {cache["miss_p50_ms"]} ms, p95 {cache["miss_p95_ms"]} ms (NFR35: at most '
+            f'{cache["budget_ms"]} ms), max {cache["miss_max_ms"]} ms'
+        )
+        lines += [
+            '## Query-embedding cache',
+            '',
+            f'{cache["lookups"]} lookups ({outcomes}), {cache["backend"]}; {timing}.',
             '',
         ]
 

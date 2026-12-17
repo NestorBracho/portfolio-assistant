@@ -7,6 +7,7 @@ repository root is read when present; variables already set in the environment t
 from datetime import time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfoNotFoundError
 
 import environ
@@ -122,16 +123,56 @@ HEALTHCHECK_BACKUP_URL = env.str('HEALTHCHECK_BACKUP_URL', default='')
 # story 3.3). Empty: the check still runs, and pings nothing. docs/runbook-restore.md says how to set it up
 HEALTHCHECK_RESTORE_URL = env.str('HEALTHCHECK_RESTORE_URL', default='')
 
-# Redis, for the rate limit counters and the caches of later stories
+# Redis, for the rate limit counters, and from phase 6 the answer and embedding caches in a database of their own
 REDIS_URL = env.str('REDIS_URL', default='redis://localhost:6379/0')
-# Django's own Redis backend, so every gunicorn worker shares the rate limit counters (AD-6). Short socket
-# timeouts: a hung Redis fails fast and the rate limit lets the request through, instead of blocking every chat
+
+
+def _redis_database(url, database):
+    """`url` pointing at `database` on the same server: the caches' default beside the throttle's (AD-51). A `db` in
+    the query, which redis-py prefers to the path, and a unix socket, whose path is the socket's, carry it in the
+    query."""
+    parts = urlsplit(url)
+    query = [(name, value) for name, value in parse_qsl(parts.query) if name != 'db']
+    if parts.scheme == 'unix' or 'db' in dict(parse_qsl(parts.query)):
+        return f'{parts.scheme}://{parts.netloc}{parts.path}?{urlencode([*query, ("db", database)])}'
+    return urlunsplit((parts.scheme, parts.netloc, f'/{database}', urlencode(query), ''))
+
+
+def _redis_target(url):
+    """The server and database a Redis URL names, as redis-py reads it: the query's `db` before the path's, 0 when
+    neither names one, and the port 6379 when none is given."""
+    parts = urlsplit(url)
+    database = dict(parse_qsl(parts.query)).get('db') or (
+        '0' if parts.scheme == 'unix' else parts.path.strip('/') or '0'
+    )
+    host = parts.path if parts.scheme == 'unix' else (parts.hostname or '').lower()
+    host = 'localhost' if host in ('127.0.0.1', '::1') else host
+    return host, None if parts.scheme == 'unix' else parts.port or 6379, database
+
+
+# Phase 6 (AD-51): the answer and embedding caches' Redis. Empty: REDIS_URL's server, database 1, so Docker Compose's
+# override of REDIS_URL carries over. Never the rate limits' database: emptying a cache scans its own prefix only, and
+# a database of its own keeps any mistake away from a rate limit
+CACHE_REDIS_URL = env.str('CACHE_REDIS_URL', default='').strip() or _redis_database(REDIS_URL, 1)
+if _redis_target(CACHE_REDIS_URL) == _redis_target(REDIS_URL):
+    raise ImproperlyConfigured('CACHE_REDIS_URL must name another Redis database than REDIS_URL, such as /1')
+# The Django cache alias the caches use; only `assistant/persistence/cache_store` reads it (AD-51)
+CACHE_STORE_ALIAS = 'cache_store'
+# Short socket timeouts: a hung Redis fails fast, and the rate limit lets the request through and a cache misses,
+# instead of blocking every chat (AD-12)
+_REDIS_OPTIONS = {'socket_connect_timeout': 0.5, 'socket_timeout': 0.5}
+# Django's own Redis backend, so every gunicorn worker shares the rate limit counters (AD-6) and the caches
 CACHES = {
     'default': {
         'BACKEND': 'django.core.cache.backends.redis.RedisCache',
         'LOCATION': REDIS_URL,
-        'OPTIONS': {'socket_connect_timeout': 0.5, 'socket_timeout': 0.5},
-    }
+        'OPTIONS': dict(_REDIS_OPTIONS),
+    },
+    CACHE_STORE_ALIAS: {
+        'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+        'LOCATION': CACHE_REDIS_URL,
+        'OPTIONS': dict(_REDIS_OPTIONS),
+    },
 }
 
 # The per-visitor limits on POST /api/chat/ (FR9), as (window name, messages, window length in seconds)
@@ -280,6 +321,19 @@ if EMBEDDING_MODEL in (ANTHROPIC_MODEL_CHEAP, ANTHROPIC_MODEL_STRONG):
 EMBEDDING_PRICE_USD_PER_MTOK = _decimal('EMBEDDING_PRICE_USD_PER_MTOK', '0.06', positive=True)
 # How many sections of knowledge/ each question retrieves (ADR 8, "k, as measured")
 RETRIEVAL_K = _positive_int('RETRIEVAL_K', '5')
+
+# Phase 6 (FR118, FR121, AD-51): how long a cached answer and a cached query embedding live, in seconds, seven days by
+# default. Both are derived from visitor text, so they must expire before the 90 days that text is kept (FR7, AD-9)
+ANSWER_CACHE_TTL_S = _positive_int('ANSWER_CACHE_TTL_S', str(7 * 24 * 3600))
+RETENTION_SECONDS = 90 * 24 * 3600
+if ANSWER_CACHE_TTL_S >= RETENTION_SECONDS:
+    raise ImproperlyConfigured(
+        f'ANSWER_CACHE_TTL_S must be below the 90 days visitor text is kept ({RETENTION_SECONDS} s), not '
+        f'{ANSWER_CACHE_TTL_S}'
+    )
+# Phase 6 (AD-52, AD-12): after a cache operation fails, every cache operation in the process fails at once for this
+# many seconds without calling Redis, so a turn pays at most one timeout
+CACHE_BREAKER_S = _positive_int('CACHE_BREAKER_S', '30')
 # The blog's RSS feeds, one per language, that `ingest_knowledge` indexes beside knowledge/ (ADR 8). Empty turns that
 # language off: its posts leave the index on the next run. A feed that fails keeps the posts already indexed
 BLOG_FEED_URL_ES = env.str('BLOG_FEED_URL_ES', default='https://nestorbracho.com/es/feed.xml').strip()

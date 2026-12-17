@@ -50,7 +50,7 @@ Approval: the brief from the session that started this one (story 21.1 scope, on
 - `assistant/core/stages/generate.py` -- pass `turn.routed_model` to every call, the rewrite included; carry `completion.replay` into `ToolStep`.
 - `assistant/core/runner.py` -- read `route_history` for a known conversation; `_loggable_fields` gains the route fields.
 - `assistant/adapters/anthropic_model.py` -- per-model thinking, effort (`output_config`) and `max_tokens`; replay assistant content from the response, thinking blocks dumped unchanged.
-- `assistant/adapters/django_store.py`, `assistant/persistence/models.py`, migration `0017_message_route`, `assistant/persistence/admin.py` -- `Message.route`; `route_history`; filters by `model_id` and `route`.
+- `assistant/adapters/django_store.py`, `assistant/persistence/models.py`, migration `0018_message_route`, `assistant/persistence/admin.py` -- `Message.route`; `route_history`; filters by `model_id` and `route`.
 - `config/settings.py`, `config/wiring.py`, `.env.example` -- `MODEL_THINKING`, `MODEL_MAX_TOKENS`, `ROUTER_ENABLED`, `ROUTER_MAX_STRONG_TURNS`; `Router` after `InputGuardrail`.
 - `evals/store.py`, `evals/scripted.py`, `evals/results.py`, `evals/report.py`, `evals/management/commands/run_evals.py`, `.github/workflows/evals.yml` -- `route_history` in memory; per-case `model` and `route`; `router_enabled` in the report; estimate at the strong model when on; `ROUTER_ENABLED: ${{ vars.ROUTER_ENABLED }}`.
 - Fakes: `tests/fakes.py`, `tests/test_generate.py`, `tests/test_run_evals.py` take `model`.
@@ -60,9 +60,9 @@ Approval: the brief from the session that started this one (story 21.1 scope, on
 **Execution:**
 - [x] core: turn fields, ports, `Router`, `generate`, runner
 - [x] adapter: per-model request shape and thinking replay
-- [x] persistence: field, migration 0017, store, admin
+- [x] persistence: field, migration 0018 (after 20.1's 0017), store, admin
 - [x] settings, wiring, `.env.example`
-- [x] evals and workflow: report format 13
+- [x] evals and workflow: report format 14 (after 20.1's 13)
 - [x] tests for every matrix row, the runner's route history, the adapter's request per model, the settings' refusals, the report fields
 - [x] docs: runbook procedure, ADR 12 note on the confirmed shape, deferred-work entry for 20.2, journal, sprint status
 

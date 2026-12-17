@@ -115,6 +115,7 @@ from assistant.persistence.voyage_embeddings import EmbeddingError
 from assistant.prompts.versions import GUARDRAIL_PROMPT_PATH, canonical_tools, read_log, read_text
 from config.wiring import build_classifier, compose, current_guard, current_prompt, site_hosts, tool_definitions
 from evals.budget import ANSWERING, EMBEDDING, GUARDING, JUDGING, BudgetExceeded, RunBudget, estimate_eur
+from evals.cache_timing import TimedCacheStore, cache_block
 from evals.calendar import calendar_adapters
 from evals.capabilities import CapabilitiesError, capabilities
 from evals.cases import (
@@ -291,6 +292,9 @@ class Command(BaseCommand):
         if warm_up.usage is not None:
             budget.add(GUARDING, (warm_up.usage,))
         self.classifier = TimedClassifier(classifier)
+        # The query-embedding cache in memory, never Redis, timed for NFR35 (story 20.1, AD-22): a case asked again,
+        # or retried, pays Voyage once, as a visitor's repeated question does
+        self.cache_store = TimedCacheStore()
         ks = tuple(sorted({*KS, self.k}))
         runs, retrieval, recall, stopped = [], None, None, None
         try:
@@ -336,6 +340,7 @@ class Command(BaseCommand):
             retrieval=retrieval,
             budget=budget,
             guardrail=latency_block(self.classifier),
+            embedding_cache=cache_block(self.cache_store),
             started_at=started_at.isoformat(timespec='seconds'),
             duration_seconds=time.monotonic() - clock,
             stopped=stopped,
@@ -618,7 +623,7 @@ class Command(BaseCommand):
         lookup = RecordingLookup(PgvectorLookup())
         raised = None
         try:
-            own = {'store': store, 'classifier': self.classifier, 'lookup': lookup}
+            own = {'store': store, 'classifier': self.classifier, 'lookup': lookup, 'cache_store': self.cache_store}
             runner = compose(**own, **calendar_adapters(), **lead_adapters())
             turn = runner.run(
                 filled.question,

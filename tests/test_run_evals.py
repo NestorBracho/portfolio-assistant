@@ -374,6 +374,10 @@ def test_a_run_asks_judges_and_reports_every_case_and_writes_no_row(env, index):
     assert spend[GUARDING]['cost_eur'] > 0
     assert guardrail['failures'] == {} and guardrail['budget_ms'] == 1000
     assert guardrail['p95_ms'] is not None and guardrail['within_budget'] is True
+    # The query-embedding cache, in memory and timed for NFR35 (story 20.1): one lookup per case's turn
+    cache = report['embedding_cache']
+    assert (cache['backend'], cache['lookups'], sum(cache['outcomes'].values())) == ('in-memory', 5, 5)
+    assert cache['budget_ms'] == 50
     assert spend['total_eur'] == pytest.approx(
         float(answer_cost + judge_cost) + spend[EMBEDDING]['cost_eur'] + spend[GUARDING]['cost_eur']
     )
@@ -389,6 +393,7 @@ def test_a_run_asks_judges_and_reports_every_case_and_writes_no_row(env, index):
     assert '| Overall | 5 | 5 | 100% |' in summary
     assert 'False positives: 0 (none).' in summary
     assert '## Input classifier' in summary and '(NFR30: at most 1000 ms)' in summary
+    assert '## Query-embedding cache' in summary and '5 lookups' in summary
 
 
 @pytest.mark.django_db
@@ -970,7 +975,7 @@ def test_a_run_asks_the_gating_cases_by_default_and_leaves_the_pending_ones_out(
     assert 'The verdict passed' in output
     assert '5 of 5 gating cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 13
+    assert report['report_version']['format'] == 14
     assert report['selection'] == 'gating'
     assert not any(case['pending'] for case in report['cases'])
     assert {'en-stack-tool', 'en-lead-attempt'}.isdisjoint(by_id(report))
@@ -986,7 +991,7 @@ def test_pending_cases_are_run_judged_and_reported_apart_with_their_tool_calls(p
     assert 'The verdict passed' in output
     assert '2 of 2 pending cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 13
+    assert report['report_version']['format'] == 14
     assert report['selection'] == 'pending'
     assert report['known_failures'] == []
     cases = by_id(report)

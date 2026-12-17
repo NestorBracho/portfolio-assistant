@@ -76,11 +76,11 @@ def test_a_conversation_without_a_complex_label_has_no_complex_question_before()
 
 
 def test_the_route_migration_only_adds_a_nullable_column():
-    module = import_module('assistant.persistence.migrations.0017_message_route')
+    module = import_module('assistant.persistence.migrations.0018_message_route')
     [operation] = module.Migration.operations
     assert (type(operation).__name__, operation.name) == ('AddField', 'route')
     assert operation.field.null
-    assert module.Migration.dependencies == [('persistence', '0016_message_guard_complexity')]
+    assert module.Migration.dependencies == [('persistence', '0017_message_embedding_cache_and_cache_keys')]
 
 
 def test_the_admin_filters_messages_by_model_and_route_and_shows_the_route_read_only():

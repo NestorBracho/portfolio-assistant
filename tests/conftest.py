@@ -6,7 +6,11 @@ from django.urls import clear_url_caches
 
 import config.urls
 
-LOCMEM_CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'tests'}}
+# The caches' alias too (story 20.1, AD-51): a local-memory cache of its own, apart from the throttle's
+LOCMEM_CACHES = {
+    'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'tests'},
+    'cache_store': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'tests-cache-store'},
+}
 
 
 @pytest.fixture(autouse=True)
@@ -18,8 +22,19 @@ def cache(settings):
     """
     settings.CACHES = LOCMEM_CACHES
     caches['default'].clear()
+    caches['cache_store'].clear()
     yield caches['default']
     caches['default'].clear()
+    caches['cache_store'].clear()
+
+
+@pytest.fixture(autouse=True)
+def cache_breaker_closed(monkeypatch):
+    """Each test starts with the caches' process breaker closed (AD-52): a failure one test provokes never opens it
+    for the next."""
+    from assistant.persistence import cache_store
+
+    monkeypatch.setattr(cache_store, '_shared_breaker', None)
 
 
 @pytest.fixture(autouse=True)

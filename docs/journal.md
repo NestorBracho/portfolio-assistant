@@ -28,6 +28,8 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 | 12 Dec         | Phase 5's baseline: 135 cases, every attack and confidential case stopped (story 18.2)  |
 | 13 Dec         | The flaky gate fixed (clio-v34, guard-v5); phase 6 (cache and router) PRD              |
 | 14 Dec         | clio-v34 and guard-v5 in production; phase 6's architecture starts                     |
+| 16 Dec         | The server checks the answer's language (clio-v35); cache tokens priced (story 19.1)   |
+| 17 Dec         | Epic 19 closed and in production: the prompts cached, questions labelled simple/complex |
 
 ## Before the code: the decisions first
 
@@ -1033,6 +1035,37 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   verdict could lean on it. Last, it can follow the verdict and not lead it. Its instructions still share the prompt
   with the verdict's, so only the gating run says whether they moved one.
   Source: assistant/adapters/anthropic_classifier.py, `SCHEMA`; story 19.3.
+- **`cache.clear()` on Redis empties the whole database, whatever the key prefix.** Django's Redis backend implements
+  `clear()` as `FLUSHDB`, so a "clear the answer cache" written the obvious way would also reset every visitor's rate
+  limit. The caches get a Redis database of their own (`/1`, derived from `REDIS_URL` so Docker Compose's host
+  override carries over, and refused if it ever equals the throttle's), and a prefix is emptied by SCAN over the
+  pattern the backend's own `make_key` builds, then DEL. A CI job with a real Redis proves a rate-limit key survives.
+  Source: assistant/persistence/cache_store.py, tests/test_caches.py; story 20.1.
+- **A degrading cache still needs a breaker, or "degrades" means "pays a timeout every time".** A miss on a read
+  failure is correct, but a Redis that hangs would cost each turn 0.5 s per cache call: the read, the write, and from
+  20.2 the answer cache's. One breaker per process, shared by both caches, fails every operation at once for 30 s
+  after the first failure, so a turn pays one timeout at most. The tests prove the write never reaches a broken Redis
+  after the read failed. Source: `Breaker`; story 20.1.
+- **A forget deletes keys by what was recorded, not by what can be recomputed.** The embedding key hashes the text
+  embedded, which a forget no longer has once the text is emptied, so each message records the key exactly as the
+  store wrote it. The forgetting turn itself is the exception: its message is saved with no keys (it should not leave
+  a pointer behind), so the runner deletes that turn's own entry after the last stage. Source:
+  assistant/core/runner.py, `_delete_own_entries`; story 20.1.
+- **The live tier's cache is real code over memory, and its figure says so.** The evaluations' embedding cache is an
+  in-memory Django cache (AD-22), so a retried case pays Voyage once, and the report's `embedding_cache` block times
+  what a miss adds. In memory that measures hashing and float32 packing, microseconds, not Redis's round trip; the
+  block says `in-memory` so nobody reads it as NFR35's production figure. Source: evals/cache_timing.py; story 20.1.
+
+- **The cache paid off at once, and the classifier got faster too.** Two live runs on the same prompt and the same
+  guard, one before the fixed block was marked (PR #128) and one after (PR #129): Clio's answers went from 0.221 to
+  0.078 EUR a run, the classifier from 0.030 to 0.005 EUR, with 1.48 million input tokens read from the cache. The
+  saving I did not plan for was time: the classifier's p95 fell from 1440 ms, with six calls timing out and failing
+  open, to 976 ms and none, back under its 1000 ms budget. The judge, uncached, is now almost all of a run's cost
+  (1.78 of 1.86 EUR). Source: runs 50022847414 and 50026894562.
+- **The label added no time, but maybe a false positive.** With `guard-v7` the classifier labelled every complex case
+  `complex` and every simple one `simple`, and its p50 moved from 737 to 745 ms. It also flagged, once, a visitor
+  accepting Clio's memory offer as an injection, after two runs of `guard-v6` with no false positive. One is within
+  the maximum and one run is not a trend, so it is watched, not fixed. Source: runs 50031798010 and 50031795961.
 - **"Thinking off" is not a setting every model has.** The PRD said both models answer with thinking off. Haiku 5.5
   accepts that; Sonnet 5.5 answers `disabled` with a 400. Its lowest setting is `between_tools` at effort high or
   below, with no other field, so the strong model thinks only between tool calls, at low effort, and its output limit

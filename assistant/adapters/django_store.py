@@ -56,8 +56,17 @@ class DjangoConversationStore:
             Message.objects.filter(conversation_id=conversation_id).update(
                 question='',
                 answer=Case(When(answer__isnull=True, then=Value(None)), default=Value(''), output_field=TextField()),
+                # Phase 6 (AD-51): the keys are hashes of the question; the tool deleted their entries first (AD-40)
+                cache_keys=None,
             )
             PageEventRow.objects.filter(conversation_id=conversation_id).exclude(page_path='').update(page_path='')
+
+    def cache_keys(self, conversation_id: UUID) -> tuple[str, ...]:
+        rows = Message.objects.filter(conversation_id=conversation_id, cache_keys__isnull=False).values_list(
+            'cache_keys', flat=True
+        )
+        keys = (key for row in rows if isinstance(row, list) for key in row if isinstance(key, str) and key)
+        return tuple(dict.fromkeys(keys))
 
     def memory_offered(self, conversation_id: UUID) -> bool:
         # An answered message that showed the offer (AD-43): a static reply shows no button. The purge and `forget`
@@ -177,6 +186,11 @@ class DjangoConversationStore:
             guard_hash=turn.guard_hash,
             # Story 16.7 (NFR29): the reading-context fields the turn carried, by name; their text is never stored
             reading_context=list(turn.reading_context()),
+            # Phase 6 (AD-8, AD-52): the embedding cache's outcome; null when no cache was consulted
+            embedding_cache=knowledge.embedding_cache if knowledge is not None else None,
+            # Phase 6 (AD-40, AD-51): the entries the turn read or wrote, by key; none on the turn that forgot, whose
+            # own entry the runner deletes after the last stage
+            cache_keys=_cache_keys(turn),
         )
 
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:
@@ -233,3 +247,10 @@ class DjangoConversationStore:
                 'model_ids': [usage.model_id for usage in usages],
             },
         )
+
+
+def _cache_keys(turn):
+    """The keys the message records: null when there are none or the turn forgot its conversation (AD-40)."""
+    knowledge = turn.knowledge
+    keys = [knowledge.embedding_cache_key] if knowledge is not None and knowledge.embedding_cache_key else []
+    return keys if keys and not turn.forgotten else None

@@ -4,7 +4,7 @@ Phase 1 has four ports: `LanguageModel`, `ConversationStore`, `KnowledgeSource` 
 where the tools meet the outside world: `KnowledgeLookup` (the published cases and stack areas, read from the index;
 AD-30), `Calendar` (the free periods of Nestor's booking calendar; AD-32) and `LeadStore` (the leads and their limits;
 AD-33). Phase 5 adds `InputClassifier`, the model call that judges a question the guardrail's patterns let through
-(AD-45). Each has a fake in `tests/fakes.py`.
+(AD-45). Phase 6 adds `AnswerCache`, the caches' entries (AD-51). Each has a fake in `tests/fakes.py`.
 """
 
 from __future__ import annotations
@@ -98,6 +98,10 @@ class Knowledge:
     `sections` are the retrieved chunks, in rank order, after the core. `degraded` is set when retrieval failed and
     the turn got the core alone, with `degraded_kind` naming why (`no_key`, `empty_index`, `model_mismatch` or an
     exception's class name).
+
+    Phase 6 (FR121, AD-51): `embedding_cache` is the query-embedding cache's outcome (`hit`, `miss` or `failed`), None
+    when no cache was consulted; `embedding_cache_key` is that entry's keyed hash, opaque, as the message records it so
+    a forget can delete it (AD-40). A hit has no embedding `Usage`: it costs nothing (AD-15).
     """
 
     text: str
@@ -107,6 +111,8 @@ class Knowledge:
     sections: tuple[Section, ...] = ()
     degraded: bool = False
     degraded_kind: str | None = None
+    embedding_cache: str | None = None
+    embedding_cache_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -383,7 +389,13 @@ class ConversationStore(Protocol):
     def forget(self, conversation_id: UUID) -> None:
         """Empties the conversation's text at the visitor's request (FR72, AD-40): every message's question and answer
         (a null answer stays null) and every page event's page path, keeping every row and every other field. Never
-        touches a lead. Atomic: either all of it is emptied or, raising, none of it."""
+        touches a lead. Atomic: either all of it is emptied or, raising, none of it. From phase 6 it also empties the
+        messages' cache keys (AD-51)."""
+        ...
+
+    def cache_keys(self, conversation_id: UUID) -> tuple[str, ...]:
+        """Every cache key the conversation's messages recorded, each once (phase 6, AD-40, AD-51): what a forget
+        deletes before it empties them."""
         ...
 
     def memory_offered(self, conversation_id: UUID) -> bool:
@@ -400,6 +412,19 @@ class ConversationStore(Protocol):
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:
         """The spend of the messages created in `[start, end)`, from their `cost_eur` (AD-7). A message saved without a
         cost but with tokens counts at the highest configured prices; one without tokens adds nothing."""
+        ...
+
+
+@runtime_checkable
+class AnswerCache(Protocol):
+    """The caches' entries as the core reaches them (phase 6, AD-40, AD-50, AD-51). Story 20.1 has `delete` only, so
+    a forget covers query embeddings from their first deploy; story 20.2 adds the answer cache's `key`, `get` and
+    `put`."""
+
+    def delete(self, keys: tuple[str, ...]) -> None:
+        """Deletes the entries at `keys`, answers and query embeddings alike, as their messages recorded them. Never
+        raises: a delete that fails is logged with a count of the keys, never the keys, and the entries expire with
+        their lifetime (AD-52)."""
         ...
 
 
