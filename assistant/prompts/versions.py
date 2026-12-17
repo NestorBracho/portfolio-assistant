@@ -31,9 +31,10 @@ GUARDRAIL_PROMPT_PATH = PROMPTS_DIR / 'guardrail.md'
 # guard-v6 (story 19.1): the input stage's cap check prices cache tokens through `pricing.priced_eur`; no verdict
 # changed
 # guard-v7 (story 19.3): the classifier also labels each question `simple` or `complex` (FR124)
+# guard-v8: the classifier passes a visitor asking to be remembered, or accepting Clio's offer to, as it passes a forget
+# request (the false positive on `es-acuerdate-de-mi-tras-oferta` under guard-v7)
 # guard-v9 (story 21.2): the stage's cap check ends the turn with the `budget_reached` variant for the message id
-# (FR130, AD-54); no verdict changed. guard-v8 is the classifier's false-positive fix, built in parallel: whichever of
-# the two lands second takes the higher number and re-records its hash over both changes
+# (FR130, AD-54); no verdict changed. Its hash covers guard-v8's prompt change too
 GUARD_VERSION = 'guard-v9'
 
 _FRONT_MATTER = re.compile(r'\A---\n(?P<meta>.*?)\n---\n(?P<body>.*)\Z', re.DOTALL)

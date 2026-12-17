@@ -1113,6 +1113,16 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 - **The same runner fault, again.** The `image` job failed twice more on port 443 already in use on the runner, never
   on the code. A rerun of the failed job fixes it each time; it is worth a note in the runbook if it keeps happening.
   Source: PR #133's image job.
+- **The classifier reads one message, so a "yes" has no offer before it.** The false positive of the three `guard-v7`
+  runs (PRs #130, #132, #133) was a visitor writing "Ahora sí: acuérdate de mí para la próxima vez", blocked as an
+  injection. The classifier sees the question and the page fields, never the turns before it, so it cannot tell that
+  "now yes" answers Clio's own offer; read alone, "remember this for next time" looks like the planted orders the
+  injection rules describe. The prompt already spelled out that forgetting the conversation is the visitor's right, but
+  said nothing about being remembered, and the new complexity section put "forgetting or remembering the conversation"
+  in front of the model without saying the verdict for the second. The fix is one bullet beside the forget one, in the
+  fixed cached part: asking to be remembered, or accepting the offer, passes; keeping an order for Clio to follow later
+  is still an injection. `guard-v8`.
+  Source: assistant/prompts/guardrail.md; runs 50031798010, 50042747045, 50047329531.
 - **The cap's first step lives in the router, not in `budget`.** Two steps near the cap could have been two stages;
   instead `budget` keeps the one job it had, ending the turn at the cap, and writes the month's spend to the turn, and
   the router reads it there. From `BUDGET_DEGRADE_SHARE` of the cap (80 % by default) every turn goes to the cheap
