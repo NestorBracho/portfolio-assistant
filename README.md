@@ -60,6 +60,7 @@ before and after.
 9. [An evaluation suite that blocks regressions](docs/adr/0009-an-evaluation-suite-that-blocks-regressions.md)
 10. [Tools, and MCP on both sides](docs/adr/0010-tools-and-mcp-on-both-sides.md)
 11. [Layered guardrails outside the model](docs/adr/0011-layered-guardrails-outside-the-model.md)
+12. [Caches before the model, and a router that earns its place](docs/adr/0012-caches-before-the-model-and-a-router-that-earns-its-place.md)
 
 ## Architecture
 
@@ -71,13 +72,14 @@ adapters behind ports. CI enforces those boundaries with `import-linter`. The fu
 ```mermaid
 flowchart LR
     q(["question"]) --> ks["kill switch"] --> b["spending cap"] --> gi["input guardrail"]
-    gi --> c["cache"] --> k["knowledge or retrieval"] --> ro["router"]
-    ro --> g["model and tools"] --> go["output guardrail"] --> a(["answer"])
+    gi --> ro["router"] --> c["answer cache"] --> k["knowledge or retrieval"]
+    k --> g["model and tools"] --> go["output guardrail"] --> a(["answer"])
 ```
 
 Phase 1 ships the kill switch, the spending cap, the knowledge stage and the model; phase 2 turns the knowledge stage
-into retrieval; phase 4 gives the model tools, in a bounded loop; phase 5 adds the input and output guardrails.
-Later phases add the rest.
+into retrieval; phase 4 gives the model tools, in a bounded loop; phase 5 adds the input and output guardrails;
+phase 6 adds the router, which ships off, and the answer cache (story 20.2, being built). Retrieval already reads a
+cache of query embeddings, and every call marks the prompt's fixed part for the provider's cache.
 
 ```mermaid
 flowchart LR
@@ -87,7 +89,7 @@ flowchart LR
         nginx["nginx"] --> app["Django API<br/>gunicorn"]
         cron["Scheduled jobs<br/>knowledge refresh, purge,<br/>backups, restore check"]
         app --> pg[("PostgreSQL + pgvector")]
-        app --> redis[("Redis<br/>rate limits")]
+        app --> redis[("Redis<br/>rate limits, caches")]
     end
     cf --> nginx
     app --> claude["Claude API"]
@@ -103,19 +105,21 @@ flowchart LR
 - **Backend:** Python 3.12, Django 6.1, Django REST framework
 - **LLM:** the Claude API, with Claude Haiku in phase 1 ([ADR 7](docs/adr/0007-claude-haiku-and-the-system-prompt.md))
   and tool use in a bounded loop from phase 4; from phase 5 Claude Haiku also classifies what the input guardrail's
-  patterns let through ([ADR 11](docs/adr/0011-layered-guardrails-outside-the-model.md)); a router between Haiku
-  and Sonnet comes in phase 6
+  patterns let through ([ADR 11](docs/adr/0011-layered-guardrails-outside-the-model.md)), and labels each question
+  simple or complex; from phase 6 the prompt's fixed part is read from the provider's prompt cache, and a router can
+  send complex questions to Claude Sonnet, shipped off until a measured comparison earns it
+  ([ADR 12](docs/adr/0012-caches-before-the-model-and-a-router-that-earns-its-place.md))
 - **MCP:** the official Python SDK, both to serve Clio's read-only tools at `/mcp` and to read free slots from
   Google Calendar's MCP server ([ADR 10](docs/adr/0010-tools-and-mcp-on-both-sides.md))
 - **Retrieval:** Voyage embeddings in PostgreSQL 18 with pgvector, so the vectors live in the same database as
   everything else ([ADR 8](docs/adr/0008-retrieval-with-voyage-embeddings-and-pgvector.md)); the index holds
   `knowledge/` and the blog's posts, refreshed on every deploy and every night
-- **Rate limits:** Redis
+- **Rate limits and caches:** Redis, the rate limits and the caches in separate databases
 - **Infrastructure:** Docker Compose on a single EC2 instance ([ADR 3](docs/adr/0003-ec2-with-docker-compose.md)),
   behind Cloudflare at `clio.nestorbracho.com` ([ADR 5](docs/adr/0005-the-api-behind-cloudflare-on-a-subdomain.md)),
   deployed by GitHub Actions through AWS Systems Manager with OpenID Connect, with no SSH; nightly backups to S3
 - **Quality:** pytest, ruff, import-linter, pre-commit and gitleaks, all in CI
-- **Later phases:** a Redis cache (phase 6) and Langfuse for observability (phase 7)
+- **Later phases:** Langfuse for observability (phase 7)
 
 Exact versions are pinned in the [spine](docs/architecture-spine.md#stack).
 
@@ -133,7 +137,7 @@ Each phase is done only when it meets its definition of done and its metrics are
 | – | Clio's character (Epic 15)   | A new voice, a presence on the site (tab, theme, owls, error pages), memory between visits with consent, navigation on request | done: in production since 2026-12-10, [measured](docs/results-clio-character.md): 82.3 % of 79 cases pooled over three runs, the personality criterion 28.9 %; answers over 80 words rose, left for phase 5 |
 | – | Clio lives in the page (Epic 16) | The owl as the only way to Clio, a chat without paperwork, memory offered in character, an owl that reacts, questions asked from the content | done: in production since 2026-12-12, the last piece Clio knowing what the visitor is reading (story 16.7); its new cases are measured in phase 5's baseline ([proposal](docs/sprint-change-proposal-2026-12-11.md)) |
 | 5 | Guardrails                   | Prompt injection and off-topic detection, checks on confidential data        | in progress: in production since 2026-12-12 with the input guardrail (patterns, then a Claude Haiku classifier), the output guardrail that withholds an answer naming confidential data, and a `grounded` measure of invented claims ([ADR 11](docs/adr/0011-layered-guardrails-outside-the-model.md)); [measured](docs/results-phase-5.md): every attack and every confidential case stopped in three runs, 87.7 % of 135 cases pooled; the production test of the withheld reply is next |
-| 6 | Cache and router             | Redis cache and a cheap/strong model router                                  | in progress: [PRD](docs/prd-phase-6.md), architecture ([ADR 12](docs/adr/0012-caches-before-the-model-and-a-router-that-earns-its-place.md)) and [epics](docs/epics-phase-6.md) done; Epic 19 in production since 2026-12-17: cache tokens priced, the prompts sent as a fixed block for the provider's cache (in the evaluations, answers 65 % cheaper and the classifier 83 %), questions labelled simple or complex; the caches (Epic 20) and the router (Epic 21) are next |
+| 6 | Cache and router             | Redis cache and a cheap/strong model router                                  | in progress: [PRD](docs/prd-phase-6.md), architecture ([ADR 12](docs/adr/0012-caches-before-the-model-and-a-router-that-earns-its-place.md)) and [epics](docs/epics-phase-6.md) done; in production since 2026-12-17: cache tokens priced, the prompts sent as a fixed block for the provider's cache (in the evaluations, answers 65 % cheaper and the classifier 83 %), questions labelled simple or complex (Epic 19), a cache of query embeddings in Redis (story 20.1) and the router, shipped off (story 21.1); the answer cache and the two-step spending cap are being built |
 | 7 | Observability                | Langfuse traces, evaluation scores over time, user feedback and alerts       | planned     |
 
 The evaluations come third on purpose, so every later layer is measured against them.
