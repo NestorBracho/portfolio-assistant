@@ -5,12 +5,17 @@ fit), with thinking disabled so it cannot use up that cap. The tools go with a c
 turn's earlier tool steps follow the question as the assistant's text and `tool_use` blocks, then a user message of
 `tool_result` blocks. A call given a `timeout` (a later call of the tool loop) runs with that timeout and no retry
 (AD-12). The adapter returns the answer, a `Usage` and the tool calls, never a cost.
+
+The system prompt goes as two text blocks with one cache breakpoint, on the fixed block (AD-49). The provider's prefix
+is the tools, then the system prompt, so the tools are cached with it; a call that may not use them still sends them,
+with `tool_choice` `none`, which leaves that prefix alone.
 """
 
 import anthropic
 
+from assistant.adapters.anthropic_cache import cached_block
 from assistant.adapters.anthropic_usage import usage_of
-from assistant.core.ports import Completion, Exchange, ToolDefinition, ToolStep, ToolUse
+from assistant.core.ports import Completion, Exchange, PromptBlocks, ToolDefinition, ToolStep, ToolUse
 
 DEFAULT_MAX_TOKENS = 1024
 TIMEOUT_SECONDS = 30
@@ -20,6 +25,15 @@ MAX_RETRIES = 1
 def build_client(api_key: str) -> anthropic.Anthropic:
     """The client with the timeouts of AD-12: 30 s per attempt and a single retry."""
     return anthropic.Anthropic(api_key=api_key, timeout=TIMEOUT_SECONDS, max_retries=MAX_RETRIES)
+
+
+def to_system(prompt: PromptBlocks) -> list[dict]:
+    """The system prompt as the API reads it: the fixed block, marked for the cache, then the variable one. The API
+    refuses an empty text block, so an empty one is left out."""
+    blocks = [cached_block(prompt.fixed)] if prompt.fixed else []
+    if prompt.variable:
+        blocks.append({'type': 'text', 'text': prompt.variable})
+    return blocks
 
 
 def _step_messages(step: ToolStep) -> list[dict]:
@@ -60,24 +74,27 @@ class AnthropicModel:
 
     def complete(
         self,
-        system_prompt: str,
+        system_prompt: PromptBlocks,
         history: tuple[Exchange, ...],
         question: str,
         *,
         tools: tuple[ToolDefinition, ...] = (),
         steps: tuple[ToolStep, ...] = (),
         timeout: float | None = None,
+        may_use_tools: bool = True,
     ) -> Completion:
         client = self._client if timeout is None else self._client.with_options(timeout=timeout, max_retries=0)
         request = {
             'model': self._model,
             'max_tokens': self._max_tokens,
-            'system': system_prompt,
+            'system': to_system(system_prompt),
             'messages': to_messages(history, question, steps),
             'thinking': {'type': 'disabled'},
         }
         if tools:
             request['tools'] = [definition.as_sent() for definition in tools]
+            if not may_use_tools:
+                request['tool_choice'] = {'type': 'none'}
         response = client.messages.create(**request)
         text = ''.join(block.text for block in response.content if block.type == 'text')
         tool_uses = tuple(

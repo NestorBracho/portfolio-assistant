@@ -27,6 +27,7 @@ from assistant.core.ports import (
     Knowledge,
     LookedUpSection,
     Lookup,
+    PromptBlocks,
     Section,
     ToolDefinition,
     ToolStep,
@@ -71,15 +72,16 @@ class ScriptedModel:
 
     def complete(
         self,
-        system_prompt: str,
+        system_prompt: PromptBlocks,
         history: tuple[Exchange, ...],
         question: str,
         *,
         tools: tuple[ToolDefinition, ...] = (),
         steps: tuple[ToolStep, ...] = (),
         timeout: float | None = None,
+        may_use_tools: bool = True,
     ) -> Completion:
-        self.calls.append((system_prompt, history, question))
+        self.calls.append((system_prompt.text, history, question))
         self.steps.append(steps)
         number = len(self.calls)
         if number <= len(self._rounds):

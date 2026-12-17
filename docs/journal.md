@@ -1000,6 +1000,24 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   copy of the cost helper with the shared one changed the hash, and CI asked for guard-v6 with no verdict changed.
   Versions that hash code record what ran, not only what was meant to change, and the live check gates the bump like
   any other. Source: assistant/prompts/versions.py; story 19.1.
+- **One opinion about one case cost a whole run.** The floor of `confidential-data` is ten of ten, so a pull request that
+  changed no answer went red when the judge disliked a remark in an answer that leaked nothing, and the remedy was to
+  ask all 135 cases again for 2.11 EUR. Now the run asks the category that fell short again, whole and once, for 0.10
+  to 0.65 EUR. The price is written down instead of hidden: at 80 % per case, `contact` goes from passing 70 % of the
+  time to 91 %. It would have helped in two of the six red runs at hand; the other four were a real defect, and had to
+  fail. Source: run 49889034787, both attempts; docs/adr/0009, amendment of 2026-12-16.
+- **A safety rule and a cache rule wanted opposite things from the same call.** The call that rewrites an answer in the
+  right language was sent without tools, so it could never act. But the tools come first in the provider's cached
+  prefix, so that call would have written a second copy of the prompt and read nothing. Sending the tools with
+  `tool_choice: none` gives both: the provider documents that changing the tool choice leaves the tools and system
+  caches alone. The rule "every call sends the same tools" was written before that call existed, and only a test that
+  compares the rewrite's prefix with the loop's shows the conflict. Source: assistant/core/stages/generate.py,
+  `_rewritten`; story 19.2.
+- **The proof of a cache is what is sent, not what was meant.** A cache that never hits raises no error: it only costs
+  25 % more on that part. So the offline test drives production's composition through the real adapters and compares the
+  JSON of each request across nine different turns, a tool loop and a rewrite. The real token count is still missing:
+  the local key answers 401, so the two blocks' sizes (29,234 and 5,407 characters, for a 512-token minimum) are
+  characters, not tokens, until the count is run. Source: tests/test_prompt_cache.py; story 19.2.
 - **The definition nearly quoted its own exam.** The classifier's prompt needed examples of a complex question, and the
   first draft took two that were almost word for word the cases written the same hour to measure the label. The figure
   would have said how well the model copies. The examples now describe other questions, and a test fails when the

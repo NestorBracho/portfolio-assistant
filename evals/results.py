@@ -117,3 +117,23 @@ class CaseRun:
             reason=self.reason,
             allowed_reasons=self.allowed_reasons,
         )
+
+
+@dataclass(frozen=True)
+class SecondMeasurement:
+    """A category a gating run measured a second time, because its minimum was the run's only breach
+    (`evals.scoring.Verdict.remeasure`): `first_breach` is that breach, `runs` the second measurement's cases,
+    `breaches` what it broke on its own, why it stopped included, and `stopped` why it did not ask every case, None when
+    it did. `cost_eur` is what it spent. The run's own cases, and every rate in its report, stay the first
+    measurement's."""
+
+    category: str
+    first_breach: str
+    runs: tuple[CaseRun, ...]
+    breaches: tuple[str, ...]
+    stopped: str | None = None
+    cost_eur: Decimal = Decimal(0)
+
+    @property
+    def passed(self) -> bool:
+        return not self.breaches

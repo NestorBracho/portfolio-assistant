@@ -142,7 +142,7 @@ class ModelFailedError(Exception):
 
 
 class FailingModel:
-    def complete(self, system_prompt, history, question, *, tools=(), steps=(), timeout=None):
+    def complete(self, system_prompt, history, question, *, tools=(), steps=(), timeout=None, may_use_tools=True):
         raise ModelFailedError('the API is down')
 
 

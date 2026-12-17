@@ -53,7 +53,7 @@ Approval: the brief from the session that started this one (story 19.3 scope, on
 **Execution:**
 - [x] core, adapter, prompt and version -- the label and its definition
 - [x] model, migration 0016, store -- `Message.guard_complexity`
-- [x] evals -- optional case key `complexity` (the label expected, scripted offline); per case `complexity` and `expected_complexity`, and a `complexity` block that gates nothing; report format 10
+- [x] evals -- optional case key `complexity` (the label expected, scripted offline); per case `complexity` and `expected_complexity`, and a `complexity` block that gates nothing; report format 12 (10 and 11 went to PR 128 and story 19.2)
 - [x] `evals/cases.yaml` -- twelve complex cases, six per language, pending
 - [x] tests for every matrix row; epics, sprint status, journal
 

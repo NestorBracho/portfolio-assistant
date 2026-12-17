@@ -72,7 +72,7 @@ def test_one_call_with_thinking_off_the_schema_and_a_small_cap():
     _, client = classify(_response())
     [call] = client.calls
     assert call['model'] == MODEL
-    assert call['system'] == INSTRUCTIONS
+    assert call['system'] == [{'type': 'text', 'text': INSTRUCTIONS, 'cache_control': {'type': 'ephemeral'}}]
     assert call['max_tokens'] == MAX_TOKENS
     assert call['thinking'] == {'type': 'disabled'}
     assert call['output_config'] == {'format': {'type': 'json_schema', 'schema': SCHEMA}}

@@ -16,8 +16,10 @@ from tests.fakes import FakeClock, FakeConversationStore
 
 QUESTION = 'What did Nestor build last year?'
 ANSWER = 'He built a portfolio assistant.'
-USAGE = Usage(model_id='claude-test', input_tokens=120, output_tokens=40, stop_reason='end_turn')
-EMBEDDING = Usage(model_id='voyage-test', input_tokens=9, output_tokens=0, stop_reason='embedding')
+USAGE = Usage(model_id='claude-test', input_tokens=120, output_tokens=40, stop_reason='end_turn', cache_read_tokens=700)
+EMBEDDING = Usage(
+    model_id='voyage-test', input_tokens=9, output_tokens=0, stop_reason='embedding', cache_write_tokens=3
+)
 
 
 class StageFailedError(Exception):
@@ -318,7 +320,14 @@ def test_a_failed_save_after_a_failing_stage_is_logged_and_the_stage_error_re_ra
     assert fields['error_kind'] == 'StageFailedError'
     assert fields['save_error_kind'] == 'SaveFailedError'
     assert fields['usages'] == [
-        {'model_id': 'claude-test', 'input_tokens': 120, 'output_tokens': 40, 'stop_reason': 'end_turn'}
+        {
+            'model_id': 'claude-test',
+            'input_tokens': 120,
+            'output_tokens': 40,
+            'cache_write_tokens': 0,
+            'cache_read_tokens': 700,
+            'stop_reason': 'end_turn',
+        }
     ]
     # No knowledge was looked up
     assert (fields['source_ids'], fields['index_version'], fields['knowledge_usages']) == (None, None, [])
@@ -381,7 +390,14 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
     assert fields['index_version'] == 'idx-1'
     assert (fields['knowledge_degraded'], fields['knowledge_degraded_kind']) == (True, 'RuntimeError')
     assert fields['knowledge_usages'] == [
-        {'model_id': 'voyage-test', 'input_tokens': 9, 'output_tokens': 0, 'stop_reason': 'embedding'}
+        {
+            'model_id': 'voyage-test',
+            'input_tokens': 9,
+            'output_tokens': 0,
+            'cache_write_tokens': 3,
+            'cache_read_tokens': 0,
+            'stop_reason': 'embedding',
+        }
     ]
     assert fields['month_spend_eur'] == '12.34'
     assert (fields['cut_off'], fields['prompt_version'], fields['prompt_hash']) == (True, 'clio-v1', 'abc123')

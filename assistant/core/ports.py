@@ -306,20 +306,37 @@ class InputClassifier(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class PromptBlocks:
+    """The rendered system prompt in two blocks (AD-49): `fixed`, the same on every turn, which the adapter marks for
+    the provider's cache, and `variable`, everything from the template's first slot on."""
+
+    fixed: str
+    variable: str
+
+    @property
+    def text(self) -> str:
+        """The whole prompt, as the model reads it."""
+        return self.fixed + self.variable
+
+
 @runtime_checkable
 class LanguageModel(Protocol):
     def complete(
         self,
-        system_prompt: str,
+        system_prompt: PromptBlocks,
         history: tuple[Exchange, ...],
         question: str,
         *,
         tools: tuple[ToolDefinition, ...] = (),
         steps: tuple[ToolStep, ...] = (),
         timeout: float | None = None,
+        may_use_tools: bool = True,
     ) -> Completion:
         """One model call: the history, the question, then the turn's earlier tool `steps` (AD-28). `tools` are the
-        tools the model may call; `timeout`, when given, is the most this call may take, with no retry (AD-12)."""
+        tools the model may call; `timeout`, when given, is the most this call may take, with no retry (AD-12).
+        With `may_use_tools` False the model reads the same `tools` and cannot call one: leaving them out instead
+        would change the prefix the provider caches (AD-49)."""
         ...
 
 

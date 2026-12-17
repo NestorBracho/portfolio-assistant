@@ -9,6 +9,7 @@ import pytest
 
 from assistant.core.answer_language import REWRITE_NOTES, drifted, expected_language
 from assistant.core.guardrails.language import question_language
+from assistant.core.ports import ToolDefinition
 from assistant.core.stages.generate import MIN_CALL_SECONDS, Generate
 from tests.fakes import FakeClock, FakeLanguageModel
 from tests.test_tool_loop import MODEL, PRICES, PROMPT, RETRIEVED, _turn, answers
@@ -24,6 +25,8 @@ REMARK_FIRST = (
     'de lo enviado ni de lo que esperaba respuesta, y los anuncios no estaban conectados con las propiedades del '
     'sistema de gestión. La solución es un módulo con pipeline, consultas convertidas en leads y reservas.'
 )
+
+TOOL = ToolDefinition(name='get_stack', description='The stack.', input_schema={'type': 'object'})
 
 
 def _spanish_turn(**fields):
@@ -82,12 +85,14 @@ def test_an_answer_in_the_right_language_costs_no_extra_call(caplog):
 @pytest.mark.parametrize('first', [ENGLISH, REMARK_FIRST])
 def test_an_answer_in_the_other_language_is_rewritten_once_and_both_calls_are_paid(first, caplog):
     caplog.set_level(logging.INFO)
-    turn, model = _run(answers(first), answers(SPANISH))
+    turn, model = _run(answers(first), answers(SPANISH), definitions=(TOOL,))
     assert (turn.answer, len(turn.usages)) == (SPANISH, 2)
     _, history, asked = model.calls[1]
     assert (history[-1].answer, asked) == (first, REWRITE_NOTES['es'])
-    # No tools, so a rewrite can never act
-    assert model.requests[1]['tools'] == () and model.requests[1]['steps'] == ()
+    # It sends the tools every call sends, so the cached prefix stays the same (AD-49), and may not call them
+    assert model.requests[1]['tools'] == model.requests[0]['tools'] == (TOOL,)
+    assert [request['may_use_tools'] for request in model.requests] == [True, False]
+    assert model.requests[1]['steps'] == ()
     assert _outcomes(caplog) == [('es', 'rewritten')]
     assert first not in caplog.text
 

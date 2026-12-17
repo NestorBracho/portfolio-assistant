@@ -208,6 +208,14 @@ jobs:
       - name: Show the summary
         if: ${{ !cancelled() && steps.gate.outputs.live == 'true' }}
         run: |
+          # A category measured a second time is flagged on the run's page too, so the next run's reader finds it
+          # (docs/runbook.md); a report that cannot be read changes nothing
+          if [ -f eval-output/report.json ]; then
+            second="$(jq -r '.second_measurement.category // empty' eval-output/report.json || true)"
+            if [ -n "$second" ]; then
+              echo "::warning title=Second measurement::$second was under its minimum and was measured a second time"
+            fi
+          fi
           if [ -f eval-output/summary.md ]; then
             cat eval-output/summary.md >> "$GITHUB_STEP_SUMMARY"
           else

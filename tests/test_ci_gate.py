@@ -417,6 +417,13 @@ def test_only_a_gating_run_reports_under_the_required_check_s_name():
     )
 
 
+def test_a_category_measured_a_second_time_is_flagged_on_the_run_s_page():
+    """The next full run's reader must find it (docs/runbook.md), and a report that cannot be read breaks nothing."""
+    step = next(step for step in _workflow()['jobs']['live-evals']['steps'] if step.get('name') == 'Show the summary')
+    assert "jq -r '.second_measurement.category // empty' eval-output/report.json || true" in step['run']
+    assert '::warning title=Second measurement::' in step['run']
+
+
 def test_the_gate_step_calls_no_provider_for_a_draft_whatever_it_changed(monkeypatch, tmp_path):
     output, summary = _run_gate_step(
         monkeypatch, tmp_path, ROOT, EVENT='pull_request', DRAFT='true', BASE_SHA='not-a-commit', HEAD_SHA='nor-this'

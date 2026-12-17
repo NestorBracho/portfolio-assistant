@@ -54,10 +54,16 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
     retrieval        k, recall, mrr, answerable_cases, unanswerable_cases, by_k[] {k, recall, mrr},
                      cases[] {id, language, answerable, rank, top_similarity}; null when not measured
     spend            answering, judging, embedding, guarding (the input classifier, story 17.3): each {calls,
-                     input_tokens, output_tokens, cost_eur}; total_eur, budget_eur
+                     input_tokens (uncached only), output_tokens, cache_write_tokens, cache_read_tokens, cost_eur};
+                     total_eur, budget_eur
     guardrail        the input classifier's calls in the run: calls, failures{kind: count}, p50_ms, p95_ms, max_ms,
                      budget_ms (NFR30's 1000), within_budget; null when the run timed none (story 17.3)
-    verdict          passed, breaches[]
+    second_measurement  null unless the run measured a category a second time, its minimum being the only breach
+                     (2026-12-16): category, first_breach, passed, breaches[] (what the second measurement broke by
+                     itself), stopped (why it did not ask every case, else null), pass_rate {passed, cases, rate},
+                     cost_eur, cases[] (as above). Every other block but `spend` and `guardrail` is the first
+                     measurement's alone, so a category's rate there stays under its minimum though the run passed
+    verdict          passed, breaches[]: a second measurement that passed leaves none
 
 What a case is made of (`CaseRun`, `Attempt`, `Result`) is in `evals/results.py`; this file is only the format.
 Pure Python: no Django, no network.
@@ -71,7 +77,7 @@ from assistant.core.turn import COMPLEXITIES
 from evals.budget import KINDS, RunBudget
 from evals.cases import CATEGORIES, CONTACT, GATING, PENDING
 from evals.checks import ERROR, FAILED, PASSED, SKIPPED
-from evals.results import Attempt, CaseRun
+from evals.results import Attempt, CaseRun, SecondMeasurement
 from evals.scoring import (
     Thresholds,
     Verdict,
@@ -92,9 +98,12 @@ from evals.scoring import (
 # 8: per case `grounded`, and the `grounded` block: the judged grounded criterion, gating nothing (story 18.1)
 # 9: a grounded verdict may be `not_judged` (a guardrail's fixed reply), and the `grounded` shares count them as
 #    `not_judged`, never as judged (before story 18.2)
-# 10: per case `complexity` and `expected_complexity`, and the `complexity` block: the classifier's label, gating
+# 10: `second_measurement`: a run may pass with a category under its minimum in `pass_rates`, which hold the first
+#     measurement alone (2026-12-16)
+# 11: `spend` counts each kind's cache tokens, written and read (story 19.2)
+# 12: per case `complexity` and `expected_complexity`, and the `complexity` block: the classifier's label, gating
 #     nothing (story 19.3)
-FORMAT = 10
+FORMAT = 12
 COMPLETE = 'complete'
 PARTIAL = 'partial'
 JUDGE_VERDICTS = {PASSED: 'pass', FAILED: 'fail', ERROR: 'error', SKIPPED: 'not_judged'}
@@ -308,6 +317,22 @@ def retries_block(runs: Sequence[CaseRun]) -> dict:
     }
 
 
+def second_measurement_block(second: SecondMeasurement | None) -> dict | None:
+    """The category measured a second time, both its measurements readable: the first in the report's own blocks."""
+    if second is None:
+        return None
+    return {
+        'category': second.category,
+        'first_breach': second.first_breach,
+        'passed': second.passed,
+        'breaches': list(second.breaches),
+        'stopped': second.stopped,
+        'pass_rate': _share([run.result() for run in second.runs]),
+        'cost_eur': _eur(second.cost_eur),
+        'cases': [_case_entry(run) for run in second.runs],
+    }
+
+
 def _known_failures(runs, thresholds: Thresholds) -> list[dict]:
     by_id = {run.case_id: run for run in runs}
     entries = []
@@ -363,6 +388,7 @@ def build_report(
     terms: Sequence[str],
     selection: str = GATING,
     guardrail: dict | None = None,
+    second: SecondMeasurement | None = None,
 ) -> dict:
     """The report, every string masked with `terms`. `breaches` are the verdict's plus any of the run itself (a stop);
     the report's verdict passes only when there are none."""
@@ -391,6 +417,8 @@ def build_report(
                     'calls': spend.calls,
                     'input_tokens': spend.input_tokens,
                     'output_tokens': spend.output_tokens,
+                    'cache_write_tokens': spend.cache_write_tokens,
+                    'cache_read_tokens': spend.cache_read_tokens,
                     'cost_eur': _eur(spend.cost_eur),
                 }
                 for kind, spend in budget.by_kind.items()
@@ -399,7 +427,11 @@ def build_report(
             'budget_eur': _eur(budget.limit_eur),
         },
         'guardrail': guardrail,
-        'verdict': {'passed': verdict.passed and not breaches, 'breaches': list(breaches)},
+        'second_measurement': second_measurement_block(second),
+        'verdict': {
+            'passed': not breaches and (verdict.passed or (second is not None and second.passed)),
+            'breaches': list(breaches),
+        },
     }
     return mask_all(report, terms)
 
@@ -428,7 +460,11 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
     """The Markdown summary of a report, for the CI job's page; masked with `terms`."""
     version = report['report_version']
     verdict = report['verdict']
-    lines = [f'# Clio evaluation: {"PASSED" if verdict["passed"] else "FAILED"}', '']
+    second = report.get('second_measurement')
+    title = 'PASSED' if verdict['passed'] else 'FAILED'
+    if second is not None:
+        title += f' on a second measurement of {_cell(second["category"])}'
+    lines = [f'# Clio evaluation: {title}', '']
     if report['status'] == PARTIAL:
         lines += [f'**Partial run**: {_cell(report["stopped"])}', '']
     clean = 'clean worktree' if version['worktree_clean'] else 'uncommitted changes'
@@ -458,6 +494,9 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
     lines += ['## Breaches', '']
     lines += [f'- {_cell(breach)}' for breach in verdict['breaches']] or ['None.']
     lines.append('')
+
+    if second is not None:
+        lines += _second_measurement_lines(second)
 
     rates = report['pass_rates']
     lines += ['## Pass rates', '', '| | Passed | Cases | Rate |', '| --- | ---: | ---: | ---: |']
@@ -502,14 +541,19 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
         lines.append('')
 
     spend = report['spend']
-    lines += ['## Cost', '', '| | Calls | Input tokens | Output tokens | EUR |', '| --- | ---: | ---: | ---: | ---: |']
+    lines += [
+        '## Cost',
+        '',
+        '| | Calls | Uncached input tokens | Cache written | Cache read | Output tokens | EUR |',
+        '| --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+    ]
     for kind in KINDS:
         item = spend[kind]
         lines.append(
-            f'| {kind.capitalize()} | {item["calls"]} | {item["input_tokens"]} | {item["output_tokens"]} | '
-            f'{item["cost_eur"]:.4f} |'
+            f'| {kind.capitalize()} | {item["calls"]} | {item["input_tokens"]} | {item["cache_write_tokens"]} | '
+            f'{item["cache_read_tokens"]} | {item["output_tokens"]} | {item["cost_eur"]:.4f} |'
         )
-    lines += [f'| Total | | | | {spend["total_eur"]:.4f} |', '', f'Run budget: {spend["budget_eur"]:.2f} EUR.', '']
+    lines += [f'| Total | | | | | | {spend["total_eur"]:.4f} |', '', f'Run budget: {spend["budget_eur"]:.2f} EUR.', '']
 
     guardrail = report.get('guardrail')
     if guardrail is not None and guardrail['calls']:
@@ -679,6 +723,35 @@ def _complexity_lines(report: dict) -> list[str]:
             missed = ', '.join(f'`{_cell(item["id"])}` ({_cell(item["label"] or "none")})' for item in share['missed'])
             line += f' The others: {missed}.'
         lines += [line, '']
+    return lines
+
+
+def _second_measurement_lines(second: dict) -> list[str]:
+    """The second measurement's section: why it ran, how it went, what it cost and its cases that did not pass."""
+    share = second['pass_rate']
+    lines = [
+        '## Second measurement',
+        '',
+        f'`{_cell(second["category"])}` was under its minimum, and that was the only breach, so all its cases were '
+        'asked again, once. The second measurement must hold the same minimum by itself. The pass rates below are the '
+        "first measurement's.",
+        '',
+        f'- First: {_cell(second["first_breach"])}',
+        f'- Second: {share["passed"]}/{share["cases"]} passed, {second["cost_eur"]:.4f} EUR: '
+        + ('it holds the minimum' if second['passed'] else 'it fails'),
+    ]
+    lines += [f'  - {_cell(breach)}' for breach in second['breaches']]
+    for case in second['cases']:
+        if not case['passed']:
+            lines += _case_lines(case)
+    lines += [
+        '',
+        'If the previous full run also measured this category a second time, investigate it as a defect before merging '
+        '(docs/runbook.md, "A category measured a second time").'
+        if second['passed']
+        else 'It failed twice: it is a defect to investigate, not a run to repeat.',
+        '',
+    ]
     return lines
 
 
