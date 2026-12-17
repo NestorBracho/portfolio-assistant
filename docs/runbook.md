@@ -126,10 +126,38 @@ step.
      store = CacheStore(); print({prefix: store.delete_prefix(prefix) for prefix in PREFIXES})"
    ```
 
-   It prints how many entries each prefix held, such as `{'answer': 0, 'embedding': 12}`. If Redis is down it raises
+   It prints how many entries each prefix held, such as `{'answer': 0, 'embedding': 12}`. (The answer prefix alone is
+   what [`clear_answer_cache`](#emptying-the-answer-cache) empties.) If Redis is down it raises
    `CacheFailed`: run it again once Redis answers. Until then nothing is wrong for visitors: a failing cache is a miss.
    The turns between steps 3 and 4 may write a few entries under the new key; deleting them costs only a miss, and a
    forget that later asks for them finds them gone.
+
+## Emptying the answer cache
+
+From story 20.2 a context-free first question (no history, no page events, no trigger, no reading context, nothing
+dropped by the input stage, no request to be remembered) may be answered from the answer cache: the stored answer
+still passes the output guardrail on every hit. Entries live `ANSWER_CACHE_TTL_S` (seven days), and
+`ingest_knowledge` empties the cache by itself whenever the index version changes (its output then says `The index
+changed: N cached answers removed`, or with `--quiet` the `knowledge_ingested` line's `answers_cleared`).
+
+Empty it by hand when a stored answer must go at once (a wrong answer, a wording Nestor wants changed before the
+lifetime runs out), after changing what shapes an answer without a new prompt or guardrail version (`MODEL_THINKING`,
+`MODEL_MAX_TOKENS`, `ANTHROPIC_MAX_TOKENS`), or when in doubt:
+
+```sh
+COMPOSE="docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml"
+$COMPOSE exec api python manage.py clear_answer_cache
+```
+
+It prints `N cached answers removed`. It deletes the `answer` prefix only, by SCAN and DEL in the caches' own Redis
+database: the query embeddings and the rate limits stay, and nothing calls `FLUSHDB`. When Redis cannot be reached it
+exits with status 1 and the error's kind; run it again once Redis answers. Meanwhile visitors see no error: a failing
+cache is a miss. A term added to `CONFIDENTIAL_TERMS` needs no emptying: the output guardrail withholds a cached answer
+that names it every time it is served.
+
+In the admin, Messages filter by `cache lookup` (`hit`, `miss`, `not_cacheable:<rule>`, `read_failed`) and `cache
+write` (`stored`, `not_stored:<rule>`, `write_failed`). A hit has no model, no tokens and no answering cost, and keeps
+the prompt version of the answer it served.
 
 ## Proving the withheld reply in production
 

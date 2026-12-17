@@ -11,7 +11,7 @@ from assistant.adapters.pgvector_lookup import PgvectorLookup
 from assistant.core import confidential
 from assistant.core.chunking import Chunk, content_hash, estimate_tokens
 from assistant.core.ports import KnowledgeLookup, LookedUpSection, Lookup, Section
-from assistant.persistence.ingestion import sync
+from assistant.persistence.ingestion import stored_index_version, sync
 from assistant.persistence.knowledge_files import load_chunks
 from assistant.persistence.management.commands import ingest_knowledge
 from assistant.persistence.models import KnowledgeChunk
@@ -221,3 +221,22 @@ def test_an_excluded_anonymous_case_never_reaches_a_lookup_with_its_client(tmp_p
     texts = [f'{found.section.title}\n{found.text}' for result in results for found in result.sections]
     assert not any(confidential.find(text, terms) for text in texts)
     assert not KnowledgeChunk.objects.filter(text__contains='Example Logistics').exists()
+
+
+# Story 20.2 (AD-50): what an answer cache hit is checked against
+
+
+def test_sections_gives_the_current_index_version_and_the_chunks_in_the_order_asked():
+    sync(CHUNKS, FakeEmbeddings(), MODEL)
+
+    version, found = PgvectorLookup().sections(('a/skills/es', 'a/portal/en', 'gone', 'a/skills/es'))
+
+    assert version == stored_index_version()
+    assert [item.section.id for item in found] == ['a/skills/es', 'a/portal/en']
+    assert found[1] == LookedUpSection(
+        section=_section('a/portal/en', '/en/cases/portal/'), language='en', text='Text of a/portal/en.'
+    )
+
+
+def test_sections_on_an_empty_index_has_no_version_and_no_chunk():
+    assert PgvectorLookup().sections(('a/portal/es',)) == (None, ())

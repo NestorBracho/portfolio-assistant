@@ -56,3 +56,13 @@ def page_urls() -> list[str]:
 def known_areas() -> list[str]:
     """Every stack area some chunk carries, sorted."""
     return sorted({area for areas in KnowledgeChunk.objects.values_list('stack_areas', flat=True) for area in areas})
+
+
+def chunks_by_id(ids) -> list[Row]:
+    """The chunks whose ids are among `ids`, in the order of `ids`; an unknown id is left out (story 20.2)."""
+    ids = list(dict.fromkeys(ids))
+    if not ids:
+        return []
+    rows = (Row(*values) for values in KnowledgeChunk.objects.filter(id__in=ids).values_list(*_FIELDS))
+    found = {row.id: row for row in rows}
+    return [found[chunk_id] for chunk_id in ids if chunk_id in found]

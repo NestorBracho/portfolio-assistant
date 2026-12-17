@@ -32,6 +32,8 @@ records them.
 From phase 6 every call of the turn, the rewrite included, asks the model the router chose (`turn.routed_model`,
 AD-53), with the same prompt, tools and citation contract; each later call of the loop sends the earlier calls' own
 content back as the adapter returned it, thinking blocks unchanged (AD-28), and that content lives only in the loop.
+On an answer cache hit (`turn.cached`, AD-50) the stage calls no model: it copies the stored answer, its cited ids and
+the prompt version and hash that produced it, which `cache` already checked against the current index (AD-20).
 """
 
 import json
@@ -187,6 +189,17 @@ class Generate:
         return (turn.month_spend_eur or Decimal(0)) + spent >= self._cap_eur
 
     def __call__(self, turn: Turn) -> Continue | Reply:
+        if turn.cached is not None:
+            entry = turn.cached.entry
+            return Continue(
+                replace(
+                    turn,
+                    answer=entry.answer,
+                    cited_source_ids=tuple(entry.cited_ids),
+                    prompt_version=entry.prompt_version,
+                    prompt_hash=entry.prompt_hash,
+                )
+            )
         system_prompt = self.render(turn)
         # A trigger turn has no question: the model reads the trigger's labelled note in its place (AD-38)
         asked = turn.question if turn.trigger is None else render_trigger(turn.trigger, turn.page_language)

@@ -4,7 +4,7 @@ Phase 1 has four ports: `LanguageModel`, `ConversationStore`, `KnowledgeSource` 
 where the tools meet the outside world: `KnowledgeLookup` (the published cases and stack areas, read from the index;
 AD-30), `Calendar` (the free periods of Nestor's booking calendar; AD-32) and `LeadStore` (the leads and their limits;
 AD-33). Phase 5 adds `InputClassifier`, the model call that judges a question the guardrail's patterns let through
-(AD-45). Phase 6 adds `AnswerCache`, the caches' entries (AD-51). Each has a fake in `tests/fakes.py`.
+(AD-45). Phase 6 adds `AnswerCache`, the caches' entries (AD-50, AD-51). Each has a fake in `tests/fakes.py`.
 """
 
 from __future__ import annotations
@@ -415,11 +415,57 @@ class ConversationStore(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class CachedEntry:
+    """A stored answer (phase 6, AD-50, AD-51): Clio's answer without its citation marker, the ids it cites, the
+    prompt's version and hash that produced it, and the index version it was answered from. Never the question."""
+
+    answer: str
+    cited_ids: tuple[str, ...]
+    prompt_version: str
+    prompt_hash: str
+    index_version: str
+
+
+@dataclass(frozen=True)
+class CachedAnswer:
+    """An answer cache hit as the `cache` stage writes it to the turn (AD-17, AD-50): the stored entry and its cited
+    sections, read again from the current index by id, in cited order."""
+
+    entry: CachedEntry
+    sections: tuple[LookedUpSection, ...]
+
+
+# A stored value of another shape (an older format, a corrupt entry): read as a miss, so the next answer replaces it
+MALFORMED_ENTRY = 'malformed_entry'
+
+
+class AnswerCacheError(Exception):
+    """An answer cache read or write did not complete (AD-52): `kind` is the error's kind, never a key or a value."""
+
+    def __init__(self, kind: str):
+        super().__init__(kind)
+        self.kind = kind
+
+
 @runtime_checkable
 class AnswerCache(Protocol):
-    """The caches' entries as the core reaches them (phase 6, AD-40, AD-50, AD-51). Story 20.1 has `delete` only, so
-    a forget covers query embeddings from their first deploy; story 20.2 adds the answer cache's `key`, `get` and
-    `put`."""
+    """The caches' entries as the core reaches them (phase 6, AD-40, AD-50, AD-51): the answer cache's `key`, `get`
+    and `put`, read by the `cache` stage and written by the runner, and `delete` for a forget, answers and query
+    embeddings alike."""
+
+    def key(self, parts: tuple[str, ...]) -> str:
+        """The opaque key of the answer entry for `parts` (`core/answer_cache.key_parts`): a keyed hash, from which no
+        part can be read back (AD-51)."""
+        ...
+
+    def get(self, key: str) -> CachedEntry | None:
+        """The entry stored at `key`, None when there is none. Raises `AnswerCacheError` when it cannot be read."""
+        ...
+
+    def put(self, key: str, entry: CachedEntry) -> None:
+        """Stores `entry` at `key` for the answer cache's lifetime. Raises `AnswerCacheError` when it cannot."""
+        ...
 
     def delete(self, keys: tuple[str, ...]) -> None:
         """Deletes the entries at `keys`, answers and query embeddings alike, as their messages recorded them. Never
@@ -461,6 +507,11 @@ class KnowledgeLookup(Protocol):
     def page_urls(self) -> tuple[str, ...]:
         """Every distinct site URL an indexed chunk carries, sorted: the pages `navigate_to` may take a visitor to,
         with the fixed ones (AD-41)."""
+        ...
+
+    def sections(self, ids: tuple[str, ...]) -> tuple[str | None, tuple[LookedUpSection, ...]]:
+        """The current index version (None when the index is empty) and the indexed chunks among `ids`, in the order
+        of `ids`, an unknown id left out (phase 6, AD-50): what an answer cache hit is checked against."""
         ...
 
 

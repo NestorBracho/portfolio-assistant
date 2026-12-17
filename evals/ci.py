@@ -49,6 +49,7 @@ LIVE_PATHS = (
     'knowledge/',
     'requirements*.txt',
     'evals/__init__.py',
+    'evals/answer_cache.py',
     'evals/apps.py',
     'evals/budget.py',
     'evals/calendar.py',

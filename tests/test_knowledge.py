@@ -100,7 +100,8 @@ def test_only_the_knowledge_stage_writes_turn_knowledge():
             name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
             if name in ('Turn', 'replace') and any(kw.arg in ('knowledge', None) for kw in node.keywords):
                 writers.append(path.relative_to(REPO).as_posix())
-    assert writers == ['assistant/core/stages/knowledge.py']
+    # From story 20.2 the stage writes it twice: from the source, and from an answer cache hit
+    assert set(writers) == {'assistant/core/stages/knowledge.py'}
 
 
 # The adapter

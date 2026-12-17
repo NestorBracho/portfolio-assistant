@@ -29,6 +29,10 @@ class Inner:
         self.calls.append(('page_urls',))
         return ('/en/', '/es/')
 
+    def sections(self, ids):
+        self.calls.append(('sections', tuple(ids)))
+        return 'index-v1', (found('case-1', 'cached'),)
+
 
 def test_every_call_reaches_the_inner_lookup_and_its_answer_is_returned_unchanged():
     inner = Inner()
@@ -43,12 +47,22 @@ def test_every_call_reaches_the_inner_lookup_and_its_answer_is_returned_unchange
 
 def test_sections_are_kept_once_per_id_first_seen_first():
     lookup = RecordingLookup(Inner())
-    assert lookup.sections == ()
+    assert lookup.recorded == ()
 
     lookup.case_study('wms')
     lookup.stack('unknown')
     lookup.page_urls()
     lookup.stack('ai')
 
-    assert [item.section.id for item in lookup.sections] == ['case-1', 'case-2', 'stack-1']
-    assert lookup.sections[0].text == 'first'
+    assert [item.section.id for item in lookup.recorded] == ['case-1', 'case-2', 'stack-1']
+    assert lookup.recorded[0].text == 'first'
+
+
+def test_the_answer_cache_check_reaches_the_inner_lookup_and_is_not_recorded_for_the_judge():
+    # Story 20.2: `sections(ids)` is the cache stage's check, never a tool's result
+    inner = Inner()
+    lookup = RecordingLookup(inner)
+
+    assert lookup.sections(('case-1',)) == ('index-v1', (found('case-1', 'cached'),))
+    assert inner.calls == [('sections', ('case-1',))]
+    assert lookup.recorded == ()

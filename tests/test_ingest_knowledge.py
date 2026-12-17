@@ -17,6 +17,7 @@ from assistant.api.json_log import JsonFormatter
 from assistant.core.ports import Section
 from assistant.persistence import knowledge_files
 from assistant.persistence.blog_feed import parse
+from assistant.persistence.cache_store import CacheStore
 from assistant.persistence.ingestion import embedding_input, index_version, stored_index_version
 from assistant.persistence.knowledge_files import load_chunks
 from assistant.persistence.management.commands import ingest_knowledge
@@ -129,6 +130,7 @@ def test_two_runs_embed_once_and_the_second_writes_nothing(knowledge):
         'added\ta/one\n'
         'added\ta/two\n'
         'voyage-4: added 2, changed 0, removed 0, unchanged 0; 14 tokens embedded\n'
+        'The index changed: 0 cached answers removed\n'
         f'Index version: {version}\n'
     )
     assert len(knowledge.calls) == 1
@@ -436,6 +438,8 @@ def test_quiet_prints_nothing_and_logs_one_json_line(knowledge, feeds, caplog):
     assert line['embedding_model'] == 'voyage-4'
     assert line['index_version'] == stored_index_version()
     assert line['feeds_failed'] == ['en']
+    # Story 20.2: the first run changed the index, so the answer cache was emptied (here, of nothing)
+    assert line['answers_cleared'] == 0
 
 
 @pytest.mark.django_db
@@ -518,3 +522,24 @@ def test_a_retrieved_post_carries_its_link_as_the_sections_url(knowledge, feeds,
     result = adapter.knowledge_for('What has he written?', ())
 
     assert result.sections == (Section(id='blog/en/two', title='Two', url='https://nestorbracho.com/en/post/two'),)
+
+
+@pytest.mark.django_db
+def test_a_run_that_changes_the_index_empties_the_answer_cache_and_leaves_the_embeddings(knowledge):
+    # Story 20.2 (FR117, AD-50): an answer stored from the old index is never served
+    store = CacheStore()
+    run()
+    store.set('answer:old', {'answer': 'Old.'}, 60)
+    store.set('embedding:kept', b'\x00', 60)
+
+    unchanged = run()
+
+    assert 'The index changed' not in unchanged
+    assert store.get('answer:old') == {'answer': 'Old.'}
+    (knowledge.directory / 'a.md').write_text(FIXTURE.replace('Uno.', 'Uno!'), encoding='utf-8')
+
+    changed = run()
+
+    assert 'The index changed: 1 cached answers removed\n' in changed
+    assert store.get('answer:old') is None
+    assert store.get('embedding:kept') == b'\x00'

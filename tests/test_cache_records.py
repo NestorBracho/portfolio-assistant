@@ -25,7 +25,7 @@ def store():
     return DjangoConversationStore(object())
 
 
-def save(store, conversation_id, knowledge=None, forgotten=False, question='¿Qué construye Nestor?'):
+def save(store, conversation_id, knowledge=None, forgotten=False, question='¿Qué construye Nestor?', **cache):
     turn = Turn(
         conversation_id=conversation_id,
         message_id=uuid.uuid4(),
@@ -35,6 +35,7 @@ def save(store, conversation_id, knowledge=None, forgotten=False, question='¿Qu
         history=(),
         knowledge=knowledge,
         forgotten=forgotten,
+        **cache,
     )
     store.save(TurnRecord(turn=turn, reason=Reason.ANSWERED, answer='Backends.', latency_ms=10, error_kind=None))
     return Message.objects.get(pk=turn.message_id)
@@ -127,3 +128,48 @@ def test_the_purge_empties_an_old_message_s_keys_and_keeps_a_recent_one_s(monkey
     assert (old.question, old.cache_keys, old.embedding_cache) == ('', None, 'miss')
     assert old_keys_only.cache_keys is None
     assert (recent.question, recent.cache_keys) == ('Q', [KEY])
+
+
+# Story 20.2 (FR134, AD-8, AD-50, AD-51): the answer cache's lookup, write and key
+
+ANSWER_KEY = 'answer:' + 'b' * 64
+
+
+def test_a_stored_miss_records_its_outcomes_and_the_answer_key(store):
+    conversation_id = Conversation.objects.create().id
+
+    message = save(store, conversation_id, cached(), cache_lookup='miss', cache_key=ANSWER_KEY, cache_write='stored')
+
+    assert (message.cache_lookup, message.cache_write) == ('miss', 'stored')
+    assert message.cache_keys == [KEY, ANSWER_KEY]
+    assert store.cache_keys(conversation_id) == (KEY, ANSWER_KEY)
+
+
+def test_a_hit_records_the_key_it_was_served_from_no_model_and_no_tokens(store):
+    conversation_id = Conversation.objects.create().id
+
+    message = save(store, conversation_id, None, cache_lookup='hit', cache_key=ANSWER_KEY)
+
+    assert (message.cache_lookup, message.cache_write, message.cache_keys) == ('hit', None, [ANSWER_KEY])
+    assert (message.model_id, message.input_tokens, message.output_tokens, message.cost_eur) == (None, None, None, None)
+
+
+@pytest.mark.parametrize(
+    ('lookup', 'write'),
+    [('miss', 'not_stored:tool'), ('miss', 'write_failed'), ('read_failed', None), ('not_cacheable:history', None)],
+)
+def test_an_answer_key_neither_read_nor_written_is_not_recorded(store, lookup, write):
+    conversation_id = Conversation.objects.create().id
+
+    message = save(store, conversation_id, None, cache_lookup=lookup, cache_key=ANSWER_KEY, cache_write=write)
+
+    assert (message.cache_lookup, message.cache_write, message.cache_keys) == (lookup, write, None)
+
+
+def test_a_forget_empties_the_answer_key_too(store):
+    conversation_id = Conversation.objects.create().id
+    save(store, conversation_id, None, cache_lookup='hit', cache_key=ANSWER_KEY)
+
+    store.forget(conversation_id)
+
+    assert store.cache_keys(conversation_id) == ()
