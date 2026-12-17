@@ -31,6 +31,7 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 | 16 Dec         | The server checks the answer's language (clio-v35); cache tokens priced (story 19.1)   |
 | 17 Dec         | Epic 19 closed and in production: the prompts cached, questions labelled simple/complex |
 | 17 Dec         | The embedding cache (20.1) and the router, shipped off (21.1), in production           |
+| 17 Dec         | Phase 5's withheld reply proven in production; Epics 20 and 21 closed and deployed     |
 
 ## Before the code: the decisions first
 
@@ -1153,6 +1154,17 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   stored: `end_turn`, no memory offer, tools only `get_case_study` and `get_stack` with `ok`, retrieval not degraded,
   and no cache failure, the embedding cache's included. A message records which rule stopped it, so the hit rate can be
   read by cause later. Source: assistant/core/answer_cache.py; story 20.2.
+
+- **A spending limit looks like a bug.** The first live run of 21.2 failed on four cases with `BadRequestError`, all
+  on their second attempt, at the very end of the run. The log held seven `400 Bad Request` in one second and no 400
+  before them: the evaluation workspace had reached its monthly spend limit mid-run, and every call after it was
+  refused. Nothing in the code had changed; raising the limit and running again passed. A run's cost is almost all the
+  judge's (1.79 of about 1.95 EUR), so the limit, not the model, decides how many runs a month can hold, and it is
+  worth checking before marking a pull request ready. Source: runs 50074969790 attempts 1 and 2.
+- **A category at its floor once is not a trend.** `contact` fell to 11 of 14, exactly its floor, on 21.2's run, and
+  came back to 14 of 14 on 20.2's, with nothing touched in between. The rule set in #128 holds: a category that needs a
+  second look in two consecutive full runs is a defect to investigate; one run at the floor is noise. Source: runs
+  50074969790, 50096174678.
 
 ## Open questions for the post
 
