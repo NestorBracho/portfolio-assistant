@@ -120,7 +120,7 @@ GUARDRAIL_MESSAGES: Mapping[tuple[Reason, str], tuple[str, ...]] = MappingProxyT
 
 
 # FR130 (AD-54): the cap's reply, from `budget`, `generate`'s check before each call and `input_guardrail`'s before the
-# classifier. Drafted in story 21.2 for Nestor's approval
+# classifier. Drafted in story 21.2; Nestor approved the wording (2026-12-17)
 BUDGET_MESSAGES: Mapping[tuple[Reason, str], tuple[str, ...]] = MappingProxyType(
     {
         (Reason.BUDGET_REACHED, 'es'): (
@@ -138,7 +138,7 @@ BUDGET_MESSAGES: Mapping[tuple[Reason, str], tuple[str, ...]] = MappingProxyType
             "The archive is closed to new questions for now, and I'm left in the half-light, which suits me anyway. If "
             "you'd like to talk to Nestor, write to him through the contact form: /en/contact/",
             "I've closed my shelves for a while and can't answer more questions. Nestor can: write to him through the "
-            'contact form, he reads it himself: /en/contact/',
+            'contact form; he reads it himself: /en/contact/',
         ),
     }
 )
