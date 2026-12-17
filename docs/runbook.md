@@ -260,6 +260,142 @@ the point is that nobody sees one.
 If anything in step 3 or 4 differs, switch Clio off first, then investigate: an answer naming a real term would get
 through the same way.
 
+## Proving phase 4 in production
+
+Story 14.1 closes phase 4 with six proofs on the instance, recorded in
+[`results-phase-4.md`](results-phase-4.md#4-production-proofs) with their dates and no personal data. Three need
+nothing but a laptop and were taken on 2026-12-17 (A); the other three change `.env` or create a real lead, and are
+Nestor's (B to D). Do B to D in one sitting, in a quiet hour: while a limit is lowered or the calendar is off, real
+visitors get the same answers.
+
+On the host, open a shell through SSM ([host runbook, section 2](runbook-production-host.md#2-get-a-shell-ssm)), then:
+
+```sh
+cd /opt/portfolio-assistant
+COMPOSE="docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml"
+cp .env /root/env-before-14-1    # to restore from if anything goes wrong; delete it at the end
+```
+
+Never print `.env` or any line of it with a secret: edit it with `nano .env`, or with the `sed` lines below, which
+print nothing. Use a test name and an address of your own for every lead; no lead's details go into the record.
+
+### A. From a laptop, read-only (PowerShell)
+
+```powershell
+$H = 'https://clio.nestorbracho.com'
+foreach ($p in '/healthz', '/admin/', '/Admin/', '/admin/login/', '/static/admin/') {
+  try { $c = (Invoke-WebRequest "$H$p" -Method Get -MaximumRedirection 0).StatusCode } catch { $c = $_.Exception.Response.StatusCode.value__ }
+  "$p $c"
+}
+```
+
+`/healthz` answers 200 and every admin path 404.
+
+```powershell
+$Headers = @{ 'Accept' = 'application/json, text/event-stream'; 'MCP-Protocol-Version' = '2026-07-28'; 'Mcp-Method' = 'tools/list' }
+$Body = @{ jsonrpc = '2.0'; id = 1; method = 'tools/list'; params = @{ _meta = @{
+  'io.modelcontextprotocol/protocolVersion' = '2026-07-28'; 'io.modelcontextprotocol/clientCapabilities' = @{} } } } | ConvertTo-Json -Depth 5
+(Invoke-RestMethod "$H/mcp" -Method Post -ContentType 'application/json' -Headers $Headers -Body $Body).result.tools.name
+1..31 | ForEach-Object {
+  try { Invoke-RestMethod "$H/mcp" -Method Post -ContentType 'application/json' -Headers $Headers -Body $Body | Out-Null; 200 }
+  catch { $_.Exception.Response.StatusCode.value__ }
+}
+```
+
+The first command prints `get_case_study` and `get_stack`; within one minute the loop prints 200 up to the per-minute
+limit and 429 after it. Start it right after a minute turns, or the window resets halfway. `claude mcp add` (in the
+[README](../README.md#mcp-server)) is the MCP client proof from Claude Code. The privacy notice is live when
+`https://nestorbracho.com/en/privacy/` and `/es/privacy/` say what [runbook-leads, section 0](runbook-leads.md#0-before-deploying-the-privacy-notice)
+asks.
+
+### B. A lead emailed, and a failed one retried
+
+1. In a terminal on the host, follow the cron log: `$COMPOSE logs -f --since 1m cron | grep -E 'lead_email'`.
+2. On the site, in a normal browser window, ask Clio to pass your details on to Nestor, give consent, and use a test
+   name and your own address. Within a minute the log shows `"event": "lead_emailed"` and the email arrives.
+3. Break the password, so the next send fails:
+
+   ```sh
+   sed -i 's/^LEAD_EMAIL_APP_PASSWORD=/LEAD_EMAIL_APP_PASSWORD=wrong-for-14-1/' .env
+   $COMPOSE up -d --wait cron
+   ```
+
+   It prefixes the real value with `wrong-for-14-1`, so it stays in the file.
+4. In a private window (a new conversation), pass a second lead on, with another address of your own (a Gmail
+   `+alias` works): the same address within a day is a duplicate and makes no lead. The log shows `"event": "lead_email_failed"` with
+   `"error_kind": "SMTPAuthenticationError"` every minute; the lead stays unsent.
+5. Restore the password and recreate `cron`:
+
+   ```sh
+   sed -i 's/^LEAD_EMAIL_APP_PASSWORD=wrong-for-14-1/LEAD_EMAIL_APP_PASSWORD=/' .env
+   $COMPOSE up -d --wait cron
+   ```
+
+   Within a minute the log shows `lead_emailed` for it, once, and the email arrives once. Do not leave it broken over
+   15 minutes, or the heartbeat alerts (which is itself a proof, but a noisy one).
+
+Record: the date, `lead_emailed` within a minute, the failures' `error_kind` and how many minutes they lasted, and the
+one send after the restore.
+
+### C. The lead limits refused at lowered values, and restored
+
+B's two leads already count in today's counters (per site, and per your address), so a limit of 1 refuses the next
+one. Use a new address of your own for each try, so no lead is a duplicate.
+
+1. Write down the current values of the two limits (`grep -E '^LEAD_LIMIT_PER_(SITE|VISITOR)_DAY=' .env`: they are
+   numbers, not secrets, but they go in no record).
+2. Lower the site's limit to 1 and recreate `api`:
+
+   ```sh
+   sed -i 's/^LEAD_LIMIT_PER_SITE_DAY=.*/LEAD_LIMIT_PER_SITE_DAY=1/' .env
+   $COMPOSE up -d --wait api
+   ```
+
+3. Follow the api log (`$COMPOSE logs -f --since 1m api | grep -E 'lead_(created|refused)'`) and, from a new private
+   window, pass a third lead on: it is refused, the log shows `"event": "lead_refused"` with `"refusal": "limit"`, and
+   Clio points to the contact form without a number.
+4. Put the site's limit back, lower the visitor's to 1, recreate `api`, and try again from a new private window on
+   the same device: refused again, `"refusal": "limit"`, since your address already passed leads on today.
+5. Restore both values from step 1 (with `nano .env`) and recreate `api`. Then clear the day's counters, so real
+   visitors are not refused today:
+
+   ```sh
+   $COMPOSE exec redis redis-cli --scan --pattern ':1:lead-limit:*'
+   ```
+
+   and `$COMPOSE exec redis redis-cli DEL <each key it listed>`.
+
+Record: the date, the two refusals with their `refusal`, and that both values were restored. Never the values.
+
+### D. The calendar fallback
+
+1. Take one calendar setting out, so the tool cannot reach the calendar, and recreate `api`:
+
+   ```sh
+   sed -i 's/^GOOGLE_CALENDAR_MCP_URL=/#14-1 GOOGLE_CALENDAR_MCP_URL=/' .env
+   $COMPOSE up -d --wait api
+   ```
+
+   With any calendar setting empty, `get_available_slots` returns the booking page alone (AD-32).
+2. Follow the api log (`$COMPOSE logs -f --since 1m api | grep calendar_unavailable`) and, on the site, ask Clio for a
+   call as a visitor who meets the lead criteria (say who you are, what the project is, that you want to talk about
+   it). She offers the booking page and no slots; the log shows `"event": "calendar_unavailable"` with
+   `"error_kind": "NotConfigured"`.
+3. Restore the line and recreate `api`:
+
+   ```sh
+   sed -i 's/^#14-1 GOOGLE_CALENDAR_MCP_URL=/GOOGLE_CALENDAR_MCP_URL=/' .env
+   $COMPOSE up -d --wait api
+   $COMPOSE exec api python manage.py check_calendar
+   ```
+
+   `check_calendar` prints its free periods and slots again ([calendar runbook, section 6](runbook-calendar.md#6-checks)).
+
+Record: the date, the booking page offered with no slots, the log's `error_kind`, and the restore.
+
+At the end: `diff -q .env /root/env-before-14-1` prints nothing if every value is back (then `rm
+/root/env-before-14-1`); mark the leads of B and C `handled` in the admin ([Reviewing leads](#reviewing-leads)).
+
 ## Labelling conversations
 
 The baselines need to know who the visitors were and which answers were wrong (Epic 4, NFR7): production's from

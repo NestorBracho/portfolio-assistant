@@ -97,3 +97,20 @@ without consent fails any case.
   persona rule 3 (slots from a tool), phase 1's section 6 (the lead tool's arguments), FR26 and FR33 (a sixth
   category, the consent check), ADR 7 (the output cap and up to three calls), and AD-2, AD-4, AD-5, AD-7, AD-8, AD-9,
   AD-10, AD-12, AD-13, AD-17, AD-18, AD-20, AD-22 and AD-25. The new rules are AD-28 to AD-36.
+
+## Measured
+
+Added by story 14.1, from runs already done; the figures and how they were counted are in
+[results phase 4](../results-phase-4.md).
+
+- **Tool selection holds with thinking disabled**, but for one tool. On phase 5's baseline (`clio-v33`, 2026-12-12)
+  the `tools` category passed **101 of 108 cases pooled over three runs (93.5 %)**; its threshold is at least 31 of
+  36. Across nine runs on three prompt versions, no tool was ever called when a case said it must not be (144 of 144
+  checks), so no lead was created without consent. Every miss was `get_case_study` not called when a question named a
+  case (15 of 27 must-call checks passed for it; `get_stack`, `create_contact_request`, `navigate_to` and
+  `forget_conversation` all of theirs). Adaptive thinking stays the next step, now with a single target.
+- **The MCP server answers an outside MCP client** with exactly its two tools, and refuses past its per-minute limit
+  with a JSON-RPC 429 (2026-12-17). The admin answers 404 on the public host.
+- **Still open:** the leads emailed and retried, the lead limits refused and restored, and the calendar's fallback,
+  proved on the instance by Nestor; and the production metrics (leads against conversations, tool use per tool, p95
+  with and without tools), which need traffic.
