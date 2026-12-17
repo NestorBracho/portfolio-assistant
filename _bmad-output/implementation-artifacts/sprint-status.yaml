@@ -296,15 +296,14 @@ development_status:
   13-2-nestor-reviews-leads-in-an-admin-only-he-can-reach: done
   epic-13-retrospective: optional
 
-  epic-14: in-progress
+  epic-14: done
   # 14.1 never closed: its branch (claude/story-14-1-baseline, commit 014d263) ran three times on clio-v13 and was
   # not opened as a PR. Story 15.9 set the `tools` and `contact` thresholds on clio-v22 instead (Nestor's call,
   # 12-10-2026). 17-12-2026: docs/results-phase-4.md written from stored runs (no new live run), the README's phase 4
   # figure and ADR 10's measured section added; three proofs taken from outside (admin 404, MCP client and its limit,
-  # privacy notice). Left for Nestor, by hand (docs/runbook.md, "Proving phase 4 in production", B to D): a lead
-  # emailed and a failed one retried, the lead limits refused and restored, the calendar fallback. Recording them in
-  # results-phase-4.md section 4 marks 14.1, epic 14 and phase 4 done.
-  14-1-the-baseline-sets-the-tool-thresholds-and-production-proves: review
+  # privacy notice). The other three (a lead emailed and a failed one retried, the lead limits, the calendar fallback)
+  # Nestor ran by hand when phase 4 shipped, confirmed 17-12-2026. Epic 14 and phase 4 closed 17-12-2026.
+  14-1-the-baseline-sets-the-tool-thresholds-and-production-proves: done
   epic-14-retrospective: optional
 
   # Epic 15 closed (12-10-2026) measured (story 15.9, docs/results-clio-character.md), deployed by hand at 26c517c

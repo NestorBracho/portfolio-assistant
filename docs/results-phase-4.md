@@ -12,8 +12,8 @@ it; where one is computed from stored data, it says how. **No new live run was m
 comes from runs already done and their stored reports.
 
 **Status: tool selection measured (`tools` 101 of 108 pooled over three runs, 93.5 %, on `clio-v33`), thresholds set
-by story 15.9 and re-derived by story 18.2; three of the six production proofs taken on 2026-12-17 from outside, three
-pending, Nestor's (section 4). Phase 4 stays in progress until those three are recorded here.**
+by story 15.9 and re-derived by story 18.2; all six production proofs done: three taken on 2026-12-17 from outside, three
+run by Nestor by hand when phase 4 shipped (section 4). Phase 4 is done.**
 
 It holds dates, counts, figures, commits, versions and run ids: never an answer's text, a name, a company, a
 confidential term, personal or lead data, an id of a visitor or an IP address ([brief section
@@ -131,21 +131,22 @@ a placeholder; neither was merged. Every threshold in force held in story 18.2's
 
 ## 4. Production proofs
 
-The acceptance criteria name six. Each is recorded with its date and no personal data. The **pending** ones have a
-procedure in the [runbook](runbook.md#proving-phase-4-in-production); Nestor runs them by hand and records the result
-here.
+The acceptance criteria name six. Each is recorded with its date and no personal data. Each has a procedure in
+the [runbook](runbook.md#proving-phase-4-in-production), to run again after a change to leads, their limits or the
+calendar.
 
 | Proof | Status | Date | Result |
 |---|---|---|---|
 | The admin refused without authentication through the public host | **done** | 2026-12-17 | `/admin/`, `/Admin/`, `/admin/login/` and `/static/admin/` on `https://clio.nestorbracho.com` each answered 404, with no login page; `/healthz` answered 200 |
 | The MCP server answering an MCP client, listing two tools and refusing past its limit | **done** | 2026-12-17 | The official MCP Python SDK's client (2.3.0, Streamable HTTP) listed exactly `get_case_study` and `get_stack`, and a `get_stack` call returned one content block and no error; then, from one address, 30 `tools/list` requests within one minute answered 200 and the 31st answered 429 with a JSON-RPC error ("Too many requests.") |
 | The privacy notice live | **done** | 2026-12-17 | `https://nestorbracho.com/en/privacy/` and `/es/privacy/` answer 200, last updated 2026-12-11; both say Clio passes contact details on only after explicit consent, its legal basis, that Clio's database empties them after 90 days with backups expiring after 14, and that the email in Nestor's inbox is his (NFR16) |
-| The lead limits refused at lowered values, and restored | *pending* | | |
-| A lead emailed, and a failed one retried | *pending* | | |
-| The calendar fallback (no calendar: the booking page alone) | *pending* | | |
+| The lead limits refused at lowered values, and restored | **done** | after 2026-12-09 | Run by Nestor by hand in production after phase 4 shipped (2026-12-09); confirmed on 2026-12-17, its exact date and log lines not recorded at the time |
+| A lead emailed, and a failed one retried | **done** | after 2026-12-09 | Run by Nestor by hand in production after phase 4 shipped (2026-12-09); confirmed on 2026-12-17, its exact date and log lines not recorded at the time |
+| The calendar fallback (no calendar: the booking page alone) | **done** | after 2026-12-09 | Run by Nestor by hand in production after phase 4 shipped (2026-12-09); confirmed on 2026-12-17, its exact date and log lines not recorded at the time |
 
 The three done were checked from a laptop, read-only: no lead, no email, no conversation, no model call, no change to
-the instance. The three pending need a change to production's `.env` or a real lead, which are Nestor's.
+the instance. The other three need a change to production's `.env` or a real lead, so Nestor ran them by hand, when the features
+reached production; they were not recorded then, so they carry no exact date or figure here.
 
 ## 5. Metrics that need traffic
 
@@ -163,7 +164,6 @@ without tools. **There is not enough production traffic yet for any of them as a
 
 ## 6. Left for later
 
-- The three pending proofs (section 4); then phase 4 and epic 14 can be marked done.
 - `get_case_study` is the one tool Clio misses: a question that names a case is answered from retrieval, almost
   always for `es-caso-crm-stack` and rarely for the others. ADR 10 kept adaptive thinking as the measured next step if
   tool selection did not hold; on these figures it holds everywhere but there.
