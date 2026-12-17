@@ -343,6 +343,8 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
             index_version='idx-1',
             degraded=True,
             degraded_kind='RuntimeError',
+            embedding_cache='hit',
+            embedding_cache_key='embedding:' + 'e' * 64,
         )
         return Continue(
             replace(
@@ -389,6 +391,8 @@ def test_a_failed_save_on_a_good_turn_is_logged_and_the_answer_returned(store, c
     assert fields['source_ids'] == ['log', 'cv/a']
     assert fields['index_version'] == 'idx-1'
     assert (fields['knowledge_degraded'], fields['knowledge_degraded_kind']) == (True, 'RuntimeError')
+    # The embedding cache's outcome, never its key (AD-52)
+    assert fields['embedding_cache'] == 'hit' and 'e' * 64 not in message
     assert fields['knowledge_usages'] == [
         {
             'model_id': 'voyage-test',

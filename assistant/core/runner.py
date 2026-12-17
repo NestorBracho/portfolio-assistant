@@ -31,6 +31,12 @@ selected, blank meaning not given. A trigger never carries them (AD-38): the run
 anything, as the API refuses the request first. Both ride on the turn for the input guardrail and, through
 `turn.page_fields()`, the prompt; neither is stored or logged, only which of the two the turn carried, by name
 (`turn.reading_context()`), on the message and on the record's fallback log line (NFR29).
+
+From phase 6 (FR119, AD-40) a turn that forgot its conversation is saved with no cache keys, so after the last stage,
+on every outcome, the runner deletes through the `AnswerCache` the query-embedding entry that turn wrote or read: the
+forget deleted only the entries earlier messages recorded. An entry is keyed by its text, not its conversation, so on a
+hit this may delete one another conversation also recorded; that costs it only a miss (AD-40). A delete that fails
+never fails the turn (AD-52).
 """
 
 import json
@@ -46,7 +52,7 @@ from assistant.core.catalog import ID_PATTERN, Catalog
 from assistant.core.memory import MEMORY_OFFER_LINE_ID, MEMORY_STATES, offer_memory_now
 from assistant.core.messages import FALLBACK_LANGUAGE
 from assistant.core.page_events import render_trigger
-from assistant.core.ports import Clock, ConversationStore, HistoryEvent, PageEvent, Section, TurnRecord
+from assistant.core.ports import AnswerCache, Clock, ConversationStore, HistoryEvent, PageEvent, Section, TurnRecord
 from assistant.core.turn import Continue, Reason, Reply, Stage, StageFailed, Turn
 
 HISTORY_LIMIT = 10
@@ -103,12 +109,15 @@ class Runner:
         *,
         visit_gap: timedelta = VISIT_GAP,
         guard: tuple[str, str] | None = None,
+        answer_cache: AnswerCache | None = None,
     ):
         if visit_gap <= timedelta(0):
             raise ValueError('The visit gap must be positive')
         # The guardrail's version and hash (AD-8, AD-45); without them no message records a guardrail
         self._guard_version, self._guard_hash = (None, None) if guard is None else guard
         self._store = store
+        # Phase 6 (AD-40): where a forgetting turn's own embedding entry is deleted; without it nothing is
+        self._answer_cache = answer_cache
         self._visit_gap = visit_gap
         self._clock = clock
         self._stages = tuple(stages)
@@ -206,13 +215,16 @@ class Runner:
         except StageFailed as failed:
             # The stage's own turn holds calls it billed before failing; callers see the original exception
             cause = failed.__cause__ if failed.__cause__ is not None else failed
+            self._delete_own_entries(failed.turn)
             self._record(failed.turn, Reason.ERROR, None, type(cause).__name__)
             raise cause from None
         except BaseException as error:
             # `turn` is the last turn a stage returned, so it holds the usage already billed
+            self._delete_own_entries(turn)
             self._record(turn, Reason.ERROR, None, type(error).__name__)
             raise
 
+        self._delete_own_entries(turn)
         self._record(turn, reason, answer, None)
         return TurnResult(
             conversation_id=opened_id,
@@ -227,6 +239,17 @@ class Runner:
             memory_offer=turn.memory_offer,
             memory_offer_line=turn.memory_offer_line,
         )
+
+    def _delete_own_entries(self, turn: Turn) -> None:
+        """After the last stage of a turn that forgot its conversation: deletes the embedding entry the turn wrote or
+        read, which no message records (AD-40). Never raises."""
+        knowledge = turn.knowledge
+        if not turn.forgotten or self._answer_cache is None or knowledge is None or not knowledge.embedding_cache_key:
+            return
+        try:
+            self._answer_cache.delete((knowledge.embedding_cache_key,))
+        except Exception as error:  # The port never raises; if one does, the turn still ends (AD-52)
+            logger.error(json.dumps(_event_failure('cache_delete_failed', turn.conversation_id, error)))
 
     def _with_memory_offer(self, turn: Turn) -> Turn:
         """The answered turn with the server's decision on the memory offer and its catalog line (AD-43). No line in
@@ -395,6 +418,8 @@ def _loggable_fields(record, save_error_kind):
         'index_version': None if knowledge is None else knowledge.index_version,
         'knowledge_degraded': None if knowledge is None else knowledge.degraded,
         'knowledge_degraded_kind': None if knowledge is None else knowledge.degraded_kind,
+        # Phase 6 (AD-8, AD-52): the embedding cache's outcome, never its key
+        'embedding_cache': None if knowledge is None else knowledge.embedding_cache,
         'usages': [_loggable_usage(usage) for usage in turn.usages],
         'knowledge_usages': [] if knowledge is None else [_loggable_usage(usage) for usage in knowledge.usages],
         'cut_off': turn.cut_off,

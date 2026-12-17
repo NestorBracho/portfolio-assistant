@@ -11,6 +11,7 @@ says `minutes_ago` is stored at that many minutes before the store was built, wi
 and marks an earlier visit as it would a visitor's (AD-39). `forget` empties the history in memory and remembers it
 was called (AD-40). From Epic 16 an exchange marked `memory_offer` says the conversation already holds an offer to
 remember the visitor, which `memory_offered` reports as the real store reads it from the stored flag (AD-43).
+From phase 6 `cache_keys` reports the embedding keys its saved turns recorded, until a forget empties them (AD-40).
 Pure Python: no Django.
 """
 
@@ -49,6 +50,8 @@ class CaseStore:
         self._events: list[PageEvent] = []
         # The conversations `forget` emptied, in order
         self.forgotten: list[UUID] = []
+        # The cache keys the conversation's saved turns recorded, as the real store's messages hold them (AD-51)
+        self._cache_keys: list[str] = []
 
     def open(self, conversation_id: UUID | None) -> UUID:
         if conversation_id in self._known:
@@ -78,8 +81,14 @@ class CaseStore:
     def forget(self, conversation_id: UUID) -> None:
         self.forgotten.append(conversation_id)
         if conversation_id == self.conversation_id:
-            # An emptied exchange leaves the history, as the real store's does
+            # An emptied exchange leaves the history, as the real store's does, and so do its cache keys
             self._history = ()
+            self._cache_keys = []
+
+    def cache_keys(self, conversation_id: UUID) -> tuple[str, ...]:
+        if conversation_id != self.conversation_id:
+            return ()
+        return tuple(dict.fromkeys(self._cache_keys))
 
     def memory_offered(self, conversation_id: UUID) -> bool:
         return conversation_id == self.conversation_id and self._offered
@@ -87,6 +96,11 @@ class CaseStore:
     def save(self, record: TurnRecord) -> None:
         self.records.append(record)
         turn = record.turn
+        knowledge = turn.knowledge
+        # The turn that forgot records no keys (AD-40)
+        if turn.conversation_id == self.conversation_id and not turn.forgotten and knowledge is not None:
+            if knowledge.embedding_cache_key:
+                self._cache_keys.append(knowledge.embedding_cache_key)
         # Only an answered turn showed the offer's button (AD-43)
         if record.reason == Reason.ANSWERED and turn.conversation_id == self.conversation_id and turn.memory_offer:
             self._offered = True

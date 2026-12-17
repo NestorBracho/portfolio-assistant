@@ -38,6 +38,7 @@ from assistant.core import slots
 from assistant.core.chunking import CASE_SLUG, CASE_SLUG_MAX_CHARS, LANGUAGES, STACK_AREAS
 from assistant.core.markup import escape
 from assistant.core.ports import (
+    AnswerCache,
     Calendar,
     Clock,
     ConversationStore,
@@ -637,13 +638,27 @@ FORGOTTEN_MESSAGE = (
 )
 
 
-def forget_conversation(store: ConversationStore) -> Tool:
+def forget_conversation(store: ConversationStore, answer_cache: AnswerCache | None = None) -> Tool:
     """`forget_conversation()`: empties the text of the turn's conversation (FR72, AD-40), at the visitor's request
-    and after they confirm it, as the prompt and the description say. Its rows stay, and so does any lead."""
+    and after they confirm it, as the prompt and the description say. Its rows stay, and so does any lead.
+
+    From phase 6 (FR119, AD-40) it first deletes, through `answer_cache`, every cache entry the conversation's messages
+    recorded, read before the forget empties the keys with the text. A delete that fails is the cache's to log, and
+    never stops the forget (AD-52)."""
 
     def run(arguments: Mapping[str, str], context: ToolContext | None = None) -> Result:
         if context is None:
             raise NoContext('forgetting needs the conversation it empties')
+        if answer_cache is not None:
+            try:
+                keys = tuple(store.cache_keys(context.conversation_id))
+                if keys:
+                    answer_cache.delete(keys)
+            except Exception as error:  # Reading or deleting the entries never stops the forget (AD-52)
+                logger.warning(
+                    'cache entries not deleted',
+                    extra={'event': 'cache_delete_failed', 'error_kind': type(error).__name__},
+                )
         store.forget(context.conversation_id)
         return Result(content=FORGOTTEN_MESSAGE, forgotten=True)
 

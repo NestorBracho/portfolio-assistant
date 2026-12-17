@@ -1033,6 +1033,26 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   verdict could lean on it. Last, it can follow the verdict and not lead it. Its instructions still share the prompt
   with the verdict's, so only the gating run says whether they moved one.
   Source: assistant/adapters/anthropic_classifier.py, `SCHEMA`; story 19.3.
+- **`cache.clear()` on Redis empties the whole database, whatever the key prefix.** Django's Redis backend implements
+  `clear()` as `FLUSHDB`, so a "clear the answer cache" written the obvious way would also reset every visitor's rate
+  limit. The caches get a Redis database of their own (`/1`, derived from `REDIS_URL` so Docker Compose's host
+  override carries over, and refused if it ever equals the throttle's), and a prefix is emptied by SCAN over the
+  pattern the backend's own `make_key` builds, then DEL. A CI job with a real Redis proves a rate-limit key survives.
+  Source: assistant/persistence/cache_store.py, tests/test_caches.py; story 20.1.
+- **A degrading cache still needs a breaker, or "degrades" means "pays a timeout every time".** A miss on a read
+  failure is correct, but a Redis that hangs would cost each turn 0.5 s per cache call: the read, the write, and from
+  20.2 the answer cache's. One breaker per process, shared by both caches, fails every operation at once for 30 s
+  after the first failure, so a turn pays one timeout at most. The tests prove the write never reaches a broken Redis
+  after the read failed. Source: `Breaker`; story 20.1.
+- **A forget deletes keys by what was recorded, not by what can be recomputed.** The embedding key hashes the text
+  embedded, which a forget no longer has once the text is emptied, so each message records the key exactly as the
+  store wrote it. The forgetting turn itself is the exception: its message is saved with no keys (it should not leave
+  a pointer behind), so the runner deletes that turn's own entry after the last stage. Source:
+  assistant/core/runner.py, `_delete_own_entries`; story 20.1.
+- **The live tier's cache is real code over memory, and its figure says so.** The evaluations' embedding cache is an
+  in-memory Django cache (AD-22), so a retried case pays Voyage once, and the report's `embedding_cache` block times
+  what a miss adds. In memory that measures hashing and float32 packing, microseconds, not Redis's round trip; the
+  block says `in-memory` so nobody reads it as NFR35's production figure. Source: evals/cache_timing.py; story 20.1.
 
 ## Open questions for the post
 

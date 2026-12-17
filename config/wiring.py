@@ -20,6 +20,7 @@ from assistant.adapters.django_store import DjangoConversationStore
 from assistant.adapters.google_calendar import GoogleCalendar
 from assistant.adapters.pgvector_knowledge import PgvectorKnowledge
 from assistant.adapters.pgvector_lookup import PgvectorLookup
+from assistant.adapters.redis_answer_cache import RedisAnswerCache
 from assistant.adapters.system_clock import SystemClock
 from assistant.api import mcp
 from assistant.core import guardrails, tools
@@ -44,6 +45,8 @@ from assistant.core.stages.input_guardrail import InputGuardrail
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
 from assistant.core.stages.output_guardrail import OutputGuardrail
+from assistant.persistence.cache_store import CacheStore
+from assistant.persistence.embedding_cache import EmbeddingCache
 from assistant.persistence.voyage_embeddings import VoyageEmbeddings
 from assistant.prompts.catalog import load_catalog, public_catalog
 from assistant.prompts.versions import (
@@ -161,13 +164,30 @@ def build_classifier(timeout: float | None = None) -> AnthropicClassifier:
     )
 
 
-def build_knowledge() -> PgvectorKnowledge:
-    """Retrieval over the index (stories 6.1 and 6.2). Without a Voyage key there is no embedder: startup logs it once
-    and every turn gets the core alone, degraded as `no_key`, instead of stopping startup."""
+def build_embedding_cache(store: CacheStore | None = None) -> EmbeddingCache:
+    """The query-embedding cache (story 20.1, AD-51) over `store`, the caches' Redis alias unless given, with the
+    answer cache's lifetime."""
+    return EmbeddingCache(
+        CacheStore() if store is None else store,
+        model=settings.EMBEDDING_MODEL,
+        dimensions=settings.EMBEDDING_DIMENSIONS,
+        ttl_s=settings.ANSWER_CACHE_TTL_S,
+    )
+
+
+def build_knowledge(cache_store: CacheStore | None = None) -> PgvectorKnowledge:
+    """Retrieval over the index (stories 6.1 and 6.2), each query's vector cached (story 20.1). Without a Voyage key
+    there is no embedder: startup logs it once and every turn gets the core alone, degraded as `no_key`, instead of
+    stopping startup."""
     embedder = None
     if settings.VOYAGE_API_KEY:
         embedder = VoyageEmbeddings(settings.EMBEDDING_MODEL, settings.EMBEDDING_DIMENSIONS, settings.VOYAGE_API_KEY)
-    return PgvectorKnowledge(embedder, settings.RETRIEVAL_K, model=settings.EMBEDDING_MODEL)
+    return PgvectorKnowledge(
+        embedder,
+        settings.RETRIEVAL_K,
+        model=settings.EMBEDDING_MODEL,
+        embedding_cache=build_embedding_cache(cache_store),
+    )
 
 
 def build_calendar() -> GoogleCalendar:
@@ -203,13 +223,15 @@ def compose(
     booking_url: str | None = None,
     leads: LeadStore | None = None,
     classifier: InputClassifier | None = None,
+    cache_store: CacheStore | None = None,
 ) -> Runner:
     """The pipeline composition, written once (AD-3, AD-22): each adapter left as None is production's. The
     evaluations pass their own store, calendar with its booking page and lead store (so no run reads Nestor's
     calendar, writes a lead or sends an email), and offline also their own model, knowledge and lookup; the stages,
     their order, the prompt and the tools are always these. The input classifier is production's only when the model is
     too: a caller that scripts the model scripts the classifier as well (the offline tier) or runs the guardrail's
-    patterns alone, so no test calls the Claude API."""
+    patterns alone, so no test calls the Claude API. `cache_store` holds the caches, the Redis alias unless given: the
+    live tier passes an in-memory one (AD-22), which production's knowledge and the forget then use."""
     clock = SystemClock() if clock is None else clock
     if classifier is None and model is None:
         classifier = build_classifier()
@@ -222,8 +244,12 @@ def compose(
     # One store: the runner saves the messages whose costs `budget` adds up
     if store is None:
         store = DjangoConversationStore(settings.MODEL_PRICES)
+    if cache_store is None:
+        cache_store = CacheStore()
+    # Phase 6 (AD-40, AD-51): a forget deletes the entries its conversation recorded through it
+    answer_cache = RedisAnswerCache(cache_store)
     if knowledge is None:
-        knowledge = build_knowledge()
+        knowledge = build_knowledge(cache_store)
     if lookup is None:
         # Touches no database until a tool runs
         lookup = PgvectorLookup()
@@ -240,7 +266,7 @@ def compose(
     built[tools.CREATE_CONTACT_REQUEST] = tools.create_contact_request(leads)
     built[tools.NAVIGATE_TO] = tools.navigate_to(lookup, settings.NAVIGATION_FIXED_PATHS, site_hosts())
     # The same store the runner saves to: forgetting empties the conversation it holds (AD-40)
-    built[tools.FORGET_CONVERSATION] = tools.forget_conversation(store)
+    built[tools.FORGET_CONVERSATION] = tools.forget_conversation(store, answer_cache)
     # The pipeline composition: `kill_switch` first, so a disabled turn spends nothing, not even a query; `budget`
     # next, so a turn over the cap reaches neither knowledge nor the model; `input_guardrail` then, so an obvious
     # attack ends before knowledge and the model, and a page field carrying one is dropped, then the classifier judges
@@ -276,6 +302,7 @@ def compose(
         build_catalog(),
         visit_gap=timedelta(minutes=settings.VISIT_GAP_MINUTES),
         guard=current_guard(),
+        answer_cache=answer_cache,
     )
 
 

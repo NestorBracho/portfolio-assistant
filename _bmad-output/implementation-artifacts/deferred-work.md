@@ -25,3 +25,17 @@
   tools and the fixed block, and the classifier's prompt, are estimated at the cache-write rate on every call.
 - From story 19.1: the live run's budget and report did not show cache tokens. Closed by story 19.2: `Spend` and the
   report's cost table count them by kind, written and read (report format 10).
+- source_spec: `_bmad-output/implementation-artifacts/spec-20-1-the-caches-storage-and-a-repeated-question-pays-the-embedding-once.md`
+  summary: A query embedding written on a follow-up turn hashes the previous question too, so its entry can outlive that
+  older question's 90-day retention by up to `ANSWER_CACHE_TTL_S` (unverified medium).
+  evidence: `query_text` joins the page title, the previous question and the question; a visitor returning on day 85
+  writes an entry living 7 more days. Settled by capping the entry's lifetime to the oldest embedded text's remaining
+  retention, or by not caching follow-up turns' embeddings (20.2's rules already keep the answer cache to first turns).
+- source_spec: `_bmad-output/implementation-artifacts/spec-20-1-the-caches-storage-and-a-repeated-question-pays-the-embedding-once.md`
+  summary: Production records the embedding cache's outcome but not the time it adds, so NFR35's Redis figure comes only
+  from request latency by outcome (baseline_report, story 23.1); the live tier's figure is in-memory.
+  evidence: `Message` gains `embedding_cache` and `cache_keys` only; `evals/cache_timing.py` labels its block `in-memory`.
+- source_spec: `_bmad-output/implementation-artifacts/spec-20-1-the-caches-storage-and-a-repeated-question-pays-the-embedding-once.md`
+  summary: The production Redis has no `maxmemory` or eviction policy, now that the caches share the throttle's server.
+  evidence: deploy/docker-compose.yml runs `redis:8.12` with defaults; at about three conversations a day the caches
+  hold a few kB, so this matters only if traffic grows (an `allkeys-*` policy could evict rate-limit counters).

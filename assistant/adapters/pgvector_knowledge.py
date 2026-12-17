@@ -14,6 +14,11 @@ the turn (AD-19): it gets the core alone, marked `degraded` with a kind (`no_key
 the exception's class name), keeping any embedding already paid. With no embedder (an empty `VOYAGE_API_KEY`) every
 turn degrades as `no_key`, logged once at construction rather than per turn. Log lines carry only the kind, never an
 exception's message or visitor text. A core that cannot be read still raises at construction.
+
+From story 20.1 (FR121, AD-51, AD-52) the query is looked up in the embedding cache first, when one is given: a hit
+skips Voyage and carries no `Usage`; a miss embeds and stores the vector; a cache that fails embeds as on a miss and
+writes nothing more. `Knowledge` reports the entry's key and the outcome (`hit`, `miss`, `failed`), even when the turn
+then degrades, so a forget can delete what was written. One log line per lookup carries the outcome, never the key.
 """
 
 import logging
@@ -22,6 +27,7 @@ from pathlib import Path
 from assistant.adapters.file_knowledge import SOURCE_ID
 from assistant.core.markup import escape
 from assistant.core.ports import Exchange, Knowledge, Section
+from assistant.persistence.embedding_cache import FAILED, MISS, EmbeddingCache
 from assistant.persistence.ingestion import stored_index
 from assistant.persistence.knowledge_search import search as search_index
 from assistant.prompts.versions import LOG_PATH, read_log
@@ -66,7 +72,17 @@ class PgvectorKnowledge:
     """The core plus the top `k` chunks of the index for each question; the core alone, degraded, when retrieval
     fails. `model` is the configured embedding model, which the index's rows must have been embedded with."""
 
-    def __init__(self, embedder, k: int, path: Path = LOG_PATH, *, model: str, search=search_index, index=stored_index):
+    def __init__(
+        self,
+        embedder,
+        k: int,
+        path: Path = LOG_PATH,
+        *,
+        model: str,
+        search=search_index,
+        index=stored_index,
+        embedding_cache: EmbeddingCache | None = None,
+    ):
         if k < 1:
             raise ValueError(f'k must be at least 1, not {k}')
         text = read_log(path)
@@ -81,6 +97,7 @@ class PgvectorKnowledge:
         self._model = model
         self._search = search
         self._index = index
+        self._embedding_cache = embedding_cache
         if embedder is None:
             # Once, here: every turn then degrades as `no_key` without a log line of its own
             logger.warning('retrieval off', extra={'event': 'retrieval_off', 'error_kind': NO_KEY})
@@ -99,23 +116,35 @@ class PgvectorKnowledge:
             return self._core_alone(EMPTY_INDEX)
         if stored.model != self._model:
             return self._core_alone(MODEL_MISMATCH, index_version=stored.version)
-        try:
-            vector, usage = self._embedder.embed_query(query_text(question, history, page_title))
-        except Exception as error:  # Any retrieval fault degrades the turn (AD-19)
-            return self._core_alone(_kind(error), index_version=stored.version)
+        text = query_text(question, history, page_title)
+        cached = self._embedding_cache.lookup(text) if self._embedding_cache is not None else None
+        cache = {} if cached is None else {'embedding_cache': cached.outcome, 'embedding_cache_key': cached.key}
+        vector, usages = (cached.vector, ()) if cached is not None else (None, ())
+        if vector is None:
+            try:
+                vector, usage = self._embedder.embed_query(text)
+            except Exception as error:  # Any retrieval fault degrades the turn (AD-19)
+                return self._core_alone(_kind(error), index_version=stored.version, cache=cache)
+            usages = (usage,)
+            # After a failed read the breaker is open: no second timeout (AD-52)
+            if cached is not None and cached.outcome == MISS and not self._embedding_cache.store(cached.key, vector):
+                cache['embedding_cache'] = FAILED
+        if cached is not None:
+            logger.info('embedding cache', extra={'event': 'embedding_cache', 'outcome': cache['embedding_cache']})
         try:
             hits = self._search(vector, self._k)
         except Exception as error:  # Any retrieval fault degrades the turn (AD-19); the embedding stays billed
-            return self._core_alone(_kind(error), index_version=stored.version, usages=(usage,))
+            return self._core_alone(_kind(error), index_version=stored.version, usages=usages, cache=cache)
         return Knowledge(
             text=render(self._core, hits),
             source_ids=(SOURCE_ID, *(hit.id for hit in hits)),
-            usages=(usage,),
+            usages=usages,
             index_version=stored.version,
             sections=tuple(Section(id=hit.id, title=hit.title, url=hit.url or None) for hit in hits),
+            **cache,
         )
 
-    def _core_alone(self, kind, index_version=None, usages=(), log=True):
+    def _core_alone(self, kind, index_version=None, usages=(), log=True, cache=None):
         if log:
             logger.warning('knowledge degraded', extra={'event': 'knowledge_degraded', 'error_kind': kind})
         return Knowledge(
@@ -125,4 +154,5 @@ class PgvectorKnowledge:
             index_version=index_version,
             degraded=True,
             degraded_kind=kind,
+            **(cache or {}),
         )

@@ -5,6 +5,7 @@ import pytest
 
 from assistant.core import ports
 from tests.fakes import (
+    FakeAnswerCache,
     FakeCalendar,
     FakeClock,
     FakeConversationStore,
@@ -25,6 +26,8 @@ FAKES = {
     ports.LeadStore: FakeLeadStore,
     # Phase 5 (story 17.3, AD-2): the input classifier
     ports.InputClassifier: FakeInputClassifier,
+    # Phase 6 (story 20.1, AD-51): the caches' entries
+    ports.AnswerCache: FakeAnswerCache,
 }
 
 
@@ -36,7 +39,7 @@ def _protocols():
     }
 
 
-def test_phase_5_story_17_3_has_exactly_eight_ports():
+def test_phase_6_story_20_1_has_exactly_nine_ports():
     assert _protocols() == set(FAKES)
 
 
@@ -54,6 +57,7 @@ def test_knowledge_grows_only_defaulted_fields():
     knowledge = ports.Knowledge(text='The log.', source_ids=('log',))
     assert (knowledge.usages, knowledge.index_version, knowledge.sections) == ((), None, ())
     assert (knowledge.degraded, knowledge.degraded_kind) == (False, None)
+    assert (knowledge.embedding_cache, knowledge.embedding_cache_key) == (None, None)
 
 
 def test_a_section_is_frozen_and_its_url_may_be_none():
