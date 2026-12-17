@@ -8,7 +8,7 @@ from decimal import Decimal
 import pytest
 
 from assistant.core import tools
-from assistant.core.messages import message_for
+from assistant.core.messages import BUDGET_MESSAGES, message_for
 from assistant.core.ports import Completion, Knowledge, Section, ToolDefinition, ToolUse, Usage
 from assistant.core.pricing import ModelPrice, Prices, cost_eur
 from assistant.core.runner import Runner
@@ -289,9 +289,22 @@ def test_the_cap_reached_mid_turn_stops_before_the_next_call():
 
     assert isinstance(outcome, Reply)
     assert outcome.reason is Reason.BUDGET_REACHED
-    assert outcome.answer == message_for(Reason.BUDGET_REACHED, 'en')
+    assert outcome.answer == message_for(Reason.BUDGET_REACHED, 'en', outcome.turn.message_id.int)
+    assert outcome.answer in BUDGET_MESSAGES[Reason.BUDGET_REACHED, 'en']
     assert len(model.calls) == 1
     assert outcome.turn.usages == (usage('tool_use'),)
+
+
+@pytest.mark.parametrize('number', [0, 1, 2, 3])
+@pytest.mark.parametrize('language', ['es', 'en'])
+def test_the_cap_reply_is_the_budget_variant_for_the_message_id_in_the_page_language(number, language):
+    # Story 21.2 (FR130, AD-54): as `budget` and `input_guardrail` end it
+    model = FakeLanguageModel(script=[answers('Never sent.')])
+    turn = replace(_turn(page_language=language, month_spend_eur=Decimal('1')), message_id=uuid.UUID(int=number))
+    outcome = _stage(model, cap_eur=Decimal('1'))(turn)
+    variants = BUDGET_MESSAGES[Reason.BUDGET_REACHED, language]
+    assert outcome.answer == variants[number % len(variants)]
+    assert model.calls == []
 
 
 def test_under_the_cap_the_loop_goes_on():

@@ -225,7 +225,7 @@ class Generate:
             )
 
         def reply(reason: Reason) -> Reply:
-            return Reply(written(), message_for(reason, turn.page_language), reason)
+            return Reply(written(), message_for(reason, turn.page_language, turn.message_id.int), reason)
 
         for number in range(1, MAX_MODEL_CALLS + 1):
             if self._over_cap(turn, usages):

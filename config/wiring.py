@@ -277,7 +277,8 @@ def compose(
     # next, so a turn over the cap reaches neither knowledge nor the model; `input_guardrail` then, so an obvious
     # attack ends before knowledge and the model, and a page field carrying one is dropped, then the classifier judges
     # what the patterns let through, checking the cap before its call (AD-7, AD-45); `router` then chooses the model
-    # from the classifier's label and the conversation's route history, spending nothing (AD-53); `generate` renders
+    # from the classifier's label and the conversation's route history, spending nothing, and the cheap one past the
+    # cap's first step (AD-53, AD-54); `generate` renders
     # the core and sections that `knowledge` writes to the turn, then runs the tool loop, checking the cap
     # before every call; `output_guardrail` last, so an answer naming a confidential term is withheld whole before it
     # is stored or sent, on trigger turns too (AD-46). The fake-markup pattern covers every tag the prompt template uses
@@ -296,6 +297,8 @@ def compose(
             settings.ANTHROPIC_MODEL_CHEAP,
             settings.ANTHROPIC_MODEL_STRONG,
             max_strong_turns=settings.ROUTER_MAX_STRONG_TURNS,
+            cap_eur=settings.ANTHROPIC_MONTHLY_BUDGET_EUR,
+            degrade_share=settings.BUDGET_DEGRADE_SHARE,
         ),
         LookUpKnowledge(knowledge),
         Generate(

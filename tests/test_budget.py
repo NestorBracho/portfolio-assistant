@@ -1,5 +1,7 @@
-"""Story 2.2: the `budget` stage stops spend at the monthly cap (FR11, ADR 2, AD-4, AD-7)."""
+"""Story 2.2: the `budget` stage stops spend at the monthly cap (FR11, ADR 2, AD-4, AD-7); from story 21.2 its reply is
+one of the catalog's `budget_reached` variants in Clio's voice, picked from the message id (FR130, AD-54)."""
 
+import re
 import uuid
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
@@ -9,13 +11,14 @@ from django.core.exceptions import ImproperlyConfigured
 from django.test import Client
 
 from assistant.adapters.django_store import DjangoConversationStore
-from assistant.core.messages import message_for
+from assistant.core.messages import BUDGET_MESSAGES, message_for
 from assistant.core.pricing import ModelPrice
 from assistant.core.runner import Runner
 from assistant.core.stages.budget import Budget, month_bounds
 from assistant.core.stages.generate import Generate, SystemPrompt
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
+from assistant.core.stages.router import Router
 from assistant.core.turn import Continue, Reason, Reply, Turn
 from assistant.persistence.models import Conversation, Message
 from config import wiring
@@ -27,10 +30,10 @@ NOV_30 = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
 SETTINGS = {'DJANGO_SECRET_KEY': 'test-only', 'DATABASE_URL': 'postgres://assistant@localhost:5432/assistant'}
 
 
-def _turn(started_at=NOV_30, page_language='en'):
+def _turn(started_at=NOV_30, page_language='en', message_id=None):
     return Turn(
         conversation_id=uuid.uuid4(),
-        message_id=uuid.uuid4(),
+        message_id=uuid.uuid4() if message_id is None else message_id,
         started_at=started_at,
         question='Who is Nestor?',
         page_language=page_language,
@@ -92,7 +95,8 @@ def test_at_or_over_the_cap_the_turn_ends_with_the_budget_text_in_the_page_langu
     outcome = Budget(_store_with(spend), CAP)(turn)
     assert isinstance(outcome, Reply)
     assert outcome.reason is Reason.BUDGET_REACHED
-    assert outcome.answer == message_for(Reason.BUDGET_REACHED, language)
+    assert outcome.answer == message_for(Reason.BUDGET_REACHED, language, turn.message_id.int)
+    assert outcome.answer in BUDGET_MESSAGES[Reason.BUDGET_REACHED, language]
     assert outcome.turn.month_spend_eur == Decimal(spend)
     assert outcome.turn.knowledge is None and outcome.turn.usages == ()
 
@@ -126,6 +130,64 @@ def test_the_stage_changes_only_the_months_spend():
     assert outcome.turn == Turn(**{**vars(turn), 'month_spend_eur': Decimal('1')})
 
 
+# The texts (FR130, AD-4, AD-54)
+
+
+def _budget_texts():
+    return [(language, text) for (_, language), texts in BUDGET_MESSAGES.items() for text in texts]
+
+
+def test_each_language_has_a_few_variants():
+    for language in ('es', 'en'):
+        variants = BUDGET_MESSAGES[Reason.BUDGET_REACHED, language]
+        assert len(variants) >= 2
+        assert len(set(variants)) == len(variants)
+
+
+@pytest.mark.parametrize(('language', 'text'), _budget_texts())
+def test_each_variant_links_the_contact_form_of_its_language_and_nothing_else(language, text):
+    assert re.findall(r'(?:https?://|www\.|/[a-z]{2}/[\w/-]*)', text) == [f'/{language}/contact/']
+
+
+@pytest.mark.parametrize(('language', 'text'), _budget_texts())
+def test_no_variant_gives_rates_dates_amounts_or_exclamations(language, text):
+    assert not re.search(r'\d|€|\$|EUR|USD|!|¡', text.replace(f'/{language}/contact/', ''))
+
+
+@pytest.mark.parametrize(('language', 'text'), _budget_texts())
+def test_no_variant_names_the_budget_or_the_cap(language, text):
+    # Clio's reason stays hers: nothing about money, limits or the month
+    assert not re.search(r'budget|presupuesto|cap\b|l[ií]mite|limit|month|mes\b|money|dinero', text, re.IGNORECASE)
+
+
+def test_spanish_variants_use_tu_and_never_name_clio_without_her_accent():
+    for text in BUDGET_MESSAGES[Reason.BUDGET_REACHED, 'es']:
+        assert not re.search(r'\busted\b|escríbale|quiere usted|puede usted', text, re.IGNORECASE)
+        assert 'Clio' not in text
+    for text in BUDGET_MESSAGES[Reason.BUDGET_REACHED, 'en']:
+        assert 'Clío' not in text
+
+
+@pytest.mark.parametrize('language', ['es', 'en'])
+def test_the_variant_is_picked_from_the_message_id(language):
+    variants = BUDGET_MESSAGES[Reason.BUDGET_REACHED, language]
+    shown = set()
+    for number in range(len(variants) * 2):
+        message_id = uuid.UUID(int=number)
+        outcome = Budget(_store_with('10'), CAP)(_turn(page_language=language, message_id=message_id))
+        assert outcome.answer == variants[number % len(variants)]
+        # A retry of the same message shows the same text
+        again = Budget(_store_with('10'), CAP)(_turn(page_language=language, message_id=message_id))
+        assert again.answer == outcome.answer
+        shown.add(outcome.answer)
+    assert shown == set(variants)
+
+
+def test_an_unknown_page_language_gets_the_english_variants():
+    outcome = Budget(_store_with('10'), CAP)(_turn(page_language='fr', message_id=uuid.UUID(int=1)))
+    assert outcome.answer == BUDGET_MESSAGES[Reason.BUDGET_REACHED, 'en'][1]
+
+
 # Through the runner
 
 
@@ -152,7 +214,7 @@ def test_the_month_rolls_over_at_midnight_utc_on_the_first():
 
     november = runner.run('Who is Nestor?', 'es')
     assert november.reason is Reason.BUDGET_REACHED
-    assert november.answer == message_for(Reason.BUDGET_REACHED, 'es')
+    assert november.answer == message_for(Reason.BUDGET_REACHED, 'es', store.saved[-1].turn.message_id.int)
     assert model.calls == [] and knowledge.calls == []
     assert store.saved[-1].turn.month_spend_eur == Decimal('10')
 
@@ -162,6 +224,40 @@ def test_the_month_rolls_over_at_midnight_utc_on_the_first():
     assert december.answer == 'Nestor builds Clio.'
     assert len(model.calls) == 1
     assert store.saved[-1].turn.month_spend_eur == Decimal('0')
+
+
+@pytest.mark.parametrize(
+    ('spend', 'route', 'reason'),
+    [
+        ('7.99', 'router_off', 'answered'),
+        ('8', 'capped', 'answered'),
+        ('9.99', 'capped', 'answered'),
+        ('10', None, 'budget_reached'),
+    ],
+)
+def test_the_cap_degrades_in_two_steps_through_the_runner(spend, route, reason):
+    # Story 21.2 (FR129, FR130, AD-54): with the router off, the first step shows as `capped`, the turn otherwise
+    # normal; at the cap `budget` ends it before the router and the model
+    store = _store_with(spend)
+    model = FakeLanguageModel(text='Nestor builds Clio.')
+    knowledge = FakeKnowledgeSource()
+    runner = Runner(
+        store,
+        FakeClock(NOV_30),
+        (
+            Budget(store, CAP),
+            Router(False, 'cheap-m', 'strong-m', cap_eur=CAP),
+            LookUpKnowledge(knowledge),
+            Generate(model, FakeClock(NOV_30), SystemPrompt('v', 'h', '${log}')),
+        ),
+    )
+    result = runner.run('Who is Nestor?', 'en')
+    saved = store.saved[-1].turn
+    assert (str(result.reason), saved.route) == (reason, route)
+    if route is None:
+        assert model.requests == [] and knowledge.calls == []
+    else:
+        assert [request['model'] for request in model.requests] == ['cheap-m']
 
 
 def test_a_disabled_turn_never_reads_the_spend():
@@ -199,7 +295,7 @@ def test_at_the_cap_the_api_answers_the_static_text_and_records_it_without_cost(
     assert response.status_code == 200
     body = response.json()
     assert body['reason'] == 'budget_reached'
-    assert body['answer'] == message_for(Reason.BUDGET_REACHED, language)
+    assert body['answer'] in BUDGET_MESSAGES[Reason.BUDGET_REACHED, language]
     assert model.calls == [] and knowledge.calls == []
     message = Message.objects.get(conversation_id=body['conversation_id'])
     assert (message.reason, message.answer, message.page_language) == ('budget_reached', body['answer'], language)
@@ -448,3 +544,24 @@ def test_one_model_at_one_price_is_allowed(monkeypatch):
         'claude-one': ModelPrice(Decimal('1'), Decimal('5')),
         'voyage-4': ModelPrice(Decimal('0.06'), Decimal('0')),
     }
+
+
+# The cap's first step (story 21.2, AD-54)
+
+
+def test_the_share_of_the_cap_defaults_to_four_fifths(monkeypatch):
+    monkeypatch.delenv('BUDGET_DEGRADE_SHARE', raising=False)
+    module = _load_settings(monkeypatch, **SETTINGS)
+    assert module.BUDGET_DEGRADE_SHARE == Decimal('0.8')
+    assert isinstance(module.BUDGET_DEGRADE_SHARE, Decimal)
+
+
+def test_the_share_of_the_cap_comes_from_the_environment(monkeypatch):
+    module = _load_settings(monkeypatch, BUDGET_DEGRADE_SHARE=' 0.65 ', **SETTINGS)
+    assert module.BUDGET_DEGRADE_SHARE == Decimal('0.65')
+
+
+@pytest.mark.parametrize('value', ['0', '1', '1.0', '1.5', '-0.2', 'eighty', '', 'NaN'])
+def test_a_share_not_strictly_between_zero_and_one_stops_startup_naming_the_variable(monkeypatch, value):
+    with pytest.raises(ImproperlyConfigured, match='BUDGET_DEGRADE_SHARE must be a decimal strictly between 0 and 1'):
+        _load_settings(monkeypatch, BUDGET_DEGRADE_SHARE=value, **SETTINGS)

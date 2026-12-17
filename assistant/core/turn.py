@@ -42,12 +42,14 @@ SIMPLE = 'simple'
 COMPLEX = 'complex'
 COMPLEXITIES = (SIMPLE, COMPLEX)
 # Phase 6 (FR125, FR134, AD-53): why the router chose the turn's model. `simple` and `complex` share the labels' names;
-# `router_off` when `ROUTER_ENABLED` is off, `strong_limit` when the conversation has used up its strong turns
+# `router_off` when `ROUTER_ENABLED` is off, `strong_limit` when the conversation has used up its strong turns; from
+# story 21.2 (FR129, AD-54) `capped` when the month's spend is past the cap's first step, whatever the switch
 ROUTE_SIMPLE = SIMPLE
 ROUTE_COMPLEX = COMPLEX
 ROUTER_OFF = 'router_off'
 STRONG_LIMIT = 'strong_limit'
-ROUTES = (ROUTE_SIMPLE, ROUTE_COMPLEX, ROUTER_OFF, STRONG_LIMIT)
+CAPPED = 'capped'
+ROUTES = (ROUTE_SIMPLE, ROUTE_COMPLEX, ROUTER_OFF, STRONG_LIMIT, CAPPED)
 # The page fields `input_guardrail` may drop, by the name a message records and the classifier's labels; from story
 # 16.7 the section and the fragment, the reading context (AD-44), which a message also records by name when a turn
 # carried them
