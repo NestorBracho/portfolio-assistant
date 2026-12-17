@@ -105,6 +105,8 @@ class FakeConversationStore:
         self.offered = set()
         self.memory_offered_calls = []
         self.fail_on_memory_offered = False
+        # Phase 6 (AD-40, AD-51): the cache keys each conversation's messages recorded, as the real store keeps them
+        self.keys = {}
 
     def add_conversation(self):
         conversation_id = uuid.uuid4()
@@ -146,6 +148,10 @@ class FakeConversationStore:
         if turn.forgotten:
             question, answer = '', None if answer is None else ''
         self.add_message(turn.conversation_id, question, answer, record.reason, turn.started_at, turn.page_path)
+        # As the real store: the turn's embedding key, none on the turn that forgot (AD-40)
+        knowledge = turn.knowledge
+        if knowledge is not None and knowledge.embedding_cache_key and not turn.forgotten:
+            self.keys.setdefault(turn.conversation_id, []).append(knowledge.embedding_cache_key)
         # As the real store: only an answered turn showed the offer's button (AD-43)
         if record.reason is Reason.ANSWERED and turn.memory_offer:
             self.offered.add(turn.conversation_id)
@@ -160,6 +166,7 @@ class FakeConversationStore:
         if self.fail_on_forget:
             raise SaveFailedError('the database is down')
         self.forgotten.append(conversation_id)
+        self.keys.pop(conversation_id, None)
         self.messages = [
             message
             if message.conversation_id != conversation_id
@@ -169,6 +176,9 @@ class FakeConversationStore:
         self.events = [
             (owner, event if owner != conversation_id else replace(event, path='')) for owner, event in self.events
         ]
+
+    def cache_keys(self, conversation_id):
+        return tuple(dict.fromkeys(self.keys.get(conversation_id, ())))
 
     def save_events(self, conversation_id, events):
         if self.fail_on_events:
@@ -188,6 +198,23 @@ class FakeConversationStore:
     def spend_eur(self, start, end):
         self.spend_eur_calls.append((start, end))
         return sum((cost for created_at, cost in self.spends if start <= created_at < end), Decimal(0))
+
+
+class FakeAnswerCache:
+    """The caches' entries in memory (phase 6, AD-51): `delete` removes them and records each call. `raises`, when
+    set, is raised instead, though the real port never raises."""
+
+    def __init__(self, entries=None):
+        self.entries = dict(entries or {})
+        self.deleted = []
+        self.raises = None
+
+    def delete(self, keys):
+        if self.raises is not None:
+            raise self.raises
+        self.deleted.append(tuple(keys))
+        for key in keys:
+            self.entries.pop(key, None)
 
 
 class FakeKnowledgeSource:

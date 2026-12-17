@@ -121,6 +121,15 @@ class Message(models.Model):
     # `complex`. Null on a trigger turn, a blocked one, when the classifier fell open, failed or did not run, and when
     # the message predates it. Nullable, so an image that predates the column keeps inserting (AD-14)
     guard_complexity = models.CharField(max_length=16, null=True, blank=True)
+    # Phase 6 (FR121, FR134, AD-8, AD-52): the query-embedding cache's outcome, `hit`, `miss` or `failed`; null when no
+    # cache was consulted (a static reply, no Voyage key, an unreadable index) or the message predates it. Nullable, so
+    # an image that predates the column keeps inserting (AD-14)
+    embedding_cache = models.CharField(max_length=16, null=True, blank=True)
+    # Phase 6 (FR119, AD-8, AD-40, AD-51): the keyed hashes of the cache entries the turn read or wrote, exactly as
+    # `persistence/cache_store` stores them, never their text: what a forget deletes. Null when there were none, on
+    # the turn that forgot its conversation, and once the purge or a forget emptied them with the text (AD-9). Nullable
+    # (AD-14)
+    cache_keys = models.JSONField(null=True, blank=True)
     # A bad or invented answer, flagged by Nestor in the admin with a short note (story 4.2). Kept when the purge
     # empties the texts (AD-9). Database defaults too, so an image that predates the columns keeps inserting (AD-14)
     bad_answer = models.BooleanField(default=False, db_default=False)

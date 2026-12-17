@@ -314,14 +314,15 @@ def test_the_counters_live_in_redis_at_redis_url(monkeypatch):
         DJANGO_SECRET_KEY='test-only',
         DATABASE_URL='postgres://assistant@localhost:5432/assistant',
         REDIS_URL='redis://redis:6379/1',
+        # From story 20.1 the caches have an alias of their own, never in the rate limits' database (AD-51)
+        CACHE_REDIS_URL='redis://redis:6379/2',
     )
-    assert module.CACHES == {
-        'default': {
-            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
-            'LOCATION': 'redis://redis:6379/1',
-            'OPTIONS': {'socket_connect_timeout': 0.5, 'socket_timeout': 0.5},
-        }
+    assert module.CACHES['default'] == {
+        'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+        'LOCATION': 'redis://redis:6379/1',
+        'OPTIONS': {'socket_connect_timeout': 0.5, 'socket_timeout': 0.5},
     }
+    assert set(module.CACHES) == {'default', module.CACHE_STORE_ALIAS}
     assert module.CHAT_RATE_LIMITS == (('20m', 40, 1200), ('day', 120, 86400))
     assert module.MCP_RATE_LIMITS == (('minute', 30, 60), ('day', 1000, 86400))
 

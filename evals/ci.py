@@ -39,7 +39,8 @@ WORKFLOW = '.github/workflows/evals.yml'
 # cases and their checks, the judge and its instructions, the scoring, the thresholds, the retrieval set, the
 # results the verdict reads, the run's budget, its in-memory adapters, `run_evals` and, from story 17.3, the input
 # classifier's timing and warm-up, which wrap and warm its calls, and from story 18.1 the recording lookup, which
-# wraps production's in every turn), and this module, which decides whether the tier runs. Tests, docs, the report's
+# wraps production's in every turn, and from story 20.1 the embedding cache's timed store, which every turn's retrieval
+# reads), and this module, which decides whether the tier runs. Tests, docs, the report's
 # format (`evals/report.py`), the judge-review files, `guard_report` (which reads stored questions on the instance and
 # never runs in the live tier) and the offline tier's own files cannot change either, so they call no provider
 LIVE_PATHS = (
@@ -55,6 +56,7 @@ LIVE_PATHS = (
     'evals/cases.py',
     'evals/cases.yaml',
     'evals/checks.py',
+    'evals/cache_timing.py',
     'evals/ci.py',
     'evals/guardrail_timing.py',
     'evals/judge.py',

@@ -58,6 +58,45 @@ environment from `env_file: ../.env` when its container is created, and `docker 
 container with the environment it already had: the edited `.env` is never read. Only recreating the container, as
 the command above does, gives the process the new value.
 
+## Rotating `DJANGO_SECRET_KEY`
+
+Rotate the key when it may have leaked, or as routine. It signs more than sessions: the rate limits and the lead limits
+key each visitor by a keyed hash of their address, and from phase 6 every answer and query-embedding cache entry is
+stored under a keyed hash of what produced it (AD-51). A new key changes all of them. The rate limits simply start
+counting again, and admin sessions end. The caches' old entries would never be read again, yet they would hold
+vectors and answers derived from visitors' text until they expire, so both cache prefixes are emptied in the same
+step.
+
+1. Generate a new key on your machine, and keep it out of any log or chat:
+
+   ```sh
+   python -c "import secrets; print(secrets.token_urlsafe(64))"
+   ```
+
+2. On the host (an SSM session, as root, in `/opt/portfolio-assistant`), replace the value of `DJANGO_SECRET_KEY` in
+   `.env`.
+
+3. Recreate `api` and `cron` so both read it, as in [Switching Clio off](#switching-clio-off), with both services
+   named:
+
+   ```sh
+   COMPOSE="docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml"
+   $COMPOSE up -d --wait --force-recreate --no-deps --no-build api cron
+   ```
+
+4. At once, empty both cache prefixes. Each is deleted by SCAN and DEL over its own prefix, in the caches' own Redis
+   database: the rate limits, and the other database, are never touched, and nothing calls `FLUSHDB`:
+
+   ```sh
+   $COMPOSE exec api python manage.py shell -c "from assistant.persistence.cache_store import CacheStore, PREFIXES; \
+     store = CacheStore(); print({prefix: store.delete_prefix(prefix) for prefix in PREFIXES})"
+   ```
+
+   It prints how many entries each prefix held, such as `{'answer': 0, 'embedding': 12}`. If Redis is down it raises
+   `CacheFailed`: run it again once Redis answers. Until then nothing is wrong for visitors: a failing cache is a miss.
+   The turns between steps 3 and 4 may write a few entries under the new key; deleting them costs only a miss, and a
+   forget that later asks for them finds them gone.
+
 ## Proving the withheld reply in production
 
 From phase 5 the output guardrail (`output_guardrail`, AD-46) replaces any answer that names one of

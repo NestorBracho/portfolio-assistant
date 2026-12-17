@@ -6,9 +6,11 @@ AD-9, story 3.1, story 13.1, story 15.2).
 
 The `cron` service runs it nightly (deploy/crontab, AD-13). A message is purged when it was created strictly before
 now minus 90 days: its question becomes '' and its answer '' (a null answer, an error before any reply, stays null).
-The row and every other field stay, tokens, latency, cost, model, prompt and reason included, and so does its
-conversation. A lead is purged by the same cutoff on its creation time: its name, company, email and message become ''
-and the row keeps its dates, visitor type, status and conversation (FR52). A page event is purged by the same cutoff
+From phase 6 its cache keys become null too, since they are hashes of the question (AD-9, AD-51); the entries
+themselves expire with their lifetime, well inside the 90 days. The row and every other field stay, tokens, latency,
+cost, model, prompt and reason included, and so does its conversation. A lead is purged by the same cutoff on its
+creation time: its name, company, email and message become '' and the row keeps its dates, visitor type, status and
+conversation (FR52). A page event is purged by the same cutoff
 on when it happened: its page path becomes '' and the row keeps its catalog id and time, and leaves the history
 (AD-37). Each UPDATE touches only rows that still hold text, so a second run changes nothing and counts 0. All run
 in one transaction.
@@ -44,7 +46,8 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         cutoff = timezone.now() - timedelta(days=RETENTION_DAYS)
-        still_holds_text = ~Q(question='') | (Q(answer__isnull=False) & ~Q(answer=''))
+        # From phase 6 a message's cache keys count as its text: they are hashes of the question (AD-9, AD-51)
+        still_holds_text = ~Q(question='') | (Q(answer__isnull=False) & ~Q(answer='')) | Q(cache_keys__isnull=False)
         lead_holds_text = ~Q(name='') | ~Q(company='') | ~Q(email='') | ~Q(message='')
         try:
             with transaction.atomic():
@@ -53,6 +56,7 @@ class Command(BaseCommand):
                     answer=Case(
                         When(answer__isnull=True, then=Value(None)), default=Value(''), output_field=TextField()
                     ),
+                    cache_keys=None,
                 )
                 leads_emptied = Lead.objects.filter(Q(created_at__lt=cutoff) & lead_holds_text).update(
                     name='', company='', email='', message=''
