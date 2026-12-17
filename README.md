@@ -4,7 +4,7 @@
 [![Evaluations](https://github.com/NestorBracho/portfolio-assistant/actions/workflows/evals.yml/badge.svg)](https://github.com/NestorBracho/portfolio-assistant/actions/workflows/evals.yml)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-![Status: phase 5 in progress](https://img.shields.io/badge/status-phase%205%20in%20progress-yellow)
+![Status: phase 6 in progress](https://img.shields.io/badge/status-phase%206%20in%20progress-yellow)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 The backend of Clio, the AI assistant on my site, **[nestorbracho.com](https://nestorbracho.com)**: a chat on the
@@ -133,7 +133,7 @@ Each phase is done only when it meets its definition of done and its metrics are
 | – | Clio's character (Epic 15)   | A new voice, a presence on the site (tab, theme, owls, error pages), memory between visits with consent, navigation on request | done: in production since 2026-12-10, [measured](docs/results-clio-character.md): 82.3 % of 79 cases pooled over three runs, the personality criterion 28.9 %; answers over 80 words rose, left for phase 5 |
 | – | Clio lives in the page (Epic 16) | The owl as the only way to Clio, a chat without paperwork, memory offered in character, an owl that reacts, questions asked from the content | done: in production since 2026-12-12, the last piece Clio knowing what the visitor is reading (story 16.7); its new cases are measured in phase 5's baseline ([proposal](docs/sprint-change-proposal-2026-12-11.md)) |
 | 5 | Guardrails                   | Prompt injection and off-topic detection, checks on confidential data        | in progress: in production since 2026-12-12 with the input guardrail (patterns, then a Claude Haiku classifier), the output guardrail that withholds an answer naming confidential data, and a `grounded` measure of invented claims ([ADR 11](docs/adr/0011-layered-guardrails-outside-the-model.md)); [measured](docs/results-phase-5.md): every attack and every confidential case stopped in three runs, 87.7 % of 135 cases pooled; the production test of the withheld reply is next |
-| 6 | Cache and router             | Redis cache and a cheap/strong model router                                  | planning: [PRD](docs/prd-phase-6.md) done (the provider's prompt cache, embedding and answer caches, a router to a stronger model only if the evaluations prove it, a spending cap that degrades in two steps); the architecture is next |
+| 6 | Cache and router             | Redis cache and a cheap/strong model router                                  | in progress: [PRD](docs/prd-phase-6.md), architecture ([ADR 12](docs/adr/0012-caches-before-the-model-and-a-router-that-earns-its-place.md)) and [epics](docs/epics-phase-6.md) done; Epic 19 in production since 2026-12-17: cache tokens priced, the prompts sent as a fixed block for the provider's cache (in the evaluations, answers 65 % cheaper and the classifier 83 %), questions labelled simple or complex; the caches (Epic 20) and the router (Epic 21) are next |
 | 7 | Observability                | Langfuse traces, evaluation scores over time, user feedback and alerts       | planned     |
 
 The evaluations come third on purpose, so every later layer is measured against them.
