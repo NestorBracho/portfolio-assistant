@@ -243,3 +243,37 @@ def test_the_combined_limit_defaults_to_1500():
     from config import settings as project_settings
 
     assert project_settings.VISITOR_TEXT_MAX_CHARS == 1500
+
+
+# Story 19.3: the complexity label on the message (FR124, FR134, AD-8, AD-14)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('label', ['simple', 'complex', None])
+def test_the_message_stores_the_label(label):
+    conversation = Conversation.objects.create()
+    turn = Turn(
+        conversation_id=conversation.id,
+        message_id=uuid.uuid4(),
+        started_at=START,
+        question='Hi',
+        page_language='en',
+        history=(),
+        guard_verdict='pass',
+        guard_complexity=label,
+    )
+    DjangoConversationStore(object()).save(
+        TurnRecord(turn=turn, reason=Reason.ANSWERED, answer='Hello.', latency_ms=5, error_kind=None)
+    )
+    assert Message.objects.get(pk=turn.message_id).guard_complexity == label
+
+
+def test_the_complexity_migration_only_adds_a_nullable_column():
+    module = import_module('assistant.persistence.migrations.0016_message_guard_complexity')
+    [operation] = module.Migration.operations
+    assert (type(operation).__name__, operation.name) == ('AddField', 'guard_complexity')
+    assert operation.field.null
+
+
+def test_the_admin_shows_the_complexity_read_only():
+    assert 'guard_complexity' in site._registry[Message].readonly_fields

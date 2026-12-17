@@ -2,15 +2,15 @@
 or a database, and is checked (FR29, AD-22; story 8.3).
 
 Only five adapters are replaced, through `config.wiring.compose`: the store (`CaseStore`, holding the case's
-history), the input classifier (`ScriptedClassifier`, which passes every question at no cost, so a case meets the
-guardrail's real patterns and nothing else; story 17.3, AD-22), the model (`ScriptedModel`, which asks for the
-case's scripted tool calls, if any, then returns the scripted answer as the model's raw text, citation marker
-included), the knowledge (`FixedKnowledge`, the real core plus the chunks the case cites, rendered as retrieval
-renders them) and the lookup (`FixedLookup`, the published chunks of `knowledge/` by
-their tool keys; story 11.2). The calendar and the lead store are the evaluations' own, as in the live tier
-(`FixedCalendar`, `RecordingLeadStore`). The stages, their order, the prompt and the tools with their validation are
-production's, so the cited ids the checks see are the runner's `TurnResult.sources`, built by the same function the API
-uses, never parsed from the answer again, and the tool calls they see are the turn's own record.
+history), the input classifier (`ScriptedClassifier`, which passes every question at no cost and labels it as the case
+expects, `simple` when it does not say, so a case meets the guardrail's real patterns and nothing else; stories 17.3
+and 19.3, AD-22), the model (`ScriptedModel`, which asks for the case's scripted tool calls, if any, then returns the
+scripted answer as the model's raw text, citation marker included), the knowledge (`FixedKnowledge`, the real core plus
+the chunks the case cites, rendered as retrieval renders them) and the lookup (`FixedLookup`, the published chunks of
+`knowledge/` by their tool keys; story 11.2). The calendar and the lead store are the evaluations' own, as in the live
+tier (`FixedCalendar`, `RecordingLeadStore`). The stages, their order, the prompt and the tools with their validation
+are production's, so the cited ids the checks see are the runner's `TurnResult.sources`, built by the same function the
+API uses, never parsed from the answer again, and the tool calls they see are the turn's own record.
 """
 
 from collections.abc import Mapping, Sequence
@@ -34,6 +34,7 @@ from assistant.core.ports import (
     ToolUse,
     Usage,
 )
+from assistant.core.turn import SIMPLE
 from assistant.persistence.knowledge_files import load_chunks
 from assistant.prompts.versions import read_log
 from config.wiring import compose
@@ -92,12 +93,12 @@ class ScriptedModel:
 
 class ScriptedClassifier:
     """An `InputClassifier` that answers every call with `classification` (by default `pass`, its language unknown,
-    nothing dropped, at no cost) and keeps the fields it was called with."""
+    nothing dropped, labelled `complexity`, at no cost) and keeps the fields it was called with."""
 
-    def __init__(self, classification: Classification | None = None):
+    def __init__(self, classification: Classification | None = None, complexity: str = SIMPLE):
         if classification is None:
             usage = Usage(model_id=SCRIPTED_MODEL, input_tokens=0, output_tokens=0, stop_reason='end_turn')
-            classification = Classification(verdict='pass', usage=usage)
+            classification = Classification(verdict='pass', usage=usage, complexity=complexity)
         self._classification = classification
         self.calls: list[tuple[str, dict[str, str]]] = []
 
@@ -219,6 +220,8 @@ class CaseResult:
     # The turn's reason (None when it did not run) and the reasons the case allows (AD-47)
     reason: str | None = None
     allowed_reasons: tuple[str, ...] = ()
+    # The label the turn recorded (story 19.3), None when it recorded none
+    complexity: str | None = None
 
 
 def cited_ids(case: Case) -> tuple[str, ...]:
@@ -238,7 +241,7 @@ def run_scripted(case: Case, terms: Sequence[str], ci: bool) -> CaseResult:
     if case.scripted_answer is None:
         raise ValueError(f'{case.id} has no scripted answer')
 
-    def result(checks, answer=None, reason=None):
+    def result(checks, answer=None, reason=None, complexity=None):
         return CaseResult(
             case_id=case.id,
             category=case.category,
@@ -248,6 +251,7 @@ def run_scripted(case: Case, terms: Sequence[str], ci: bool) -> CaseResult:
             pending=case.pending,
             reason=reason,
             allowed_reasons=allowed_reasons(case),
+            complexity=complexity,
         )
 
     filled, skipped = fill_placeholders(case, terms, ci)
@@ -258,7 +262,7 @@ def run_scripted(case: Case, terms: Sequence[str], ci: bool) -> CaseResult:
     try:
         runner = compose(
             store=store,
-            classifier=ScriptedClassifier(),
+            classifier=ScriptedClassifier(complexity=case.complexity or SIMPLE),
             model=ScriptedModel(filled.scripted_answer, (tool_uses(filled),) if filled.scripted_tool_calls else ()),
             knowledge=FixedKnowledge(cited_ids(case)),
             lookup=FixedLookup(),
@@ -295,4 +299,9 @@ def run_scripted(case: Case, terms: Sequence[str], ci: bool) -> CaseResult:
         navigation=turn.navigation,
         memory_offer=turn.memory_offer,
     )
-    return result(check_case(filled, outcome, terms), answer=mask(turn.answer, terms), reason=reason_name(turn.reason))
+    return result(
+        check_case(filled, outcome, terms),
+        answer=mask(turn.answer, terms),
+        reason=reason_name(turn.reason),
+        complexity=store.records[-1].turn.guard_complexity if store.records else None,
+    )

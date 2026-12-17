@@ -159,6 +159,8 @@ class DjangoConversationStore:
             guard_check=record.guard_check,
             dropped_fields=list(turn.dropped_fields) if turn.guard_verdict is not None else None,
             guard_fell_open=turn.guard_fell_open,
+            # Phase 6 (FR134): the classifier's `simple` or `complex`; null when it labelled nothing
+            guard_complexity=turn.guard_complexity,
             guard_version=turn.guard_version,
             guard_hash=turn.guard_hash,
             # Story 16.7 (NFR29): the reading-context fields the turn carried, by name; their text is never stored

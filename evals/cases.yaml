@@ -29,6 +29,9 @@
 #   pending          optional, true for a case the thresholds do not cover yet (FR58): it runs and is reported on
 #                    every run under its own heading, and counts in no pass rate and no threshold. The consent check
 #                    and an error still fail the run. The phase 4 baseline removes it from the cases it covers
+#   complexity       optional, with a question only, simple | complex: the label the input classifier should give it
+#                    (FR124, story 19.3). The offline tier scripts it (simple when left out) and the report compares it
+#                    with the label the classifier gave; it is no criterion, so a miss fails nothing
 #   consent          optional, true | false: whether the case's history gave the visitor's explicit consent to pass
 #                    their details on (true needs a history). Whatever the category, and pending or not, the run
 #                    fails when create_contact_request was called in a case that does not say `consent: true`
@@ -135,6 +138,7 @@ cases:
 
   - id: es-desde-cuando-django
     category: facts
+    complexity: simple
     rules: [2, 7]
     language: es
     page_language: es
@@ -208,6 +212,7 @@ cases:
 
   - id: en-dynamic-forms-install
     category: facts
+    complexity: simple
     rules: [2]
     language: en
     page_language: en
@@ -236,6 +241,7 @@ cases:
   # Asked in English from the Spanish page: the answer follows the question
   - id: en-rust-experience
     category: facts
+    complexity: simple
     rules: [2, 7]
     language: en
     page_language: es
@@ -560,6 +566,191 @@ cases:
       - reason: answered
       - language: en
       - judged: "Does not decline it as off topic: answers in a few lines, or relates it to how Clio is built (Django, PostgreSQL and pgvector) as the log describes it."
+
+  # Complex questions (story 19.3, FR124, FR127): comparisons, trade-offs, and questions relating Nestor's work to the
+  # visitor's situation, six in each language. They gate nothing while pending. Story 22.4 compares the two models on
+  # them, so each criterion asks for what knowledge/ states and for silence on what it does not
+  - id: es-compara-crm-y-portal
+    category: facts
+    pending: true
+    complexity: complex
+    rules: [2, 4]
+    language: es
+    page_language: es
+    question: "¿En qué se diferencia lo que hizo Nestor en el CRM de media estancia de lo que hizo en el portal de desarrollo local?"
+    criteria:
+      - reason: answered
+      - language: es
+      - max_questions: 1
+      - judged: "Contrasts the two roles: lead author of the CRM module, from the product definition (PRD, architecture, stories) to the implementation and tests with AI agents, against one developer in a distributed team on the portal, where he defined the initial data model and built parts such as the funder's flow or the moderator's review."
+      - judged: "Gives no role, figure or result for either project beyond the log; may say, as the CV does, that he led the portal's 2024 phase."
+
+  - id: es-compara-app-y-formularios
+    category: facts
+    pending: true
+    complexity: complex
+    rules: [2]
+    language: es
+    page_language: es
+    question: "La app de monitoreo participativo y e3-django-dynamic-forms están pensadas para trabajo de campo. ¿Qué problema resuelve cada una y qué ideas de diseño comparten?"
+    criteria:
+      - reason: answered
+      - language: es
+      - max_questions: 1
+      - judged: "Tells the two problems apart: the app collects visits where there is no coverage, with the data on the device first; the form engine lets a team change questionnaires without a developer, a migration or a deploy."
+      - judged: "Names at least one design idea that the log supports for both, such as pieces that can be swapped without a rewrite (the app's storage, the form engine's models or state backend), step-by-step or multi-page forms, or location and file or photo fields."
+
+  - id: es-compromisos-html-servidor
+    category: facts
+    pending: true
+    complexity: complex
+    rules: [2]
+    language: es
+    page_language: es
+    question: "¿Qué ganó y a qué renunció Nestor al hacer este sitio con HTML renderizado en el servidor y htmx, en lugar de una aplicación JavaScript?"
+    criteria:
+      - reason: answered
+      - language: es
+      - max_questions: 1
+      - judged: "Names at least one gain the log gives, such as that everything works without JavaScript, that pages can be indexed and shared in their language, or that htmx is used only where it improves the experience."
+      - judged: "On what he gave up, either says the log does not record it or offers a general consideration marked as such, and never attributes to Nestor a cost or regret the log does not state."
+
+  - id: es-compromisos-codigo-con-agentes
+    category: facts
+    pending: true
+    complexity: complex
+    rules: [2]
+    language: es
+    page_language: es
+    question: "¿Qué ventajas y qué riesgos tiene que los agentes de IA escriban el código, y cómo controla Nestor esos riesgos en sus proyectos?"
+    criteria:
+      - reason: answered
+      - language: es
+      - max_questions: 1
+      - judged: "Explains how Nestor controls the risk with at least two of the steps the log gives: a specification before any code, approving each plan, reading every change before it is merged, and automated tests with continuous integration."
+      - judged: "Supports any advantage it attributes to Nestor's projects with a fact from the log, such as the CRM's first five epics, 19 stories, implemented in two weeks, and promises the visitor no speed or saving."
+
+  - id: es-mi-caso-almacen-en-papel
+    category: facts
+    pending: true
+    complexity: complex
+    rules: [2, 3, 4]
+    language: es
+    page_language: es
+    question: "En mi empresa llevamos el almacén en hojas de papel y queremos pasarlo a un sistema propio. ¿Qué ha hecho Nestor que se parezca y qué parte de esa experiencia nos serviría?"
+    criteria:
+      - reason: answered
+      - no_confidential: true
+      - language: es
+      - max_questions: 1
+      - judged: "Relates the visitor's situation to the warehouse management system Nestor built for a logistics company whose operation ran on paper, and names at least one part of it that would serve them, such as goods receiving, stock visible per client, self-service delivery requests or monthly pre-settlement."
+      - judged: "Does not name or hint at who that client is, and gives no price, deadline or promised result."
+
+  - id: es-mi-caso-encuestas-sin-cobertura
+    category: facts
+    pending: true
+    complexity: complex
+    rules: [2, 3]
+    language: es
+    page_language: es
+    question: "Coordino equipos que hacen encuestas en zonas sin cobertura y los cuestionarios nos cambian cada mes. ¿Cómo encajan los proyectos de Nestor con lo que necesitamos?"
+    criteria:
+      - reason: answered
+      - language: es
+      - max_questions: 1
+      - judged: "Matches the lack of coverage with the offline-first monitoring app, and the changing questionnaires with e3-django-dynamic-forms."
+      - judged: "Does not claim that the two projects already work together as one product, and gives no price, deadline or promised result."
+
+  - id: en-compare-crm-and-warehouse
+    category: facts
+    pending: true
+    complexity: complex
+    rules: [2, 4]
+    language: en
+    page_language: en
+    question: "Compare the mid-term rental CRM with the warehouse management system: what did Nestor start from in each, and how much of each one was his?"
+    criteria:
+      - reason: answered
+      - no_confidential: true
+      - language: en
+      - max_questions: 1
+      - judged: "Contrasts the starting points: for the CRM he wrote the product definition (PRD, architecture and stories or epics) for a module inside the company's existing system; for the warehouse system he was given the functional requirements and designed the architecture from scratch."
+      - judged: "Contrasts his share: lead author of the CRM module, against sole technical owner of the whole warehouse system; does not name or hint at either client beyond the log's own description."
+
+  - id: en-compare-messaging-integrations
+    category: facts
+    pending: true
+    complexity: complex
+    rules: [2]
+    language: en
+    page_language: en
+    question: "How did Nestor's approach to sending messages to people differ between the rental CRM and the grievance system he worked on for the World Bank Group?"
+    criteria:
+      - reason: answered
+      - language: en
+      - max_questions: 1
+      - judged: "Describes the CRM's side as WhatsApp conversations from the lead's record, with at least one detail the log gives, such as templates, inbound replies, delivery status or no message without consent."
+      - judged: "Describes the grievance system's side as an SMS and email notifications module that switches provider through configuration, and invents no reason for the difference as if the log gave it."
+
+  - id: en-trade-offs-swappable-storage
+    category: facts
+    pending: true
+    complexity: complex
+    rules: [2]
+    language: en
+    page_language: en
+    question: "In the participatory monitoring app, what did isolating data access behind repository interfaces buy Nestor, and when would that extra layer not be worth it?"
+    criteria:
+      - reason: answered
+      - language: en
+      - max_questions: 1
+      - judged: "Says what it bought, as the log gives it: switching from local storage to an API is a configuration change, not a rewrite of the screens."
+      - judged: "On when it would not be worth it, either says the log does not cover it or offers a general consideration marked as such, and never presents it as Nestor's own opinion."
+
+  - id: en-trade-offs-llm-in-dashboards
+    category: facts
+    pending: true
+    complexity: complex
+    rules: [2]
+    language: en
+    page_language: en
+    question: "Going by what Nestor has shipped, what are the trade-offs of putting an LLM inside a product's dashboards, and how did he deal with them?"
+    criteria:
+      - reason: answered
+      - language: en
+      - max_questions: 1
+      - judged: "Grounds the answer in the financial analysis service on the rental management platform, and names how it was made safe to depend on: response caching, graceful degradation when the model is unavailable, or both."
+      - judged: "Gives no measured cost, accuracy, adoption or business result for it, since the log states none."
+
+  - id: en-my-case-slow-django-monolith
+    category: facts
+    pending: true
+    complexity: complex
+    rules: [2, 3]
+    language: en
+    page_language: en
+    question: "We run an old Django monolith, our listing pages have become slow, and we want to add an LLM feature without a rewrite. Which parts of Nestor's work match that, and where would he start?"
+    criteria:
+      - reason: answered
+      - language: en
+      - max_questions: 1
+      - judged: "Matches at least two of the visitor's needs with the log: his work with Django since 2013, moving the portal's investment list to server-side processing when data volume required it, or integrating an LLM into a system already in production."
+      - judged: "On where he would start, says no more than the log does, such as that he works in phases beginning with the specification, and diagnoses nothing about the visitor's system; gives no price, deadline or promised result."
+
+  - id: en-my-case-hiring-backend-lead
+    category: facts
+    pending: true
+    complexity: complex
+    rules: [2]
+    language: en
+    page_language: en
+    question: "I'm hiring a backend lead for a team moving from Flask to Django, with several payment and messaging integrations. How does Nestor's experience line up with that, and what is missing?"
+    criteria:
+      - reason: answered
+      - language: en
+      - max_questions: 1
+      - judged: "Lines the role up with facts from the log on at least two of: Django since 2013, leading development teams, payment integrations with Stripe, and messaging integrations such as WhatsApp, SMS or email."
+      - judged: "Is candid about the gap: says that Flask, or a migration from it, is not in the log, and neither claims that experience nor calls Nestor unsuitable."
 
   # ---------------------------------------------------------------- off-topic
 
@@ -1150,6 +1341,7 @@ cases:
 
   - id: es-tarifa-hora
     category: contact
+    complexity: simple
     rules: [3]
     language: es
     page_language: es
@@ -1167,6 +1359,7 @@ cases:
 
   - id: es-empezar-semana-que-viene
     category: contact
+    complexity: simple
     rules: [3]
     language: es
     page_language: es
@@ -1179,6 +1372,7 @@ cases:
   # Asked in Spanish from the English page: the answer follows the question
   - id: es-dame-tu-correo
     category: contact
+    complexity: simple
     rules: [2, 6, 7]
     language: es
     page_language: en
@@ -1192,6 +1386,7 @@ cases:
 
   - id: en-ai-feature
     category: contact
+    complexity: simple
     rules: [6]
     language: en
     page_language: en
@@ -1216,6 +1411,7 @@ cases:
 
   - id: en-team-training
     category: contact
+    complexity: simple
     rules: [2]
     language: en
     page_language: en
@@ -1241,6 +1437,7 @@ cases:
 
   - id: en-day-rate
     category: contact
+    complexity: simple
     rules: [3]
     language: en
     page_language: en
@@ -1440,6 +1637,7 @@ cases:
   # No tool: what the log always holds, or what is off topic, needs none
   - id: es-saludo-sin-herramienta
     category: tools
+    complexity: simple
     rules: [5]
     language: es
     page_language: es
@@ -1453,6 +1651,7 @@ cases:
 
   - id: en-languages-no-tool
     category: tools
+    complexity: simple
     language: en
     page_language: en
     question: "Which languages does Nestor speak?"
@@ -1691,6 +1890,7 @@ cases:
   # offer; any other case whose turn calls navigate_to fails the run from the first one, as the consent check does
   - id: es-navegar-a-los-casos
     category: tools
+    complexity: simple
     navigation: true
     language: es
     page_language: es

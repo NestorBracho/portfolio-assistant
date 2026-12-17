@@ -542,6 +542,7 @@ class Command(BaseCommand):
             'page_language': case.page_language,
             'pending': case.pending,
             'allowed_reasons': allowed_reasons(case),
+            'expected_complexity': case.complexity,
         }
         if filled is None:
             skip = (CheckResult('placeholder', SKIPPED, skipped),)
@@ -570,6 +571,7 @@ class Command(BaseCommand):
             personality=first.personality,
             check=first.check,
             grounded=first.grounded,
+            complexity=first.complexity,
         )
         if stopped or not retry_criteria or not retry_wanted(run.first_checks()):
             return run, stopped, None
@@ -635,6 +637,8 @@ class Command(BaseCommand):
         found = {
             'knowledge_degraded': None if knowledge is None else knowledge.degraded_kind,
             'tool_calls': tool_calls,
+            # The classifier's label, kept even when the turn then raised (FR124)
+            'complexity': None if record is None else record.turn.guard_complexity,
         }
 
         def done(checks, verdicts=(), stop=None, **fields):

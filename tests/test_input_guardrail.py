@@ -159,6 +159,7 @@ def test_a_hit_and_a_drop_each_log_one_line_without_the_text(caplog):
             'check': 'pattern:ignore_instructions',
             'dropped_fields': ['page_title'],
             'fell_open': False,
+            'complexity': None,
             'failure': None,
             'classifier_ms': None,
             'guard_version': 'guard-v1',
@@ -178,6 +179,7 @@ def test_the_stage_is_the_only_writer_of_its_fields():
         'guard_usages',
         'dropped_fields',
         'question_language',
+        'guard_complexity',
     }
     assert {field.name: field.metadata['writer'] for field in fields(Turn) if field.name.startswith('guard_v')} == {
         'guard_verdict': 'input_guardrail',

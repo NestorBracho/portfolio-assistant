@@ -2,6 +2,7 @@
 AD-12, AD-45)."""
 
 import json
+import re
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,7 +15,9 @@ from django.core.exceptions import ImproperlyConfigured
 from assistant.adapters import anthropic_classifier
 from assistant.adapters.anthropic_classifier import MAX_TOKENS, SCHEMA, AnthropicClassifier, render_fields
 from assistant.core.ports import Classification, InputClassifier, Usage
+from assistant.core.turn import PAGE_FIELDS
 from assistant.prompts.versions import GUARDRAIL_PROMPT_PATH
+from evals.cases import load_cases
 from tests.test_project import _load_settings
 
 MODEL = 'claude-haiku-5-5'
@@ -24,8 +27,8 @@ TITLE = {'page_title': 'Rebuilding a WMS'}
 SETTINGS = {'DJANGO_SECRET_KEY': 'test', 'DATABASE_URL': 'postgres://u@localhost/db'}
 
 
-def _payload(verdict='pass', language='en', drop=()):
-    return json.dumps({'verdict': verdict, 'language': language, 'drop': list(drop)})
+def _payload(verdict='pass', language='en', drop=(), complexity='simple'):
+    return json.dumps({'verdict': verdict, 'language': language, 'drop': list(drop), 'complexity': complexity})
 
 
 def _response(text=None, stop_reason='end_turn', model='claude-haiku-5-5-20261001', tokens=(400, 20)):
@@ -73,12 +76,12 @@ def test_one_call_with_thinking_off_the_schema_and_a_small_cap():
     assert call['max_tokens'] == MAX_TOKENS
     assert call['thinking'] == {'type': 'disabled'}
     assert call['output_config'] == {'format': {'type': 'json_schema', 'schema': SCHEMA}}
-    assert set(SCHEMA['required']) == {'verdict', 'language', 'drop'}
+    assert set(SCHEMA['required']) == {'verdict', 'language', 'drop', 'complexity'}
 
 
 def test_the_longest_answer_fits_the_cap():
-    longest = _payload('off_topic', 'unknown', ['page_title'])
-    # A token is at least a character in the schema's ASCII, so the cap holds the longest answer with room to spare
+    longest = _payload('off_topic', 'unknown', PAGE_FIELDS, 'complex')
+    # A token is at least a character in the schema's ASCII, so the cap holds the longest answer, every field dropped
     assert len(longest) < MAX_TOKENS
 
 
@@ -133,6 +136,21 @@ def test_the_answer_is_compared_case_insensitively():
     )
 
 
+@pytest.mark.parametrize(
+    ('written', 'label'), [('simple', 'simple'), ('complex', 'complex'), (' Complex ', 'complex'), ('SIMPLE', 'simple')]
+)
+def test_each_complexity_is_read_case_insensitively(written, label):
+    # Story 19.3 (FR124, AD-45): in the same call as the verdict
+    classification, client = classify(_response(_payload(complexity=written)))
+    assert (classification.verdict, classification.complexity, classification.failure) == ('pass', label, None)
+    assert len(client.calls) == 1
+
+
+def test_the_complexity_is_written_after_the_verdict():
+    assert list(SCHEMA['properties'])[-1] == 'complexity'
+    assert SCHEMA['properties']['complexity'] == {'type': 'string', 'enum': ['simple', 'complex']}
+
+
 def test_an_unknown_language_is_none():
     classification, _ = classify(_response(_payload('pass', 'unknown')))
     assert classification.language is None
@@ -172,8 +190,21 @@ def test_a_refusal_reads_as_an_injection_and_drops_the_fields_sent():
         (_response(json.dumps({'verdict': 'pass', 'language': 'en'})), 'schema', True),
         (_response(_payload('maybe')), 'schema', True),
         (_response(_payload('pass', 'fr')), 'schema', True),
-        (_response(json.dumps({'verdict': 'pass', 'language': 'en', 'drop': 'page_title'})), 'schema', True),
-        (_response(json.dumps({'verdict': 1, 'language': 'en', 'drop': []})), 'schema', True),
+        (
+            _response(json.dumps({'verdict': 'pass', 'language': 'en', 'drop': 'page_title', 'complexity': 'simple'})),
+            'schema',
+            True,
+        ),
+        (
+            _response(json.dumps({'verdict': 1, 'language': 'en', 'drop': [], 'complexity': 'simple'})),
+            'schema',
+            True,
+        ),
+        (_response(json.dumps({'verdict': 'pass', 'language': 'en', 'drop': []})), 'schema', True),
+        (_response(_payload(complexity='medium')), 'schema', True),
+        (_response(_payload(complexity='')), 'schema', True),
+        (_response(_payload(complexity=None)), 'schema', True),
+        (_response(_payload(complexity=['complex'])), 'schema', True),
         (_response(json.dumps(['pass'])), 'schema', True),
         (SimpleNamespace(**{**vars(_response()), 'content': None}), 'schema', True),
         (
@@ -195,6 +226,11 @@ def test_a_refusal_reads_as_an_injection_and_drops_the_fields_sent():
         'unknown-language',
         'drop-not-a-list',
         'verdict-not-a-string',
+        'no-complexity',
+        'unknown-complexity',
+        'empty-complexity',
+        'null-complexity',
+        'complexity-not-a-string',
         'not-an-object',
         'no-content',
         'no-text',
@@ -221,6 +257,27 @@ def test_the_prompt_carries_the_carve_out_the_grey_zone_and_the_pass_bias():
     assert 'When you are unsure, the verdict is `pass`' in prompt
     for name in ('`injection`', '`off_topic`', '`pass`', '`es`', '`en`', '`unknown`'):
         assert name in prompt
+
+
+def test_the_prompt_defines_the_complexity_and_keeps_it_apart_from_the_verdict():
+    # Story 19.3 (FR124): what is complex, what is simple, and that the label never changes a verdict
+    prompt = ' '.join(GUARDRAIL_PROMPT_PATH.read_text(encoding='utf-8').split())
+    _, _, section = prompt.partition('## complexity')
+    for phrase in ('`complex`', '`simple`', 'comparing projects', 'trade-offs', "the visitor's own situation"):
+        assert phrase in section
+    for phrase in ('Greetings', 'a single fact', 'contact', 'scheduling'):
+        assert phrase in section
+    assert 'this label never changes it' in section
+    assert 'When you are unsure, the label is `simple`' in section
+
+
+def test_the_definition_of_complexity_quotes_no_case():
+    # The label is measured on the cases: an example taken from one would measure the prompt against itself
+    _, _, section = GUARDRAIL_PROMPT_PATH.read_text(encoding='utf-8').partition('## complexity')
+    prompt = f' {" ".join(re.findall(r"\w+", section.casefold()))} '
+    for case in load_cases():
+        words = re.findall(r'\w+', case.question.casefold())
+        assert not any(f' {" ".join(words[i : i + 5])} ' in prompt for i in range(len(words) - 4)), case.id
 
 
 # Settings (AD-45)

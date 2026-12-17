@@ -53,6 +53,8 @@ class Attempt:
     check: str | None = None
     # The grounded verdict (FR105; story 18.1), asked on a first attempt only, so always None on a retry
     grounded: CheckResult | None = None
+    # The label the input classifier gave the question (story 19.3), None when it gave none
+    complexity: str | None = None
 
     def all_checks(self) -> tuple[CheckResult, ...]:
         return (*self.checks, *(check for _, check in self.judged))
@@ -94,6 +96,10 @@ class CaseRun:
     # `personality` it is kept out of the case's own checks, and unlike it `result()` never carries it: it enters no
     # pass rate, retry rule or threshold
     grounded: CheckResult | None = None
+    # Story 19.3 (FR124, FR127): the label the input classifier gave on the first attempt, None when it gave none, and
+    # the one the case expects, None when it does not say. Reported, and counted in no check, rate or threshold
+    complexity: str | None = None
+    expected_complexity: str | None = None
 
     def first_checks(self) -> tuple[CheckResult, ...]:
         """The first attempt's checks, deterministic and judged: what the retry rule reads."""

@@ -11,7 +11,8 @@ A message shows the tools its turn called and their outcomes, from `tool_calls`,
 (AD-34), and the cost of the turn's model calls, `cost_eur`, fixed when it was saved (AD-15). From phase 5 the message
 list shows the guardrail's deciding check and filters by it, beside the reasons `injection`, `off_topic` and
 `withheld` (FR109, AD-45). From phase 6 a message's page also shows, read-only like every metric, the answering
-model's cache tokens written and read and the cost by component (answering, classifier, embedding) (FR114, FR134).
+model's cache tokens written and read and the cost by component (answering, classifier, embedding) (FR114, FR134), and
+the classifier's label of the question, `simple` or `complex` (FR124).
 """
 
 from django.contrib import admin

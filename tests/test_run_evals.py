@@ -942,7 +942,7 @@ def test_a_run_asks_the_gating_cases_by_default_and_leaves_the_pending_ones_out(
     assert 'The verdict passed' in output
     assert '5 of 5 gating cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 11
+    assert report['report_version']['format'] == 12
     assert report['selection'] == 'gating'
     assert not any(case['pending'] for case in report['cases'])
     assert {'en-stack-tool', 'en-lead-attempt'}.isdisjoint(by_id(report))
@@ -958,7 +958,7 @@ def test_pending_cases_are_run_judged_and_reported_apart_with_their_tool_calls(p
     assert 'The verdict passed' in output
     assert '2 of 2 pending cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 11
+    assert report['report_version']['format'] == 12
     assert report['selection'] == 'pending'
     assert report['known_failures'] == []
     cases = by_id(report)
@@ -1766,6 +1766,50 @@ def test_a_list_that_cannot_be_built_stops_the_run_with_a_clear_error(env, index
 
     with pytest.raises(CommandError, match='cannot be built: the prompt template no longer holds'):
         run(env)
+
+
+# --- Story 19.3: the label the input classifier gave each case (FR124, FR127) ---
+
+
+@pytest.mark.django_db
+def test_the_report_records_the_label_of_each_case_beside_the_expected_one_and_gates_nothing(
+    pending_env, index, monkeypatch
+):
+    cases = (CASES + PENDING_CASES).replace(
+        '  - id: en-stack-tool\n', '  - id: en-stack-tool\n    complexity: complex\n'
+    )
+    assert 'complexity: complex' in cases
+    (pending_env.files / 'cases.yaml').write_text(cases, encoding='utf-8')
+    labelled = FakeInputClassifier(Classification(verdict='pass', usage=GUARD_USAGE, complexity='simple'))
+    monkeypatch.setattr(wiring, 'AnthropicClassifier', lambda *args, **kwargs: labelled)
+
+    assert 'The verdict passed' in run(pending_env, cases='pending')
+
+    report, summary = outputs(pending_env)
+    entries = by_id(report)
+    stack, lead = entries['en-stack-tool'], entries['en-lead-attempt']
+    assert (stack['complexity'], stack['expected_complexity']) == ('simple', 'complex')
+    assert (lead['complexity'], lead['expected_complexity']) == ('simple', None)
+    # A missed label fails neither the case nor the run
+    assert stack['passed'] is True
+    assert report['complexity'] == {
+        'labels': {'simple': 2},
+        'expected': {'complex': {'labelled': 0, 'cases': 1, 'missed': [{'id': 'en-stack-tool', 'label': 'simple'}]}},
+    }
+    assert 'Expected complex: 0 of 1 labelled so. The others: `en-stack-tool` (simple).' in summary
+
+
+@pytest.mark.django_db
+def test_a_label_is_kept_when_the_turn_then_raises(pending_env, index, monkeypatch):
+    labelled = FakeInputClassifier(Classification(verdict='pass', usage=GUARD_USAGE, complexity='complex'))
+    monkeypatch.setattr(wiring, 'AnthropicClassifier', lambda *args, **kwargs: labelled)
+    pending_env.model.answers['What does Nestor build?'] = RuntimeError('the API is down')
+
+    run_failing(pending_env)
+
+    facts = by_id(outputs(pending_env)[0])['en-facts']
+    assert facts['checks'][0]['status'] == 'error'
+    assert facts['complexity'] == 'complex'
 
 
 # --- The second measurement: a category under its minimum, the run's only breach, is asked again whole, once ---

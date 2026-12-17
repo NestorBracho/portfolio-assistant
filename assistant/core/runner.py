@@ -416,6 +416,7 @@ def _loggable_fields(record, save_error_kind):
         'guard_usages': [_loggable_usage(usage) for usage in turn.guard_usages],
         'dropped_fields': list(turn.dropped_fields),
         'question_language': turn.question_language,
+        'guard_complexity': turn.guard_complexity,
         'guard_version': turn.guard_version,
         'guard_hash': turn.guard_hash,
     }

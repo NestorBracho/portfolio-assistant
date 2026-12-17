@@ -117,6 +117,10 @@ class Message(models.Model):
     cost_answering_eur = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
     cost_classifier_eur = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
     cost_embedding_eur = models.DecimalField(max_digits=12, decimal_places=6, null=True, blank=True)
+    # Phase 6 (FR124, FR134, AD-8, AD-45): the input classifier's label of a question that passed, `simple` or
+    # `complex`. Null on a trigger turn, a blocked one, when the classifier fell open, failed or did not run, and when
+    # the message predates it. Nullable, so an image that predates the column keeps inserting (AD-14)
+    guard_complexity = models.CharField(max_length=16, null=True, blank=True)
     # A bad or invented answer, flagged by Nestor in the admin with a short note (story 4.2). Kept when the purge
     # empties the texts (AD-9). Database defaults too, so an image that predates the columns keeps inserting (AD-14)
     bad_answer = models.BooleanField(default=False, db_default=False)

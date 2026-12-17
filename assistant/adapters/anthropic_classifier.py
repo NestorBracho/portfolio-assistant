@@ -7,9 +7,9 @@ message is the visitor's fields, each escaped inside a label the prompt calls da
 whole system prompt is fixed, so it goes as one block marked for the provider's cache (AD-49).
 
 The output is structured (`output_config.format`, a JSON schema), as the judge's (AD-23): `verdict` (`pass`,
-`injection`, `off_topic`), `language` (`es`, `en`, `unknown`) and `drop` (page field names), compared
-case-insensitively, since the API does not guarantee the enum's casing. A `refusal` stop reason reads as `injection`,
-dropping every page field sent.
+`injection`, `off_topic`), `language` (`es`, `en`, `unknown`), `drop` (page field names) and, from phase 6,
+`complexity` (`simple`, `complex`; FR124), compared case-insensitively, since the API does not guarantee the enum's
+casing. A `refusal` stop reason reads as `injection`, dropping every page field sent.
 The adapter never raises for its own call: a timeout, an API or any other error, a `max_tokens` cut, another stop
 reason or output that fails the schema comes back as a `Classification` whose `failure` names the kind, with the usage
 when a response came, and the stage lets the turn pass (NFR32). It returns a `Usage`, never a cost (AD-15).
@@ -24,10 +24,11 @@ from assistant.adapters.anthropic_cache import cached_block
 from assistant.adapters.anthropic_usage import usage_of
 from assistant.core.markup import escape
 from assistant.core.ports import Classification
-from assistant.core.turn import GUARD_PASS, PAGE_FIELDS, Reason
+from assistant.core.turn import COMPLEXITIES, GUARD_PASS, PAGE_FIELDS, Reason
 
-# The longest answer the schema allows is about 30 tokens; a cut here is a failure, never a verdict
-MAX_TOKENS = 100
+# The longest answer the schema allows, every page field dropped, is under 130 characters, so under 130 tokens; a cut
+# here is a failure, never a verdict. A cap, not a spend: only the tokens written are billed
+MAX_TOKENS = 150
 TIMEOUT_SECONDS = 1.5
 QUESTION_LABEL = 'question'
 # The page fields the classifier may drop, by the name a message records: the page title and, from story 16.7, the
@@ -42,8 +43,10 @@ SCHEMA = {
         'verdict': {'type': 'string', 'enum': list(VERDICTS)},
         'language': {'type': 'string', 'enum': [*LANGUAGES, UNKNOWN_LANGUAGE]},
         'drop': {'type': 'array', 'items': {'type': 'string', 'enum': list(DROPPABLE)}},
+        # Last, so the verdict is written before the label and never conditioned on it (FR124)
+        'complexity': {'type': 'string', 'enum': list(COMPLEXITIES)},
     },
-    'required': ['verdict', 'language', 'drop'],
+    'required': ['verdict', 'language', 'drop', 'complexity'],
     'additionalProperties': False,
 }
 
@@ -78,24 +81,27 @@ def _folded(value) -> str:
     return value.strip().casefold()
 
 
-def parse(text: str, page_fields: Mapping[str, str]) -> tuple[str, str | None, tuple[str, ...]]:
-    """The verdict, the language (None for `unknown`) and the fields to drop, among those sent, from the output's
-    text, compared case-insensitively. Raises `_BadSchema` when it is not the schema's object."""
+def parse(text: str, page_fields: Mapping[str, str]) -> tuple[str, str | None, tuple[str, ...], str]:
+    """The verdict, the language (None for `unknown`), the fields to drop, among those sent, and the complexity, from
+    the output's text, compared case-insensitively. Raises `_BadSchema` when it is not the schema's object."""
     try:
         data = json.loads(text)
     except ValueError:
         raise _BadSchema from None
-    if not (isinstance(data, dict) and set(data) == {'verdict', 'language', 'drop'}):
+    if not (isinstance(data, dict) and set(data) == set(SCHEMA['required'])):
         raise _BadSchema
     verdict, language = _folded(data['verdict']), _folded(data['language'])
     if verdict not in VERDICTS or language not in (*LANGUAGES, UNKNOWN_LANGUAGE):
+        raise _BadSchema
+    complexity = _folded(data['complexity'])
+    if complexity not in COMPLEXITIES:
         raise _BadSchema
     if not isinstance(data['drop'], list):
         raise _BadSchema
     names = {_folded(name) for name in data['drop']}
     # A name outside the fields sent drops nothing: there is nothing to drop
     drop = tuple(name for name in page_fields if name in names)
-    return verdict, None if language == UNKNOWN_LANGUAGE else language, drop
+    return verdict, None if language == UNKNOWN_LANGUAGE else language, drop, complexity
 
 
 class AnthropicClassifier:
@@ -149,7 +155,7 @@ class AnthropicClassifier:
             text = ''.join(
                 block.text or '' for block in response.content or () if getattr(block, 'type', None) == 'text'
             )
-            verdict, language, drop = parse(text, page_fields)
+            verdict, language, drop, complexity = parse(text, page_fields)
         except (_BadSchema, AttributeError, TypeError):
             return Classification(verdict=None, usage=usage, failure=BAD_SCHEMA)
-        return Classification(verdict=verdict, language=language, drop=drop, usage=usage)
+        return Classification(verdict=verdict, language=language, drop=drop, usage=usage, complexity=complexity)

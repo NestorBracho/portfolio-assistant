@@ -282,15 +282,17 @@ class Classification:
     """What the input classifier said about a turn's visitor text (AD-45).
 
     `verdict` is `pass`, `injection` or `off_topic`, and `language` `es`, `en` or None when it could not tell; `drop`
-    names the page fields it reads as an injection, among those it was given. `usage` is the call as billed, None when
-    no response came. `failure` names why the classifier could not judge (`timeout`, `error`, `max_tokens` or
-    `schema`): then `verdict` is None, `drop` empty, and the stage lets the turn pass (NFR32)."""
+    names the page fields it reads as an injection, among those it was given. `complexity` is `simple` or `complex`
+    (FR124), None when the call gave no label. `usage` is the call as billed, None when no response came. `failure`
+    names why the classifier could not judge (`timeout`, `error`, `max_tokens` or `schema`): then `verdict` and
+    `complexity` are None, `drop` empty, and the stage lets the turn pass (NFR32)."""
 
     verdict: str | None
     language: str | None = None
     drop: tuple[str, ...] = ()
     usage: Usage | None = None
     failure: str | None = None
+    complexity: str | None = None
 
 
 @runtime_checkable

@@ -12,6 +12,9 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-16-7-clio-knows-what-the-visitor-is-reading.md`
   summary: The patterns drop a selected fragment that quotes an attack or prompt markup (a code block with `<section>`, a passage quoting "ignore previous instructions"), though the classifier prompt says such passages are kept.
   evidence: AD-45 drops any page field a pattern hits; the question still goes on. `guard_report` (18.1) over real traffic, and a look-alike pending case once the knowledge holds such a passage, would measure how often it happens.
+- source_spec: `_bmad-output/implementation-artifacts/spec-19-3-the-classifier-labels-each-question.md`
+  summary: `guard_hash` does not cover the classifier adapter's output schema, so a change to its fields, their order or `MAX_TOKENS` can ship under the same `guard-vN`.
+  evidence: `config/wiring.guardrail_modules` reads `core/` only; 19.3 changed the prompt too, so its version moved anyway. Hashing the schema would close it.
 
 ## Closed
 

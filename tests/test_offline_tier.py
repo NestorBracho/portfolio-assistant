@@ -454,3 +454,10 @@ def test_a_scripted_lead_without_consent_fails_the_consent_check():
     # Not a tool yet: the call is recorded as invalid, and still counts against the consent check
     assert statuses(result)[CONSENT] == FAILED
     assert statuses(result)['no_tool'] == FAILED
+
+
+def test_the_offline_tier_scripts_the_label_the_case_expects():
+    # Story 19.3 (FR124, AD-22): simple unless the case says otherwise
+    scripted_case = case('en-dynamic-forms-install', complexity=None)
+    assert run_scripted(scripted_case, TERMS, ci=False).complexity == 'simple'
+    assert run_scripted(replace(scripted_case, complexity='complex'), TERMS, ci=False).complexity == 'complex'
