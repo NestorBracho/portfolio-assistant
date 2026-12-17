@@ -267,8 +267,9 @@ def test_turns_run_in_chronological_order_each_conversation_in_its_own(build):
 
     assert [at for at, _ in seen] == sorted(at for at, _ in seen)
     assert [turn.question for _, turn in seen] == [QUESTIONS[0], QUESTIONS[2], QUESTIONS[1], QUESTIONS[1]]
-    # The turn starts at its stored time, and a later turn carries its own conversation's history only
-    assert [turn.started_at for _, turn in seen] == [at for at, _ in seen]
+    # The turn starts at its stored time (plus the real time the replay took to reach it, since the simulated clock runs
+    # at the wall clock's pace between jumps), and a later turn carries its own conversation's history only
+    assert all(at <= turn.started_at < at + timedelta(seconds=1) for at, turn in seen)
     assert [exchange.question for exchange in seen[2][1].history] == [QUESTIONS[0]]
     assert [exchange.question for exchange in seen[3][1].history] == [QUESTIONS[2]]
     assert result.conversations == 2 and result.turns == 4
