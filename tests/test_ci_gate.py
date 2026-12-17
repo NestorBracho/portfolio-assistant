@@ -85,6 +85,7 @@ def test_a_change_to_a_behaviour_path_runs_live(path):
         'docs/results-clio-character.md',
         'evals/report.py',
         'evals/agreement.py',
+        'evals/agreement-sample.yaml',
         'evals/offline_run.py',
         'evals/scripted.py',
         'evals/offline-questions.yaml',
@@ -113,6 +114,7 @@ def test_every_evals_file_is_either_live_or_named_as_not_live():
     not_live = {
         'evals/report.py',
         'evals/agreement.py',
+        'evals/agreement-sample.yaml',
         'evals/offline_run.py',
         'evals/scripted.py',
         'evals/offline-questions.yaml',
