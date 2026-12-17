@@ -193,6 +193,10 @@ jobs:
           CONFIDENTIAL_TERMS: ${{ secrets.CONFIDENTIAL_TERMS }}
           # Only a manual run picks; pull requests and the weekly run ask the gating cases
           CASES: ${{ inputs.cases || 'gating' }}
+          # The router's switch as production has it (FR123, AD-27, AD-53): the repository's ROUTER_ENABLED Actions
+          # variable, changed with the instance's .env by docs/runbook.md, "Switching the router". Unset or empty is
+          # off; the report records the switch the run used
+          ROUTER_ENABLED: ${{ vars.ROUTER_ENABLED }}
         run: python manage.py run_evals --cases "$CASES"
 
       # Whenever the live tier was meant to run, whatever failed before or in it: run_evals's report and summary when

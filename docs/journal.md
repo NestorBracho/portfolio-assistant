@@ -1033,6 +1033,25 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   verdict could lean on it. Last, it can follow the verdict and not lead it. Its instructions still share the prompt
   with the verdict's, so only the gating run says whether they moved one.
   Source: assistant/adapters/anthropic_classifier.py, `SCHEMA`; story 19.3.
+- **"Thinking off" is not a setting every model has.** The PRD said both models answer with thinking off. Haiku 5.5
+  accepts that; Sonnet 5.5 answers `disabled` with a 400. Its lowest setting is `between_tools` at effort high or
+  below, with no other field, so the strong model thinks only between tool calls, at low effort, and its output limit
+  grows by 1,024 tokens because thinking counts toward it. The setting is per model in `.env`, and the settings refuse
+  a combination the provider refuses, at start-up rather than on the first complex question.
+  Source: config/settings.py, `MODEL_THINKING`; https://platform.claude.com/docs/en/build-with-claude/thinking; story 21.1.
+- **A model that thinks must get its thoughts back, and the cheap one must not notice.** Inside a tool loop, the
+  thinking blocks have to go back unchanged with the tool call that followed them. The adapter keeps the response's
+  blocks as an opaque replay on the step, and sends them back only when there are some, so Haiku's requests stay byte
+  for byte what they were and its prompt cache keeps hitting. The replay lives only inside `generate`'s loop: nothing on
+  the turn, the message or the logs holds a thinking block.
+  Source: assistant/adapters/anthropic_model.py, `_replay`; tests/test_tool_loop.py; story 21.1.
+- **The router reads the conversation, not the loaded history.** Sticking to the strong model after a complex question
+  is a property of the whole conversation, and the history the model sees stops at ten exchanges. So the store counts
+  complex labels and strong turns over every message; a cached answer, which called no model, is not a strong turn.
+  The router ships off, and the live job reads its switch from a GitHub Actions variable, so the comparison of epic 22
+  can turn it on without a commit. No live figure yet: the local key still answers 401, so the manual call per
+  language is a step for Nestor.
+  Source: assistant/adapters/django_store.py, `route_history`; story 21.1.
 
 ## Open questions for the post
 

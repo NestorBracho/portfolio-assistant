@@ -73,7 +73,7 @@ class Monotonic:
         return value
 
 
-def _stage(model, lookup=None, cap_eur=None, monotonic=None, **kwargs):
+def _stage(model, lookup=None, cap_eur=None, monotonic=None, prices=PRICES, **kwargs):
     lookup = lookup or FakeKnowledgeLookup(cases={'portal': CASE_ROWS})
     return Generate(
         model,
@@ -81,7 +81,7 @@ def _stage(model, lookup=None, cap_eur=None, monotonic=None, **kwargs):
         PROMPT,
         tools=(tools.get_case_study(lookup), tools.get_stack(lookup)),
         definitions=DEFINITIONS,
-        prices=PRICES,
+        prices=prices,
         cap_eur=cap_eur,
         monotonic=monotonic or Monotonic(),
         **kwargs,
@@ -95,7 +95,9 @@ def test_an_answer_without_tools_is_one_call_as_before():
 
     assert isinstance(outcome, Continue)
     assert len(model.calls) == 1
-    assert model.requests == [{'tools': DEFINITIONS, 'steps': (), 'timeout': None, 'may_use_tools': True}]
+    assert model.requests == [
+        {'tools': DEFINITIONS, 'steps': (), 'timeout': None, 'may_use_tools': True, 'model': None}
+    ]
     assert outcome.turn.answer == 'The portal is a case.'
     assert (outcome.turn.tool_calls, outcome.turn.tool_sections) == ((), ())
 
@@ -455,7 +457,7 @@ def test_without_tools_the_model_gets_no_definitions():
 
     Generate(model, FakeClock(), PROMPT)(_turn())
 
-    assert model.requests == [{'tools': (), 'steps': (), 'timeout': None, 'may_use_tools': True}]
+    assert model.requests == [{'tools': (), 'steps': (), 'timeout': None, 'may_use_tools': True, 'model': None}]
 
 
 def test_the_runner_records_a_later_failure_with_call_1s_usage_and_tool_call():
@@ -472,3 +474,65 @@ def test_the_runner_records_a_later_failure_with_call_1s_usage_and_tool_call():
     assert (saved.reason, saved.error_kind) == (Reason.ERROR, 'ModelDownError')
     assert saved.turn.usages == (usage('tool_use'),)
     assert [(record.name, record.outcome) for record in saved.turn.tool_calls] == [('get_case_study', Outcome.OK)]
+
+
+# Phase 6 (FR125, FR126, AD-28, AD-53): the router's model on every call, and the thinking blocks round-trip
+
+STRONG = 'claude-sonnet-5-5'
+STRONG_PRICES = Prices(
+    per_model={**PRICES.per_model, STRONG: ModelPrice(Decimal(2), Decimal(10), Decimal('2.5'), Decimal('0.1'))},
+    usd_to_eur=Decimal(1),
+)
+THINKING = {'type': 'thinking', 'thinking': '', 'signature': 'sig-1'}
+
+
+def _strong_turn(**kwargs):
+    return replace(_turn(**kwargs), route='complex', routed_model=STRONG)
+
+
+def test_every_call_of_a_strong_turn_asks_the_strong_model_and_sends_its_thinking_back():
+    first = Completion(
+        text='',
+        usage=usage('tool_use', model=STRONG),
+        tool_uses=(CASE_CALL,),
+        replay=(THINKING, {'type': 'tool_use', 'id': 'toolu_1', 'name': 'get_case_study', 'input': {}}),
+    )
+    model = FakeLanguageModel(script=[first, answers('The portal is a case.')])
+
+    outcome = _stage(model, prices=STRONG_PRICES)(_strong_turn())
+
+    assert isinstance(outcome, Continue)
+    assert [request['model'] for request in model.requests] == [STRONG, STRONG]
+    [step] = model.requests[1]['steps']
+    # The first call's own content, thinking block unchanged, goes back with the tool results
+    assert step.replay == first.replay
+    assert step.outputs[0].tool_use_id == 'toolu_1'
+    # And lives only in the loop: nothing on the turn holds it
+    assert 'sig-1' not in repr(outcome.turn)
+
+
+def test_the_cap_still_stops_a_strong_turn_before_its_next_call():
+    model = FakeLanguageModel(
+        script=[Completion(text='', usage=usage('tool_use', model=STRONG), tool_uses=(CASE_CALL,)), answers('No.')]
+    )
+    first_call = cost_eur(usage('tool_use', model=STRONG), STRONG_PRICES)
+
+    outcome = _stage(model, cap_eur=Decimal('1'), prices=STRONG_PRICES)(
+        _strong_turn(month_spend_eur=Decimal('1') - first_call)
+    )
+
+    assert isinstance(outcome, Reply)
+    assert outcome.reason is Reason.BUDGET_REACHED
+    assert [request['model'] for request in model.requests] == [STRONG]
+
+
+def test_the_rewrite_in_the_other_language_asks_the_same_model():
+    spanish = 'El portal es un caso de estudio que Nestor construyó para una empresa de logística, con su equipo.'
+    model = FakeLanguageModel(script=[answers(spanish), answers('The portal is a case study.')])
+
+    _stage(model, prices=STRONG_PRICES)(_strong_turn())
+
+    assert [(request['model'], request['may_use_tools']) for request in model.requests] == [
+        (STRONG, True),
+        (STRONG, False),
+    ]

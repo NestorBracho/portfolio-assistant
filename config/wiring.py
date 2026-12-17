@@ -44,6 +44,7 @@ from assistant.core.stages.input_guardrail import InputGuardrail
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
 from assistant.core.stages.output_guardrail import OutputGuardrail
+from assistant.core.stages.router import Router
 from assistant.persistence.voyage_embeddings import VoyageEmbeddings
 from assistant.prompts.catalog import load_catalog, public_catalog
 from assistant.prompts.versions import (
@@ -217,7 +218,12 @@ def compose(
     prompt = current_prompt(definitions)
     if model is None:
         model = AnthropicModel(
-            settings.ANTHROPIC_MODEL_CHEAP, settings.ANTHROPIC_API_KEY, max_tokens=settings.ANTHROPIC_MAX_TOKENS
+            settings.ANTHROPIC_MODEL_CHEAP,
+            settings.ANTHROPIC_API_KEY,
+            max_tokens=settings.ANTHROPIC_MAX_TOKENS,
+            # Phase 6 (AD-28): thinking, effort and the cap of each model the router may choose
+            thinking=settings.MODEL_THINKING,
+            max_tokens_by_model=settings.MODEL_MAX_TOKENS,
         )
     # One store: the runner saves the messages whose costs `budget` adds up
     if store is None:
@@ -244,8 +250,9 @@ def compose(
     # The pipeline composition: `kill_switch` first, so a disabled turn spends nothing, not even a query; `budget`
     # next, so a turn over the cap reaches neither knowledge nor the model; `input_guardrail` then, so an obvious
     # attack ends before knowledge and the model, and a page field carrying one is dropped, then the classifier judges
-    # what the patterns let through, checking the cap before its call (AD-7, AD-45); `generate`
-    # renders the core and sections that `knowledge` writes to the turn, then runs the tool loop, checking the cap
+    # what the patterns let through, checking the cap before its call (AD-7, AD-45); `router` then chooses the model
+    # from the classifier's label and the conversation's route history, spending nothing (AD-53); `generate` renders
+    # the core and sections that `knowledge` writes to the turn, then runs the tool loop, checking the cap
     # before every call; `output_guardrail` last, so an answer naming a confidential term is withheld whole before it
     # is stored or sent, on trigger turns too (AD-46). The fake-markup pattern covers every tag the prompt template uses
     stages = (
@@ -256,6 +263,13 @@ def compose(
             classifier,
             prices=settings.MODEL_PRICES,
             cap_eur=settings.ANTHROPIC_MONTHLY_BUDGET_EUR,
+        ),
+        # Story 20.2's `cache` stage goes right after it (AD-50)
+        Router(
+            settings.ROUTER_ENABLED,
+            settings.ANTHROPIC_MODEL_CHEAP,
+            settings.ANTHROPIC_MODEL_STRONG,
+            max_strong_turns=settings.ROUTER_MAX_STRONG_TURNS,
         ),
         LookUpKnowledge(knowledge),
         Generate(

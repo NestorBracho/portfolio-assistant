@@ -30,6 +30,10 @@ def _load_settings(monkeypatch, **variables):
         'GUARDRAIL_TIMEOUT_S',
         'ANTHROPIC_PRICE_GUARDRAIL_INPUT_USD_PER_MTOK',
         'ANTHROPIC_PRICE_GUARDRAIL_OUTPUT_USD_PER_MTOK',
+        'MODEL_THINKING',
+        'MODEL_MAX_TOKENS',
+        'ROUTER_ENABLED',
+        'ROUTER_MAX_STRONG_TURNS',
     ):
         monkeypatch.delenv(name, raising=False)
     for name, value in variables.items():

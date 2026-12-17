@@ -15,6 +15,12 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-19-3-the-classifier-labels-each-question.md`
   summary: `guard_hash` does not cover the classifier adapter's output schema, so a change to its fields, their order or `MAX_TOKENS` can ship under the same `guard-vN`.
   evidence: `config/wiring.guardrail_modules` reads `core/` only; 19.3 changed the prompt too, so its version moved anyway. Hashing the schema would close it.
+- source_spec: `_bmad-output/implementation-artifacts/spec-21-1-the-router-chooses-the-model-per-turn.md`
+  summary: The answer cache's key must take `turn.routed_model` (story 21.1's criterion, left to whichever of 20.2 and 21.1 lands second). 21.1 landed first, so story 20.2 adds it: the `cache` stage runs after `router`, and its key includes the routed model, so an answer written by one model is never served for a turn routed to the other.
+  evidence: `config/wiring.py` puts `router` right after `input_guardrail`; there is no `cache` stage yet. `Turn.routed_model` is written by `router` and is None only on turns that ended before it.
+- source_spec: `_bmad-output/implementation-artifacts/spec-21-1-the-router-chooses-the-model-per-turn.md`
+  summary: The evaluation's case store returns an empty route history, so no eval case shows a follow-up staying on the strong model after a complex question, as production does; epic 22's comparison routes follow-ups differently from production until a case's history carries its labels.
+  evidence: `evals/store.CaseStore.route_history` returns `RouteHistory()`; a scripted history has no `guard_complexity`. Settled by a multi-turn case whose earlier question is labelled complex, checked for route `complex` on its last turn.
 
 ## Closed
 

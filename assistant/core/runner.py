@@ -46,7 +46,7 @@ from assistant.core.catalog import ID_PATTERN, Catalog
 from assistant.core.memory import MEMORY_OFFER_LINE_ID, MEMORY_STATES, offer_memory_now
 from assistant.core.messages import FALLBACK_LANGUAGE
 from assistant.core.page_events import render_trigger
-from assistant.core.ports import Clock, ConversationStore, HistoryEvent, PageEvent, Section, TurnRecord
+from assistant.core.ports import Clock, ConversationStore, HistoryEvent, PageEvent, RouteHistory, Section, TurnRecord
 from assistant.core.turn import Continue, Reason, Reply, Stage, StageFailed, Turn
 
 HISTORY_LIMIT = 10
@@ -161,6 +161,8 @@ class Runner:
         stored = self._store_events(opened_id, events, started_at)
         history_events = self._history_events(opened_id, page_language) if is_known or stored else ()
         memory_offered = self._memory_offered(opened_id) if is_known else False
+        # Phase 6 (AD-16, AD-53): read over every earlier message, not the loaded history; it fails like the history
+        routes = self._store.route_history(opened_id) if is_known else RouteHistory()
         turn = Turn(
             conversation_id=opened_id,
             message_id=uuid.uuid4(),
@@ -180,6 +182,8 @@ class Runner:
             memory_offered=memory_offered,
             guard_version=self._guard_version,
             guard_hash=self._guard_hash,
+            complex_before=routes.complex_before,
+            strong_turns_before=routes.strong_turns,
         )
 
         try:
@@ -417,6 +421,11 @@ def _loggable_fields(record, save_error_kind):
         'dropped_fields': list(turn.dropped_fields),
         'question_language': turn.question_language,
         'guard_complexity': turn.guard_complexity,
+        # Phase 6 (FR134, AD-53): the route and what it was chosen from
+        'route': turn.route,
+        'routed_model': turn.routed_model,
+        'complex_before': turn.complex_before,
+        'strong_turns_before': turn.strong_turns_before,
         'guard_version': turn.guard_version,
         'guard_hash': turn.guard_hash,
     }

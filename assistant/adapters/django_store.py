@@ -10,11 +10,11 @@ from decimal import Decimal
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Case, Q, Sum, TextField, Value, When
+from django.db.models import Case, Count, Q, Sum, TextField, Value, When
 
-from assistant.core.ports import Exchange, PageEvent, TurnRecord, Usage
+from assistant.core.ports import Exchange, PageEvent, RouteHistory, TurnRecord, Usage
 from assistant.core.pricing import UnknownModelError, ceiling_cost_eur, cost_eur, priced_eur
-from assistant.core.turn import Reason
+from assistant.core.turn import COMPLEX, ROUTE_COMPLEX, Reason
 from assistant.persistence.models import Conversation, Message
 from assistant.persistence.models import PageEvent as PageEventRow
 
@@ -65,6 +65,16 @@ class DjangoConversationStore:
         return Message.objects.filter(
             conversation_id=conversation_id, reason=Reason.ANSWERED, memory_offer=True
         ).exists()
+
+    def route_history(self, conversation_id: UUID) -> RouteHistory:
+        # Every message of the conversation, whatever its reason (AD-16, AD-53): a complex question stays complex after
+        # a static reply, and a strong call is a strong turn even when the turn then ended otherwise. A turn served
+        # without a call has no model id, so it is never a strong turn
+        totals = Message.objects.filter(conversation_id=conversation_id).aggregate(
+            complex_before=Count('id', filter=Q(guard_complexity=COMPLEX)),
+            strong_turns=Count('id', filter=Q(route=ROUTE_COMPLEX, model_id__isnull=False)),
+        )
+        return RouteHistory(complex_before=bool(totals['complex_before']), strong_turns=totals['strong_turns'])
 
     def save_events(self, conversation_id: UUID, events: tuple[PageEvent, ...]) -> None:
         rows = [
@@ -161,6 +171,8 @@ class DjangoConversationStore:
             guard_fell_open=turn.guard_fell_open,
             # Phase 6 (FR134): the classifier's `simple` or `complex`; null when it labelled nothing
             guard_complexity=turn.guard_complexity,
+            # Phase 6 (FR134, AD-53): why the router chose the model; null when the turn ended before it
+            route=turn.route,
             guard_version=turn.guard_version,
             guard_hash=turn.guard_hash,
             # Story 16.7 (NFR29): the reading-context fields the turn carried, by name; their text is never stored

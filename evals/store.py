@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from assistant.core.ports import Exchange, PageEvent, TurnRecord
+from assistant.core.ports import Exchange, PageEvent, RouteHistory, TurnRecord
 from assistant.core.turn import Reason
 
 
@@ -90,6 +90,10 @@ class CaseStore:
         # Only an answered turn showed the offer's button (AD-43)
         if record.reason == Reason.ANSWERED and turn.conversation_id == self.conversation_id and turn.memory_offer:
             self._offered = True
+
+    def route_history(self, conversation_id: UUID) -> RouteHistory:
+        # A case's history is answered text with no label and no route: a case starts no complex thread (AD-53)
+        return RouteHistory()
 
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:
         return Decimal(0)

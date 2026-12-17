@@ -68,8 +68,10 @@ keeps the strong model, for at most six of its turns. Both models answer from th
 
 **Thinking and the output limit are set per model.** Thinking stays off on Haiku, with today's limit. Sonnet 5.5
 refuses to have thinking disabled, so Sonnet thinks only between tool calls, at low effort, under a limit raised by
-that allowance. That departs from the PRD as first written ("thinking off") for the strong model only; FR126 is
-amended to match, and the comparison measures what it costs.
+that allowance (shape confirmed on 2026-12-17 against https://platform.claude.com/docs/en/build-with-claude/thinking:
+`{"type": "between_tools"}` with `output_config.effort` `low`; story 21.1). That departs from the PRD as first
+written ("thinking off") for the strong model only; FR126 is amended to match, and the comparison measures what it
+costs.
 
 **The router ships off.** It is switched on only when a paired comparison shows that Sonnet answers the complex cases
 better on facts or groundedness under a one-sided 90 % test, without lowering Clio's personality, with every category

@@ -29,6 +29,9 @@ An answer that came back in the other language is asked for once more, with no t
 when it cannot be made, fails or drifts again, the first answer stands. Each rewrite logs `answer_language`.
 A later call that raises is re-raised as `StageFailed` carrying the turn with the calls already billed, so the runner
 records them.
+From phase 6 every call of the turn, the rewrite included, asks the model the router chose (`turn.routed_model`,
+AD-53), with the same prompt, tools and citation contract; each later call of the loop sends the earlier calls' own
+content back as the adapter returned it, thinking blocks unchanged (AD-28), and that content lives only in the loop.
 """
 
 import json
@@ -240,6 +243,8 @@ class Generate:
                     tools=self._definitions,
                     steps=steps,
                     timeout=timeout,
+                    # The router's choice, the same on every call of the turn (AD-53)
+                    model=turn.routed_model,
                 )
             except Exception as error:
                 if number == 1:
@@ -278,7 +283,16 @@ class Generate:
                     navigation = executed.navigation
                 if use.name == FORGET_CONVERSATION and executed.forgotten:
                     forgotten = True
-            steps = (*steps, ToolStep(text=completion.text, uses=completion.tool_uses, outputs=tuple(outputs)))
+            # The call's own content goes back with its results, thinking blocks unchanged, and only inside this loop
+            steps = (
+                *steps,
+                ToolStep(
+                    text=completion.text,
+                    uses=completion.tool_uses,
+                    outputs=tuple(outputs),
+                    replay=completion.replay,
+                ),
+            )
         raise AssertionError('the tool loop ends within its calls')  # pragma: no cover
 
     def _rewritten(
@@ -324,6 +338,7 @@ class Generate:
                 timeout=timeout,
                 # A rewrite never acts; the tools go with it only to keep the cached prefix (AD-49)
                 may_use_tools=False,
+                model=turn.routed_model,
             )
         except Exception:
             return ended('failed')

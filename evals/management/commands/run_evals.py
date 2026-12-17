@@ -261,6 +261,10 @@ class Command(BaseCommand):
             'prompt_hash': prompt.hash,
             'index_version': index,
             'answer_model': settings.ANTHROPIC_MODEL_CHEAP,
+            # Story 21.1 (FR123, AD-27, AD-53): the model the router may choose, and the switch the run used, which CI
+            # reads from the ROUTER_ENABLED Actions variable that mirrors production's
+            'strong_model': settings.ANTHROPIC_MODEL_STRONG,
+            'router_enabled': settings.ROUTER_ENABLED,
             'judge_model': settings.EVAL_JUDGE_MODEL,
             'embedding_model': settings.EMBEDDING_MODEL,
             'guardrail_model': settings.GUARDRAIL_MODEL,
@@ -493,11 +497,14 @@ class Command(BaseCommand):
 
     def _turn_estimate(self, case, criteria):
         history = sum(len(exchange.question) + len(exchange.answer) for exchange in case.history)
+        # With the router on any case may be answered by the strong model, so it is priced there, under its own cap
+        # (AD-27)
+        model = settings.ANTHROPIC_MODEL_STRONG if settings.ROUTER_ENABLED else settings.ANTHROPIC_MODEL_CHEAP
         answer = estimate_eur(
             self.prices,
-            settings.ANTHROPIC_MODEL_CHEAP,
+            model,
             self.prompt_chars + history + len(asked(case)),
-            settings.ANTHROPIC_MAX_TOKENS,
+            settings.MODEL_MAX_TOKENS.get(model, settings.ANTHROPIC_MAX_TOKENS),
             anthropic_model.MAX_RETRIES + MAX_MODEL_CALLS + REWRITE_CALLS,
             cached_tokens=self.cached_chars,
         )
@@ -519,7 +526,9 @@ class Command(BaseCommand):
         estimate = answer + embedding + guarding
         if criteria:
             request = JudgeRequest(asked(case), case.history, '', self.knowledge_bound, criteria)
-            estimate += self._judge_estimate(request, answer_tokens=2 * settings.ANTHROPIC_MAX_TOKENS)
+            estimate += self._judge_estimate(
+                request, answer_tokens=2 * settings.MODEL_MAX_TOKENS.get(model, settings.ANTHROPIC_MAX_TOKENS)
+            )
         return estimate
 
     def _judge_estimate(self, request, answer_tokens=0):
@@ -572,6 +581,8 @@ class Command(BaseCommand):
             check=first.check,
             grounded=first.grounded,
             complexity=first.complexity,
+            model=first.model,
+            route=first.route,
         )
         if stopped or not retry_criteria or not retry_wanted(run.first_checks()):
             return run, stopped, None
@@ -639,6 +650,10 @@ class Command(BaseCommand):
             'tool_calls': tool_calls,
             # The classifier's label, kept even when the turn then raised (FR124)
             'complexity': None if record is None else record.turn.guard_complexity,
+            # The model that answered and the router's route (FR123, FR134)
+            # The router's model, as the settings name it, when `generate` called it; None when nothing answered
+            'model': record.turn.routed_model if record is not None and record.turn.usages else None,
+            'route': None if record is None else record.turn.route,
         }
 
         def done(checks, verdicts=(), stop=None, **fields):
