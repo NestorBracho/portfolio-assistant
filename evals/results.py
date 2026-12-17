@@ -33,6 +33,17 @@ class Result:
 
 
 @dataclass(frozen=True)
+class SecondJudgement:
+    """The other judge's verdicts on the same answer, in a run of the agreement sample only (story 22.1): the same
+    criteria the attempt's own judge was asked, by `judge`. Reported for the agreement measurement, counted nowhere."""
+
+    judge: str
+    judged: tuple[tuple[str, CheckResult], ...] = ()
+    personality: CheckResult | None = None
+    grounded: CheckResult | None = None
+
+
+@dataclass(frozen=True)
 class Attempt:
     """One retry of a case: Clio asked again and her answer judged again. `checks` are its deterministic checks (or the
     one `run` check in error of a turn that raised), `judged` its own criteria's verdicts, `personality` the judge's
@@ -59,6 +70,10 @@ class Attempt:
     # 21.1
     model: str | None = None
     route: str | None = None
+    # Story 22.1 (FR128, AD-23): the judge that graded the attempt, as the settings name it, None when it was not judged
+    judge: str | None = None
+    # The other judge's verdicts on the same answer, in a run of the agreement sample only
+    second: SecondJudgement | None = None
 
     def all_checks(self) -> tuple[CheckResult, ...]:
         return (*self.checks, *(check for _, check in self.judged))
@@ -108,6 +123,10 @@ class CaseRun:
     # None when the turn ended before it. Reported, and counted in no check, rate or threshold
     model: str | None = None
     route: str | None = None
+    # Story 22.1 (FR128, AD-23): the judge that graded the first attempt, as the settings name it, None when it was not
+    # judged; and, in a run of the agreement sample only, the other judge's verdicts on the same answer
+    judge: str | None = None
+    second: SecondJudgement | None = None
 
     def first_checks(self) -> tuple[CheckResult, ...]:
         """The first attempt's checks, deterministic and judged: what the retry rule reads."""

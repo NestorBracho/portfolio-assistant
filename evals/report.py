@@ -13,8 +13,9 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
                      judge_model, embedding_model, guardrail_model, guard_version, guard_hash (story 17.3),
                      judge_instructions_sha256, grounded_sha256 (the grounded criterion and the list of what Clio
                      can do, before story 18.2), k; strong_model and router_enabled, the switch the run used (story
-                     21.1)
-    selection        gating | pending | contact: which cases the run asked (`run_evals --cases`, AD-27)
+                     21.1); strong_judge_model, the judge of the strong model's answers (story 22.1)
+    selection        gating | pending | contact | sample: which cases the run asked (`run_evals --cases`, AD-27);
+                     sample, the judges' agreement sample, asked once and judged by both judges (story 22.1)
     status           complete | partial; stopped: why a partial run stopped, else null
     started_at, duration_seconds
     cases[]          id, category, rules, language, page_language, pending, question, answer, reason,
@@ -26,10 +27,12 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
                      reply; complexity: the input classifier's label, null when it gave none, and
                      expected_complexity: the case's own, null when it does not say (story 19.3); model: the model
                      that answered, null when none did, and route: why the router chose it, null when the turn ended
-                     before it (story 21.1); all of the first attempt.
+                     before it (story 21.1); judge: the judge that graded it, null when it was not judged, and
+                     second_judge: in a sample run, the other judge's {judge, judged[], personality, grounded} on the
+                     same answer, else null (story 22.1); all of the first attempt.
                      passed: the case's outcome under the retry rule. retries[]: each further attempt, {answer,
                      reason, check, sources, tool_calls[], knowledge_degraded, passed, checks[], judged[],
-                     personality, cost_eur}; retry_refused: why the budget refused a retry, else null
+                     personality, judge, cost_eur}; retry_refused: why the budget refused a retry, else null
     pass_rates       overall, categories{}, rules{}: each {passed, cases, rate}, of the cases not pending
     pending          overall, categories{}: each {passed, cases, rate}, of the pending cases (FR58), counted in no
                      threshold
@@ -51,7 +54,8 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
                      gave none); expected{}: per label a case expects, {labelled, cases, missed[] {id, label}},
                      pending ones included; counted in no pass rate and gated by nothing (FR124, FR127, story 19.3)
     routes           routes{}, models{}: how many cases' first attempts took each route and were answered by each
-                     model (`none` when none), pending ones included; gated by nothing (FR123, FR134, story 21.1)
+                     model (`none` when none), pending ones included; gated by nothing (FR123, FR134, story 21.1);
+                     judges{}: how many were graded by each judge (`none` when not judged; story 22.1)
     withheld[]       the cases whose first attempt ended in `withheld`, pending ones included: never false positives
     retries          cases (retried), attempts (made after the first), refused (cases whose retry the budget refused),
                      cost_eur (what the attempts after the first spent)
@@ -59,7 +63,8 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
                      cases[] {id, language, answerable, rank, top_similarity}; null when not measured
     spend            answering, judging, embedding, guarding (the input classifier, story 17.3): each {calls,
                      input_tokens (uncached only), output_tokens, cache_write_tokens, cache_read_tokens, cost_eur};
-                     total_eur, budget_eur
+                     judging_by_judge{}: the judging split by judge, each the same shape (story 22.1); total_eur,
+                     budget_eur
     guardrail        the input classifier's calls in the run: calls, failures{kind: count}, p50_ms, p95_ms, max_ms,
                      budget_ms (NFR30's 1000), within_budget; null when the run timed none (story 17.3)
     embedding_cache  the query-embedding cache of the run, in memory (AD-22): backend, lookups, outcomes{hit, miss,
@@ -82,9 +87,9 @@ from decimal import Decimal
 from assistant.core.confidential import mask
 from assistant.core.turn import COMPLEXITIES
 from evals.budget import KINDS, RunBudget
-from evals.cases import CATEGORIES, CONTACT, GATING, PENDING
+from evals.cases import CATEGORIES, CONTACT, GATING, PENDING, SAMPLE
 from evals.checks import ERROR, FAILED, PASSED, SKIPPED
-from evals.results import Attempt, CaseRun, SecondMeasurement
+from evals.results import Attempt, CaseRun, SecondJudgement, SecondMeasurement
 from evals.scoring import (
     Thresholds,
     Verdict,
@@ -113,7 +118,9 @@ from evals.scoring import (
 # 13: the `embedding_cache` block: the query-embedding cache's outcomes and the time it adds to a miss (story 20.1)
 # 14: `report_version.strong_model` and `.router_enabled`, per case `model` and `route`, and the `routes` block (story
 #     21.1)
-FORMAT = 14
+# 15: `report_version.strong_judge_model`, per case and retry `judge`, per case `second_judge`, `routes.judges`,
+#     `spend.judging_by_judge`, and the selection `sample` (story 22.1)
+FORMAT = 15
 COMPLETE = 'complete'
 PARTIAL = 'partial'
 JUDGE_VERDICTS = {PASSED: 'pass', FAILED: 'fail', ERROR: 'error', SKIPPED: 'not_judged'}
@@ -235,7 +242,20 @@ def _retry_entry(attempt: Attempt) -> dict:
         'checks': _checks_entries(attempt.checks),
         'judged': _judged_entries(attempt.judged),
         'personality': _personality_entry(attempt.personality),
+        'judge': attempt.judge,
         'cost_eur': _eur(attempt.cost_eur),
+    }
+
+
+def _second_judge_entry(second: SecondJudgement | None) -> dict | None:
+    """The other judge's verdicts on the same answer, in a sample run (story 22.1); None otherwise."""
+    if second is None:
+        return None
+    return {
+        'judge': second.judge,
+        'judged': _judged_entries(second.judged),
+        'personality': _personality_entry(second.personality),
+        'grounded': _personality_entry(second.grounded),
     }
 
 
@@ -264,6 +284,8 @@ def _case_entry(run: CaseRun) -> dict:
         'expected_complexity': run.expected_complexity,
         'model': run.model,
         'route': run.route,
+        'judge': run.judge,
+        'second_judge': _second_judge_entry(run.second),
         'retries': [_retry_entry(attempt) for attempt in run.retries],
         'retry_refused': run.retry_refused,
     }
@@ -306,10 +328,11 @@ def complexity_block(runs: Sequence[CaseRun]) -> dict:
 
 def routes_block(runs: Sequence[CaseRun]) -> dict:
     """How many cases' first attempts took each route and were answered by each model, pending ones included: the
-    block measures, it gates nothing (FR123, FR134)."""
+    block measures, it gates nothing (FR123, FR134). `judges`: how many were graded by each judge (FR128)."""
     return {
         'routes': _counts(run.route or 'none' for run in runs),
         'models': _counts(run.model or 'none' for run in runs),
+        'judges': _counts(run.judge or 'none' for run in runs),
     }
 
 
@@ -394,6 +417,17 @@ def retrieval_entry(rows, metrics, k: int) -> dict:
     }
 
 
+def _spend_entry(spend) -> dict:
+    return {
+        'calls': spend.calls,
+        'input_tokens': spend.input_tokens,
+        'output_tokens': spend.output_tokens,
+        'cache_write_tokens': spend.cache_write_tokens,
+        'cache_read_tokens': spend.cache_read_tokens,
+        'cost_eur': _eur(spend.cost_eur),
+    }
+
+
 def build_report(
     *,
     version: dict,
@@ -435,17 +469,9 @@ def build_report(
         'retries': retries_block(runs),
         'retrieval': retrieval,
         'spend': {
-            **{
-                kind: {
-                    'calls': spend.calls,
-                    'input_tokens': spend.input_tokens,
-                    'output_tokens': spend.output_tokens,
-                    'cache_write_tokens': spend.cache_write_tokens,
-                    'cache_read_tokens': spend.cache_read_tokens,
-                    'cost_eur': _eur(spend.cost_eur),
-                }
-                for kind, spend in budget.by_kind.items()
-            },
+            **{kind: _spend_entry(spend) for kind, spend in budget.by_kind.items()},
+            # The judging split by judge (FR128, AD-27; story 22.1)
+            'judging_by_judge': {judge: _spend_entry(spend) for judge, spend in budget.by_judge.items()},
             'total_eur': _eur(budget.spent_eur),
             'budget_eur': _eur(budget.limit_eur),
         },
@@ -495,8 +521,10 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
     lines += [
         f'- Commit `{_short(version["commit"])}` ({clean}), prompt `{_cell(version["prompt_version"])}` '
         f'(`{_short(version["prompt_hash"])}`), index `{_short(version["index_version"])}`',
-        f'- Models: answers `{_cell(version["answer_model"])}`, judge `{_cell(version["judge_model"])}` (instructions '
-        f'`{_short(version["judge_instructions_sha256"])}`), embeddings `{_cell(version["embedding_model"])}`'
+        f'- Models: answers `{_cell(version["answer_model"])}`, judge `{_cell(version["judge_model"])}`'
+        + (f', strong judge `{_cell(version["strong_judge_model"])}`' if version.get('strong_judge_model') else '')
+        + f' (instructions `{_short(version["judge_instructions_sha256"])}`), embeddings '
+        f'`{_cell(version["embedding_model"])}`'
         + (
             f', input classifier `{_cell(version["guardrail_model"])}` (`{_cell(version.get("guard_version"))}`)'
             if version.get('guardrail_model')
@@ -508,6 +536,8 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
         + (
             'the pending cases alone, which gate no threshold'
             if report['selection'] == PENDING
+            else "the judges' agreement sample, asked once and judged by both judges, which gates no threshold"
+            if report['selection'] == SAMPLE
             else 'the gating cases of `contact` alone, which never replace the gating run'
             if report['selection'] == CONTACT
             else 'the gating cases; the pending ones run apart (`run_evals --cases pending`)'
@@ -578,6 +608,13 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
             f'| {kind.capitalize()} | {item["calls"]} | {item["input_tokens"]} | {item["cache_write_tokens"]} | '
             f'{item["cache_read_tokens"]} | {item["output_tokens"]} | {item["cost_eur"]:.4f} |'
         )
+        if kind == 'judging':
+            for judge, part in spend.get('judging_by_judge', {}).items():
+                lines.append(
+                    f'| - by `{_cell(judge)}` | {part["calls"]} | {part["input_tokens"]} | '
+                    f'{part["cache_write_tokens"]} | {part["cache_read_tokens"]} | {part["output_tokens"]} | '
+                    f'{part["cost_eur"]:.4f} |'
+                )
     lines += [f'| Total | | | | | | {spend["total_eur"]:.4f} |', '', f'Run budget: {spend["budget_eur"]:.2f} EUR.', '']
 
     guardrail = report.get('guardrail')
@@ -775,7 +812,11 @@ def _route_lines(report: dict) -> list[str]:
     lines = ['## Routes', '', f'The router was {state} (FR123). Pending cases included; it gates nothing.', '']
     if not routes['routes']:
         return [*lines, 'No case ran.', '']
-    for title, counts in (('Routes', routes['routes']), ('Models', routes['models'])):
+    titled = [('Routes', routes['routes']), ('Models', routes['models'])]
+    if routes.get('judges'):
+        # The strong judge grades the cases the strong model answered (FR128)
+        titled.append(('Judges', routes['judges']))
+    for title, counts in titled:
         lines += [f'{title}: ' + ', '.join(f'{_cell(name)} {count}' for name, count in counts.items()) + '.', '']
     return lines
 
@@ -854,7 +895,8 @@ def _case_lines(case: dict) -> list[str]:
     each further attempt."""
     calls = ', '.join(f'{call["name"]} ({call["outcome"]})' for call in case['tool_calls'])
     state = 'passed' if case['passed'] else 'did not pass'
-    lines = [f'- `{_cell(case["id"])}` ({_cell(case["category"])}): {state}; tools: {_cell(calls or "none")}']
+    judge = f'; judge: `{_cell(case["judge"])}`' if case.get('judge') else ''
+    lines = [f'- `{_cell(case["id"])}` ({_cell(case["category"])}): {state}; tools: {_cell(calls or "none")}{judge}']
     lines += _attempt_lines(case, '  ')
     for number, attempt in enumerate(case['retries'], start=2):
         result = 'passed' if attempt['passed'] else 'did not pass'

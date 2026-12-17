@@ -402,7 +402,7 @@ def test_a_run_asks_the_gating_cases_unless_a_manual_run_picks_the_pending_ones(
     assert cases == {
         'description': cases['description'],
         'type': 'choice',
-        'options': ['gating', 'pending', 'contact'],
+        'options': ['gating', 'pending', 'contact', 'sample'],
         'default': 'gating',
     }
     step = next(step for step in _workflow()['jobs']['live-evals']['steps'] if step.get('id') == 'run_evals')

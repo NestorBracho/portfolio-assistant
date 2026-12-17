@@ -785,3 +785,36 @@ The filled file holds only synthetic questions and masked answers, so it can be 
 after the run's commit; if Nestor prefers to keep it out of the repository, only the figures are recorded. Under 90 %
 the command prints a warning: rewrite the criteria or the judge's instructions in a pull request of their own, run the
 live tier again and measure the agreement again before story 10.2 sets thresholds, recording each round.
+
+### The judges' agreement on the strong model's answers (phase 6, story 22.1)
+
+A case the strong model answered (the router's `complex` route) is judged by `EVAL_JUDGE_MODEL_STRONG` (Opus 5.5 by
+default), every other case by `EVAL_JUDGE_MODEL` (Sonnet 5.5), so Clio is never graded by the model that answered
+(FR128, AD-23). The report names each case's judge and splits the judging cost by judge (format 15). Before the router
+can be turned on, Opus's agreement with Nestor must reach 90 % on every kind of criterion, personality included (ADR
+9, AD-53); and Sonnet's agreement on personality, never measured for any judge, is measured on the same answers.
+
+1. Run the sample by hand: Actions, Evaluations, Run workflow, on `main`, cases `sample`. It asks the 24 cases of
+   `evals/agreement-sample.yaml` (the twelve complex ones and two per category) once each, with the router on for this
+   run only, so the complex cases are answered by Sonnet as Opus will grade them, and has every answer judged by both
+   judges. Its log prints the run's ceiling before any call; the expected cost is about 1.2 EUR (Opus about 0.6, Sonnet
+   about 0.3, Sonnet's answers about 0.3), from run 50074969790's 0.0122 EUR per Sonnet judgement and Opus at twice
+   Sonnet's price, plus a few cents for the cheap model's answers, the classifier and the embeddings. The printed
+   ceiling is a bound, far above that. It gates nothing but what fails any run, and fits the job's 3.0 EUR budget;
+   check the evaluation workspace's limit first. A run the budget stops (`status: partial`) is not a sample: fix the
+   limit and run it again. Run by hand, it refuses to start with `ROUTER_ENABLED` off or with one judge.
+2. Download its report (`eval-report-<run id>-<attempt>`), then export every criterion, the grounded and personality
+   ones included:
+
+   ```sh
+   python manage.py export_judge_review report.json evals/judge-review-<short sha>.yaml --all-criteria
+   ```
+
+3. Fill it blind as above: at most 84 criteria, 42 of the cases' own, 18 grounded (`facts`, `tools` and `contact`;
+   fewer when a guardrail's fixed reply leaves one not judged) and 24 personality. Neither judge's verdict is in the
+   file.
+4. Compare: `python manage.py compare_judge_review report.json evals/judge-review-<short sha>.yaml`. It prints, for
+   each judge, the agreement overall, per category and per kind of criterion, every disagreement, and a warning naming
+   every judge and kind under 90 %. Record Opus's figures and Sonnet's personality figure in ADR 9 and ADR 12. Under
+   90 % for Opus, rewrite the criteria or the judge's instructions in a pull request of their own and measure again on
+   a new sample run before the comparison (story 22.4) counts.

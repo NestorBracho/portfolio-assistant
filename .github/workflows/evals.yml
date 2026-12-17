@@ -20,9 +20,11 @@ on:
   workflow_dispatch:
     inputs:
       cases:
-        description: 'Which cases: gating (those the thresholds count), pending (FR58) or contact (about 0.20 EUR)'
+        description: >-
+          Which cases: gating (those the thresholds count), pending (FR58), contact (about 0.20 EUR) or sample (the
+          judges' agreement sample, both judges, router on; about 1.2 EUR)
         type: choice
-        options: [gating, pending, contact]
+        options: [gating, pending, contact, sample]
         default: gating
 
 # pull-requests: read only to ask GitHub whether the pull request is a draft when the run starts (see the step)
@@ -195,8 +197,9 @@ jobs:
           CASES: ${{ inputs.cases || 'gating' }}
           # The router's switch as production has it (FR123, AD-27, AD-53): the repository's ROUTER_ENABLED Actions
           # variable, changed with the instance's .env by docs/runbook.md, "Switching the router". Unset or empty is
-          # off; the report records the switch the run used
-          ROUTER_ENABLED: ${{ vars.ROUTER_ENABLED }}
+          # off; the report records the switch the run used. The judges' agreement sample (story 22.1) runs with it on,
+          # so the complex cases are answered by the strong model, as the strong judge will grade them; it gates nothing
+          ROUTER_ENABLED: ${{ inputs.cases == 'sample' && 'true' || vars.ROUTER_ENABLED }}
         run: python manage.py run_evals --cases "$CASES"
 
       # Whenever the live tier was meant to run, whatever failed before or in it: run_evals's report and summary when

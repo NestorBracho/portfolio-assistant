@@ -3,7 +3,8 @@ story 9.2).
 
 `RunBudget` prices every `Usage` it is given with `core/pricing.priced_eur` and the evaluation prices, a model
 without a price, or cache tokens without a rate, at the highest configured prices, never as free, and keeps calls,
-tokens and cost apart for answering, judging, embedding and guarding (the input classifier). Before a call,
+tokens and cost apart for answering, judging, embedding and guarding (the input classifier), and the judging apart
+by judge, the model as the settings name it (`by_judge`, story 22.1). Before a call,
 `run_evals` asks `allows(estimate)`: the run stops when what it has spent plus the estimate of the next call would pass
 the budget.
 
@@ -66,23 +67,30 @@ class RunBudget:
         self.limit_eur = Decimal(limit_eur)
         self._prices = prices
         self.by_kind = {kind: Spend() for kind in KINDS}
+        # The judging spend split by judge (FR128, AD-27), keyed by the judge's configured model, in first-use order
+        self.by_judge: dict[str, Spend] = {}
 
     @property
     def spent_eur(self) -> Decimal:
         return sum((spend.cost_eur for spend in self.by_kind.values()), Decimal(0))
 
-    def add(self, kind: str, usages) -> Decimal:
-        """Counts `usages` under `kind` and returns their cost."""
-        spend = self.by_kind[kind]
+    def add(self, kind: str, usages, *, judge: str | None = None) -> Decimal:
+        """Counts `usages` under `kind`, and under `judge` too when given (judging only), and returns their cost."""
+        if judge is not None and kind != JUDGING:
+            raise ValueError('only judging is counted by judge')
+        spends = [self.by_kind[kind]]
+        if judge is not None:
+            spends.append(self.by_judge.setdefault(judge, Spend()))
         total = Decimal(0)
         for usage in usages:
             cost = priced_eur(usage, self._prices)
-            spend.calls += 1
-            spend.input_tokens += usage.input_tokens
-            spend.output_tokens += usage.output_tokens
-            spend.cache_write_tokens += usage.cache_write_tokens
-            spend.cache_read_tokens += usage.cache_read_tokens
-            spend.cost_eur += cost
+            for spend in spends:
+                spend.calls += 1
+                spend.input_tokens += usage.input_tokens
+                spend.output_tokens += usage.output_tokens
+                spend.cache_write_tokens += usage.cache_write_tokens
+                spend.cache_read_tokens += usage.cache_read_tokens
+                spend.cost_eur += cost
             total += cost
         return total
 

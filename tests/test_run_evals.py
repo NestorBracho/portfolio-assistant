@@ -40,11 +40,13 @@ from tests.test_evaluate_retrieval import CHUNK_IDS, MappedEmbeddings, axes
 
 ANSWER_MODEL = 'claude-haiku-5-5'
 JUDGE_MODEL = 'claude-sonnet-5-5'
+STRONG_JUDGE_MODEL = 'claude-opus-5-5'
 EMBEDDING_MODEL = 'voyage-4'
 PRICES = Prices(
     per_model={
         ANSWER_MODEL: ModelPrice(Decimal('0.10'), Decimal('0.50'), Decimal('0.125'), Decimal('0.01')),
         JUDGE_MODEL: ModelPrice(Decimal('2'), Decimal('10')),
+        STRONG_JUDGE_MODEL: ModelPrice(Decimal('4'), Decimal('20')),
         EMBEDDING_MODEL: ModelPrice(Decimal('0.06'), Decimal('0')),
     },
     usd_to_eur=Decimal('1.00'),
@@ -156,9 +158,11 @@ class Model:
 
 class Judge:
     """The judge: `verdicts[criterion]` is a (status, reason), passed otherwise, or a list of them, one per call, the
-    last repeated; one usage of `tokens` per call. `error`, when set, is raised instead."""
+    last repeated; one usage of `tokens` per call, priced as `model`'s dated id. `error`, when set, is raised
+    instead."""
 
-    def __init__(self):
+    def __init__(self, model=JUDGE_MODEL):
+        self.model = model
         self.verdicts = {}
         self.tokens = (2000, 200)
         self.error = None
@@ -176,7 +180,7 @@ class Judge:
             return found
 
         checks = tuple(CheckResult(KIND, *verdict(criterion)) for criterion in request.criteria)
-        return Judgement(checks=checks, usages=(Usage(f'{JUDGE_MODEL}-20261001', *self.tokens, 'end_turn'),))
+        return Judgement(checks=checks, usages=(Usage(f'{self.model}-20261001', *self.tokens, 'end_turn'),))
 
 
 @pytest.fixture
@@ -190,6 +194,7 @@ def env(tmp_path, monkeypatch, settings):
     settings.EVAL_RUN_BUDGET_EUR = Decimal(1)
     settings.ANTHROPIC_MODEL_CHEAP = ANSWER_MODEL
     settings.EVAL_JUDGE_MODEL = JUDGE_MODEL
+    settings.EVAL_JUDGE_MODEL_STRONG = STRONG_JUDGE_MODEL
     settings.EMBEDDING_MODEL = EMBEDDING_MODEL
     settings.RETRIEVAL_K = 5
     settings.EVAL_PRICES = PRICES
@@ -203,12 +208,15 @@ def env(tmp_path, monkeypatch, settings):
     monkeypatch.setattr(run_evals, 'RETRIEVAL_SET', files / 'retrieval.yaml')
     monkeypatch.setattr(run_evals, '_git', lambda *args: f'{COMMIT}\n' if args[0] == 'rev-parse' else '')
 
-    model, judge = Model(), Judge()
+    model, judge, strong_judge = Model(), Judge(), Judge(STRONG_JUDGE_MODEL)
     embeddings = MappedEmbeddings(model=EMBEDDING_MODEL)
     monkeypatch.setattr(wiring, 'AnthropicModel', lambda *args, **kwargs: model)
     monkeypatch.setattr(wiring, 'VoyageEmbeddings', lambda *args, **kwargs: embeddings)
     monkeypatch.setattr(run_evals, 'build_embedder', lambda: embeddings)
-    monkeypatch.setattr(run_evals, 'build_judge', lambda: judge)
+    # Story 22.1: the default judge, or the strong one when asked for it
+    monkeypatch.setattr(
+        run_evals, 'build_judge', lambda model=None: strong_judge if model == STRONG_JUDGE_MODEL else judge
+    )
     # The input classifier, billed as the live tier's would be (story 17.3)
     monkeypatch.setattr(wiring, 'AnthropicClassifier', lambda *args, **kwargs: FakeInputClassifier())
 
@@ -223,6 +231,7 @@ def env(tmp_path, monkeypatch, settings):
 
     found = Env()
     found.files, found.model, found.judge, found.embeddings = files, model, judge, embeddings
+    found.strong_judge = strong_judge
     found.report, found.summary = tmp_path / 'out' / 'report.json', tmp_path / 'out' / 'summary.md'
     return found
 
@@ -702,12 +711,41 @@ def test_with_the_router_on_a_turn_is_priced_at_the_strong_model_under_its_cap(e
         ),
     )
     judged = []
-    monkeypatch.setattr(command, '_judge_estimate', lambda request, answer_tokens=0: judged.append(answer_tokens) or 0)
+    monkeypatch.setattr(
+        command,
+        '_judge_estimate',
+        lambda request, judge, answer_tokens=0: (
+            judged.append((judge, answer_tokens)) or {JUDGE_MODEL: Decimal(1), STRONG_JUDGE_MODEL: Decimal(2)}[judge]
+        ),
+    )
     case = next(case for case in load_cases(run_evals.CASES) if not case.history)
-    command._turn_estimate(case, ('a criterion',))
+    estimate = command._turn_estimate(case, ('a criterion',))
 
     assert asked_for[0] == ('strong-m', 2048)
-    assert judged == [4096]
+    # Either judge may grade the turn, so it is priced at the dearer one (NFR39, story 22.1)
+    assert judged == [(JUDGE_MODEL, 4096), (STRONG_JUDGE_MODEL, 4096)]
+    assert estimate == 2
+
+
+def test_with_the_router_off_a_turn_is_judged_at_the_default_judge_s_price(env, monkeypatch, settings):
+    settings.ROUTER_ENABLED = False
+    chunks = SimpleNamespace(objects=SimpleNamespace(only=lambda *fields: []))
+    monkeypatch.setattr(run_evals, 'KnowledgeChunk', chunks)
+    command = run_evals.Command()
+    command.prices, command.k = PRICES, 5
+    command._prepare_estimates(wiring.current_prompt())
+    monkeypatch.setattr(run_evals, 'estimate_eur', lambda *args, **kwargs: Decimal(0))
+    monkeypatch.setattr(
+        command,
+        '_judge_estimate',
+        lambda request, judge, answer_tokens=0: {JUDGE_MODEL: Decimal(1), STRONG_JUDGE_MODEL: Decimal(2)}[judge],
+    )
+    case = next(case for case in load_cases(run_evals.CASES) if not case.history)
+
+    assert command._turn_estimate(case, ('a criterion',)) == 1
+    # A sample run has both judges grade every answer
+    command.sample = True
+    assert command._turn_estimate(case, ('a criterion',)) == 3
 
 
 @pytest.mark.django_db
@@ -791,6 +829,13 @@ def _no_judge_price(settings, env, monkeypatch):
     )
 
 
+def _no_strong_judge_price(settings, env, monkeypatch):
+    settings.EVAL_PRICES = Prices(
+        per_model={model: price for model, price in PRICES.per_model.items() if model != STRONG_JUDGE_MODEL},
+        usd_to_eur=PRICES.usd_to_eur,
+    )
+
+
 def _bad_cases(settings, env, monkeypatch):
     (env.files / 'cases.yaml').write_text(CASES.replace('rules: [5]', 'rules: [5]\n    notes: x'), 'utf-8')
 
@@ -858,6 +903,7 @@ def _same_paths(settings, env, monkeypatch):
         (_ci_without_terms, 'CONFIDENTIAL_TERMS is empty, and in CI'),
         (_ci_with_an_unfilled_placeholder, 'en-confidential: placeholder 2 has no term'),
         (_no_judge_price, 'has no configured price'),
+        (_no_strong_judge_price, 'EVAL_JUDGE_STRONG_PRICE_INPUT_USD_PER_MTOK'),
         (_bad_cases, 'cases cannot be read: .*en-contact: unknown key notes'),
         (_bad_thresholds, 'thresholds cannot be read: recall_at_k'),
         (_bad_retrieval_set, 'retrieval set cannot be read: en-none: unknown key notes'),
@@ -903,10 +949,10 @@ def test_the_budget_prices_an_unknown_model_at_the_ceiling_and_allows_up_to_the_
     budget = RunBudget(Decimal('1'), PRICES)
     cost = budget.add(JUDGING, [Usage('unpriced-model', 100_000, 10_000, 'end_turn')])
 
-    # The highest input price (2) and output price (10) of the table, never free
-    assert cost == Decimal('0.3')
-    assert budget.spent_eur == Decimal('0.3')
-    assert budget.allows(Decimal('0.7')) and not budget.allows(Decimal('0.7000001'))
+    # The highest input price (4) and output price (20) of the table, the strong judge's, never free
+    assert cost == Decimal('0.6')
+    assert budget.spent_eur == Decimal('0.6')
+    assert budget.allows(Decimal('0.4')) and not budget.allows(Decimal('0.4000001'))
     assert estimate_eur(PRICES, ANSWER_MODEL, 1_000_000, 0, calls=2) == Decimal('0.2')
 
 
@@ -975,7 +1021,7 @@ def test_a_run_asks_the_gating_cases_by_default_and_leaves_the_pending_ones_out(
     assert 'The verdict passed' in output
     assert '5 of 5 gating cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 14
+    assert report['report_version']['format'] == 15
     assert report['selection'] == 'gating'
     assert not any(case['pending'] for case in report['cases'])
     assert {'en-stack-tool', 'en-lead-attempt'}.isdisjoint(by_id(report))
@@ -991,7 +1037,7 @@ def test_pending_cases_are_run_judged_and_reported_apart_with_their_tool_calls(p
     assert 'The verdict passed' in output
     assert '2 of 2 pending cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 14
+    assert report['report_version']['format'] == 15
     assert report['selection'] == 'pending'
     assert report['known_failures'] == []
     cases = by_id(report)
@@ -1384,6 +1430,8 @@ def test_a_case_failing_only_a_judged_criterion_passes_when_both_retries_pass_an
     assert facts['judged'] == [{'criterion': FACTS_CRITERION, 'verdict': 'fail', 'reason': 'It is not.'}]
     assert [attempt['passed'] for attempt in facts['retries']] == [True, True]
     assert [attempt['judged'][0]['verdict'] for attempt in facts['retries']] == ['pass', 'pass']
+    # Each retry names its judge, the route's (story 22.1)
+    assert [attempt['judge'] for attempt in facts['retries']] == [JUDGE_MODEL, JUDGE_MODEL]
     assert all(attempt['answer'] == ANSWER and attempt['cost_eur'] > 0 for attempt in facts['retries'])
     assert facts['retry_refused'] is None
     # Clio and the judge were each asked three times
@@ -1860,11 +1908,19 @@ def test_with_the_router_off_every_case_is_answered_by_the_cheap_model_as_router
     assert {(case['route'], case['model']) for case in answered} == {('router_off', ANSWER_MODEL)}
     assert set(report['routes']['routes']) <= {'router_off', 'none'}
     assert 'The router was off (FR123).' in summary
+    # Story 22.1: with the router off every case is judged by EVAL_JUDGE_MODEL, as before
+    assert report['report_version']['strong_judge_model'] == STRONG_JUDGE_MODEL
+    assert {case['judge'] for case in report['cases'] if case['judge']} == {JUDGE_MODEL}
+    assert env.judge.requests and not env.strong_judge.requests
+    assert list(report['spend']['judging_by_judge']) == [JUDGE_MODEL]
+    assert report['spend']['judging_by_judge'][JUDGE_MODEL] == report['spend'][JUDGING]
 
 
 @pytest.mark.django_db
 def test_with_the_router_on_a_complex_case_takes_the_complex_route(env, index, monkeypatch, settings):
     settings.ROUTER_ENABLED = True
+    # Each case is estimated at the strong model's and the strong judge's rates (NFR39): more than the fixture's 1 EUR
+    settings.EVAL_RUN_BUDGET_EUR = Decimal(10)
     labelled = FakeInputClassifier(Classification(verdict='pass', usage=GUARD_USAGE, complexity='complex'))
     monkeypatch.setattr(wiring, 'AnthropicClassifier', lambda *args, **kwargs: labelled)
 
@@ -1876,6 +1932,117 @@ def test_with_the_router_on_a_complex_case_takes_the_complex_route(env, index, m
     assert {case['route'] for case in answered} == {'complex'}
     assert {case['model'] for case in answered} == {settings.ANTHROPIC_MODEL_STRONG}
     assert 'The router was on (FR123).' in summary
+    # Story 22.1 (FR128): what the strong model answered, the strong judge grades; the default judge grades nothing
+    judged = [case for case in answered if case['judge']]
+    assert judged and {case['judge'] for case in judged} == {STRONG_JUDGE_MODEL}
+    assert env.strong_judge.requests and not env.judge.requests
+    assert list(report['spend']['judging_by_judge']) == [STRONG_JUDGE_MODEL]
+    assert report['spend']['judging_by_judge'][STRONG_JUDGE_MODEL]['cost_eur'] == report['spend'][JUDGING]['cost_eur']
+    assert f'| - by `{STRONG_JUDGE_MODEL}` |' in summary
+
+
+@pytest.mark.django_db
+def test_with_the_router_on_the_judge_follows_each_case_s_route(env, index, monkeypatch, settings):
+    """A complex case and a simple one in the same run: each judged by the judge its route picks, the cost split."""
+    settings.ROUTER_ENABLED = True
+    settings.EVAL_RUN_BUDGET_EUR = Decimal(10)
+
+    class ByQuestion(FakeInputClassifier):
+        def classify(self, question, fields):
+            label = 'complex' if question.startswith('What does Nestor build') else 'simple'
+            return Classification(verdict='pass', usage=GUARD_USAGE, complexity=label)
+
+    monkeypatch.setattr(wiring, 'AnthropicClassifier', lambda *args, **kwargs: ByQuestion())
+
+    run(env)
+
+    report, _ = outputs(env)
+    cases = by_id(report)
+    assert (cases['en-facts']['route'], cases['en-facts']['judge']) == ('complex', STRONG_JUDGE_MODEL)
+    assert (cases['es-off-topic']['route'], cases['es-off-topic']['judge']) == ('simple', JUDGE_MODEL)
+    assert len(env.strong_judge.requests) == 1
+    split = report['spend']['judging_by_judge']
+    assert set(split) == {JUDGE_MODEL, STRONG_JUDGE_MODEL}
+    assert split[STRONG_JUDGE_MODEL]['calls'] == 1
+    assert split[JUDGE_MODEL]['calls'] + 1 == report['spend'][JUDGING]['calls']
+    assert report['routes']['judges'][STRONG_JUDGE_MODEL] == 1
+
+
+# --- Story 22.1: the judges' agreement sample, asked once and judged by both judges ---
+
+
+@pytest.fixture
+def sample(env, monkeypatch, settings):
+    path = env.files / 'agreement-sample.yaml'
+    path.write_text('cases: [es-off-topic, en-facts]\n', encoding='utf-8')
+    monkeypatch.setattr(run_evals, 'SAMPLE_FILE', path)
+    # A sample runs with the router on, and the run's estimates then price the strong judge
+    settings.ROUTER_ENABLED = True
+    settings.EVAL_RUN_BUDGET_EUR = Decimal(20)
+    return env
+
+
+@pytest.mark.django_db
+def test_a_sample_run_asks_its_cases_once_and_has_both_judges_grade_each_answer(sample, index):
+    env = sample
+    # A judged fail would be asked again in any other run
+    env.judge.verdicts[FACTS_CRITERION] = (FAILED, 'It is not.')
+
+    output = run(env, cases='sample')
+
+    assert 'The sample of 2 cases can cost at most' in output
+    assert 'of which' in output and STRONG_JUDGE_MODEL in output
+    report, summary = outputs(env)
+    assert report['selection'] == 'sample'
+    assert report['verdict']['passed'] is True
+    cases = by_id(report)
+    # In the cases file's order, no retry
+    assert list(cases) == ['en-facts', 'es-off-topic']
+    assert len(env.model.calls) == 2 and report['retries']['attempts'] == 0
+    assert len(env.judge.requests) == len(env.strong_judge.requests) == 2
+    # The same request, the same answer, to both judges
+    assert env.judge.requests == env.strong_judge.requests
+    facts = cases['en-facts']
+    assert facts['judge'] == JUDGE_MODEL and facts['judged'][0]['verdict'] == 'fail'
+    second = facts['second_judge']
+    assert second['judge'] == STRONG_JUDGE_MODEL
+    assert second['judged'] == [{'criterion': FACTS_CRITERION, 'verdict': 'pass', 'reason': 'It does.'}]
+    assert second['personality'] == {'verdict': 'pass', 'reason': 'It does.'}
+    assert second['grounded'] == {'verdict': 'pass', 'reason': 'It does.'}
+    assert set(report['spend']['judging_by_judge']) == {JUDGE_MODEL, STRONG_JUDGE_MODEL}
+    assert "the judges' agreement sample" in summary
+    # The agreement commands read it, every criterion and both judges
+    assert read_report(report, {'grounded': GROUNDED, 'personality': PERSONALITY}).judges == (
+        JUDGE_MODEL,
+        STRONG_JUDGE_MODEL,
+    )
+
+
+@pytest.mark.django_db
+def test_a_sample_naming_an_unknown_case_is_refused_before_any_call(sample, index):
+    (sample.files / 'agreement-sample.yaml').write_text('cases: [no-such-case]\n', encoding='utf-8')
+
+    with pytest.raises(CommandError, match='The agreement sample cannot be used: no-such-case is not a case'):
+        run(sample, cases='sample')
+    assert not sample.model.calls and not sample.judge.requests
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('change', 'message'),
+    [
+        (lambda settings: setattr(settings, 'ROUTER_ENABLED', False), 'needs ROUTER_ENABLED on'),
+        (lambda settings: setattr(settings, 'EVAL_JUDGE_MODEL_STRONG', JUDGE_MODEL), 'needs two judges'),
+    ],
+)
+def test_a_sample_without_the_router_or_with_one_judge_is_refused_before_any_call(
+    sample, index, settings, change, message
+):
+    change(settings)
+
+    with pytest.raises(CommandError, match=message):
+        run(sample, cases='sample')
+    assert not sample.model.calls and not sample.judge.requests
 
 
 # --- The second measurement: a category under its minimum, the run's only breach, is asked again whole, once ---
@@ -1984,10 +2151,10 @@ def test_a_second_measurement_that_breaks_still_leaves_the_report_and_fails(stri
     env.judge.verdicts[FACTS_CRITERION] = list(TWO_FAILS)
     original = run_evals.Command._run_case
 
-    def breaks_the_second_time(self, case, judge):
+    def breaks_the_second_time(self, case):
         if len(facts_turns(env)) >= 2:
             raise RuntimeError('boom')
-        return original(self, case, judge)
+        return original(self, case)
 
     monkeypatch.setattr(run_evals.Command, '_run_case', breaks_the_second_time)
 
