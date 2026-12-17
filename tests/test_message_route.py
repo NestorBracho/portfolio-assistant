@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from importlib import import_module
 
 import pytest
+from django.conf import settings
 from django.contrib.admin.sites import site
 
 from assistant.adapters.django_store import DjangoConversationStore
@@ -32,7 +33,7 @@ def _save(conversation_id, *, complexity=None, route=None, model=STRONG, reason=
         routed_model=None if route is None else model,
         usages=usages,
     )
-    DjangoConversationStore(object()).save(
+    DjangoConversationStore(settings.MODEL_PRICES).save(
         TurnRecord(turn=turn, reason=reason, answer='Hello.', latency_ms=5, error_kind=None)
     )
     return turn.message_id
@@ -62,7 +63,7 @@ def test_the_route_history_reads_every_message_of_the_conversation():
     _save(conversation.id, route=COMPLEX, model=None)
     _save(other.id, complexity=COMPLEX, route=COMPLEX)
 
-    store = DjangoConversationStore(object())
+    store = DjangoConversationStore(settings.MODEL_PRICES)
     assert store.route_history(conversation.id) == RouteHistory(complex_before=True, strong_turns=14)
     assert store.route_history(uuid.uuid4()) == RouteHistory()
 
@@ -72,7 +73,7 @@ def test_a_conversation_without_a_complex_label_has_no_complex_question_before()
     conversation = Conversation.objects.create()
     _save(conversation.id, complexity=SIMPLE, route=SIMPLE, model='claude-haiku-5-5')
     _save(conversation.id, route=ROUTER_OFF, model='claude-haiku-5-5')
-    assert DjangoConversationStore(object()).route_history(conversation.id) == RouteHistory(False, 0)
+    assert DjangoConversationStore(settings.MODEL_PRICES).route_history(conversation.id) == RouteHistory(False, 0)
 
 
 def test_the_route_migration_only_adds_a_nullable_column():
