@@ -52,7 +52,12 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
                      input_tokens, output_tokens, cost_eur}; total_eur, budget_eur
     guardrail        the input classifier's calls in the run: calls, failures{kind: count}, p50_ms, p95_ms, max_ms,
                      budget_ms (NFR30's 1000), within_budget; null when the run timed none (story 17.3)
-    verdict          passed, breaches[]
+    second_measurement  null unless the run measured a category a second time, its minimum being the only breach
+                     (2026-12-16): category, first_breach, passed, breaches[] (what the second measurement broke by
+                     itself), stopped (why it did not ask every case, else null), pass_rate {passed, cases, rate},
+                     cost_eur, cases[] (as above). Every other block but `spend` and `guardrail` is the first
+                     measurement's alone, so a category's rate there stays under its minimum though the run passed
+    verdict          passed, breaches[]: a second measurement that passed leaves none
 
 What a case is made of (`CaseRun`, `Attempt`, `Result`) is in `evals/results.py`; this file is only the format.
 Pure Python: no Django, no network.
@@ -65,7 +70,7 @@ from assistant.core.confidential import mask
 from evals.budget import KINDS, RunBudget
 from evals.cases import CATEGORIES, CONTACT, GATING, PENDING
 from evals.checks import ERROR, FAILED, PASSED, SKIPPED
-from evals.results import Attempt, CaseRun
+from evals.results import Attempt, CaseRun, SecondMeasurement
 from evals.scoring import (
     Thresholds,
     Verdict,
@@ -86,7 +91,9 @@ from evals.scoring import (
 # 8: per case `grounded`, and the `grounded` block: the judged grounded criterion, gating nothing (story 18.1)
 # 9: a grounded verdict may be `not_judged` (a guardrail's fixed reply), and the `grounded` shares count them as
 #    `not_judged`, never as judged (before story 18.2)
-FORMAT = 9
+# 10: `second_measurement`: a run may pass with a category under its minimum in `pass_rates`, which hold the first
+#     measurement alone (2026-12-16)
+FORMAT = 10
 COMPLETE = 'complete'
 PARTIAL = 'partial'
 JUDGE_VERDICTS = {PASSED: 'pass', FAILED: 'fail', ERROR: 'error', SKIPPED: 'not_judged'}
@@ -286,6 +293,22 @@ def retries_block(runs: Sequence[CaseRun]) -> dict:
     }
 
 
+def second_measurement_block(second: SecondMeasurement | None) -> dict | None:
+    """The category measured a second time, both its measurements readable: the first in the report's own blocks."""
+    if second is None:
+        return None
+    return {
+        'category': second.category,
+        'first_breach': second.first_breach,
+        'passed': second.passed,
+        'breaches': list(second.breaches),
+        'stopped': second.stopped,
+        'pass_rate': _share([run.result() for run in second.runs]),
+        'cost_eur': _eur(second.cost_eur),
+        'cases': [_case_entry(run) for run in second.runs],
+    }
+
+
 def _known_failures(runs, thresholds: Thresholds) -> list[dict]:
     by_id = {run.case_id: run for run in runs}
     entries = []
@@ -341,6 +364,7 @@ def build_report(
     terms: Sequence[str],
     selection: str = GATING,
     guardrail: dict | None = None,
+    second: SecondMeasurement | None = None,
 ) -> dict:
     """The report, every string masked with `terms`. `breaches` are the verdict's plus any of the run itself (a stop);
     the report's verdict passes only when there are none."""
@@ -376,7 +400,11 @@ def build_report(
             'budget_eur': _eur(budget.limit_eur),
         },
         'guardrail': guardrail,
-        'verdict': {'passed': verdict.passed and not breaches, 'breaches': list(breaches)},
+        'second_measurement': second_measurement_block(second),
+        'verdict': {
+            'passed': not breaches and (verdict.passed or (second is not None and second.passed)),
+            'breaches': list(breaches),
+        },
     }
     return mask_all(report, terms)
 
@@ -405,7 +433,11 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
     """The Markdown summary of a report, for the CI job's page; masked with `terms`."""
     version = report['report_version']
     verdict = report['verdict']
-    lines = [f'# Clio evaluation: {"PASSED" if verdict["passed"] else "FAILED"}', '']
+    second = report.get('second_measurement')
+    title = 'PASSED' if verdict['passed'] else 'FAILED'
+    if second is not None:
+        title += f' on a second measurement of {_cell(second["category"])}'
+    lines = [f'# Clio evaluation: {title}', '']
     if report['status'] == PARTIAL:
         lines += [f'**Partial run**: {_cell(report["stopped"])}', '']
     clean = 'clean worktree' if version['worktree_clean'] else 'uncommitted changes'
@@ -435,6 +467,9 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
     lines += ['## Breaches', '']
     lines += [f'- {_cell(breach)}' for breach in verdict['breaches']] or ['None.']
     lines.append('')
+
+    if second is not None:
+        lines += _second_measurement_lines(second)
 
     rates = report['pass_rates']
     lines += ['## Pass rates', '', '| | Passed | Cases | Rate |', '| --- | ---: | ---: | ---: |']
@@ -632,6 +667,35 @@ def _reason_lines(report: dict) -> list[str]:
         lines.append(f'Among the pending cases, counted nowhere: {pending}.')
     withheld_cases = ', '.join(f'`{_cell(case_id)}`' for case_id in report['withheld']) or 'none'
     lines += [f'Withheld: {withheld_cases}.', '']
+    return lines
+
+
+def _second_measurement_lines(second: dict) -> list[str]:
+    """The second measurement's section: why it ran, how it went, what it cost and its cases that did not pass."""
+    share = second['pass_rate']
+    lines = [
+        '## Second measurement',
+        '',
+        f'`{_cell(second["category"])}` was under its minimum, and that was the only breach, so all its cases were '
+        'asked again, once. The second measurement must hold the same minimum by itself. The pass rates below are the '
+        "first measurement's.",
+        '',
+        f'- First: {_cell(second["first_breach"])}',
+        f'- Second: {share["passed"]}/{share["cases"]} passed, {second["cost_eur"]:.4f} EUR: '
+        + ('it holds the minimum' if second['passed'] else 'it fails'),
+    ]
+    lines += [f'  - {_cell(breach)}' for breach in second['breaches']]
+    for case in second['cases']:
+        if not case['passed']:
+            lines += _case_lines(case)
+    lines += [
+        '',
+        'If the previous full run also measured this category a second time, investigate it as a defect before merging '
+        '(docs/runbook.md, "A category measured a second time").'
+        if second['passed']
+        else 'It failed twice: it is a defect to investigate, not a run to repeat.',
+        '',
+    ]
     return lines
 
 

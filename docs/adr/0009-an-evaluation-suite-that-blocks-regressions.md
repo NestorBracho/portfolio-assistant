@@ -161,3 +161,30 @@ seven to one in three, and the only remedy was a paid re-run. Nestor's call, the
 
 The consequence "a pull request can still fail on noise; re-running the job is the answer" no longer holds as the
 remedy: the noise is absorbed by the retry rule and the one-run bound, and a red run is meant to be read, not re-run.
+
+## Amendment 2026-12-16: a category under its minimum is measured a second time
+
+The retry rule and the bounds did not absorb all the noise. On 2026-12-16 a pull request that changed no answer failed
+on one case of `confidential-data`, whose floor is all ten: Clio gave no figure, and the judge rejected a remark in
+two answers. The case had passed in the 13 earlier runs at hand. The remedy then in force, one manual re-run, asked all
+135 cases again for 2.11 EUR. Nestor's call, the same day:
+
+- When a gating run's only breach is one category under its minimum or floor, the run asks that whole category again,
+  once, for 0.10 to 0.65 EUR. Asking only the cases that failed could but improve the result.
+- The second measurement must hold the same minimum by itself, and a blocking check or an error in it fails the run.
+- A category that fails twice is a defect. One that needs its second measurement in two consecutive full runs is
+  investigated as a defect too. A full run is repeated by hand only after a technical failure.
+
+**What it costs the gate.** A category gets two chances, as it did with the manual re-run. If every case of `contact`
+passed with the same probability, its minimum of 11 of 14 would hold, in one measurement and with a second: 96 % and
+99.8 % at 0.90 per case; 70 % and 91 % at 0.80; 36 % and 58 % at 0.70; 12 % and 23 % at 0.60. A large drop is still
+caught most of the time; a moderate one gets through more often than with a single measurement, which is why the
+summary says a run passed on its second look and why the two-consecutive-runs rule exists.
+
+**Alternatives.** Pooling the two measurements is stricter (79 % instead of 91 % at 0.80), but can never pass a
+category whose floor is every case. Having the run read the previous one, to apply the consecutive rule itself, needs
+an API permission and a report that expires, and "the previous run" is ambiguous when pull requests run in parallel;
+it is a step of the [runbook](../runbook.md#the-live-check-in-ci) instead, with a warning on the run's page.
+
+It does not make an ordinary run cheaper. Of the 12 full runs at hand, six failed; two of them would have had a second
+measurement, and the other four failed on a blocking check.

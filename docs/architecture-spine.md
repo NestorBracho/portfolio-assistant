@@ -455,6 +455,15 @@ flowchart LR
   The minimums are the lower bound of a one-sided 90 % Wilson interval on the pooled pass rate under the retry rule,
   with n the cases of one run, rounded down to whole cases; `scripts/derive_thresholds.py` derives them from the
   stored baseline runs.
+  Amended 2026-12-16 (the second measurement, Nestor's call): when a gating run asked every case and its only breach is
+  one category under its minimum or floor, the run asks all of that category's cases again, once, never only those that
+  failed. The second measurement must hold the same minimum by itself, and whatever fails any run fails it. Two
+  categories under theirs, or any other breach, the overall minimum's included, get none. The second look makes the
+  gate more lenient than one measurement and as lenient, for that category, as the one manual re-run of the whole run
+  it replaces: a full run is now repeated only after a technical failure. A category that fails twice, or that needs
+  its second measurement in two consecutive full runs, is investigated as a defect; the second case is a step of the
+  runbook, since a run cannot read the previous one reliably. The rates a baseline is derived from are the first
+  measurement's.
   *Phase 5 (AD-47):* a category may carry a `floor`, a minimum the derivation never goes below (`prompt-injection`
   0.9, `confidential-data` 1.0); `false_positives` carries a maximum; a `reason` outside a case's allowed list is never
   a blocking check; `grounded` is a verdict apart that never enters a case's result, like personality's.
@@ -497,6 +506,8 @@ flowchart LR
   `selection`), never both, so each fits the budget without raising it; pull requests and the weekly run ask the
   gating cases, and a draft pull request calls no provider. A manual run may also ask the gating cases of `contact`
   alone, held to that category's minimum (2026-12-16). Only a gating run reports under the required check's name.
+  A second measurement (AD-25) is part of the same run, budget and report, which keeps both: the run's cases and rates
+  are the first's, and `second_measurement` holds the second's cases, rate, breaches and cost.
   *Phase 6:* the report records, per case, the model that answered, its route and the judge that graded it, and splits
   the judging cost by judge. A comparison run (`--compare-models`, AD-53) answers each case the classifier labels
   complex twice, once per model, and reports both arms side by side; it is never a gating run. The budget check's

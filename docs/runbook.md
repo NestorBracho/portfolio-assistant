@@ -330,6 +330,9 @@ only reads the index.
    It writes `eval-output/report.json` and `eval-output/summary.md` (git ignores the folder); `--report` and
    `--summary` choose other paths. Exit 0 means the verdict passed; exit 1 means it failed, or the run refused to start.
 
+   A category under its minimum, when that is the gating run's only breach, is asked again whole in the same run
+   ([A category measured a second time](#the-live-check-in-ci), below).
+
    `--cases` picks which cases it asks, and a run never asks both kinds, since together they do not fit the run
    budget below: `gating` (the default) asks every case that is not `pending`, the ones the thresholds count;
    `pending` asks the pending cases alone (FR58), and its verdict fails only on what fails any run (a blocking check,
@@ -417,9 +420,31 @@ When the check fails:
 - A red run is meant to be read, not re-run: since the objective gate (2026-12-10) the judge's noise is absorbed by
   the retry rule and the one-run minimums, and a blocking check fails only on something Clio did. A breach of a
   blocking check is a regression to fix; a breached minimum is one too, or a case to revisit, in its own pull
-  request. If a run still looks like noise, it may be re-run by hand once (Re-run jobs), both attempts kept, never
-  until it is green; a threshold changes only in a reviewed pull request of its own (FR33), never to let one
-  through.
+  request. A category under its minimum, when that is the only breach, has already been measured a second time inside
+  the run (below), so a full run is never re-run to see whether it passes. It may be re-run by hand (Re-run jobs), the
+  earlier attempt kept, only after a technical failure: a check in error, a run that stopped, a provider down. A
+  threshold changes only in a reviewed pull request of its own (FR33), never to let one through.
+- **A category measured a second time** (2026-12-16). When a gating run asked every case and its only breach is one
+  category under its minimum or floor, the run asks that whole category again, once, and the second measurement must
+  hold the same minimum by itself; a blocking check or an error in it fails the run. It costs from about 0.10 EUR
+  (`off-topic`) to 0.65 EUR (`facts`), within the same `EVAL_RUN_BUDGET_EUR`; if what the category cost the first time
+  no longer fits, it is not started and the run fails. The summary's title and its **Second measurement** section say
+  it happened, a warning on the run's page names the category, and the report keeps both measurements (the first in
+  its own blocks, the second in `second_measurement`).
+  - Failed twice: it is a defect. Fix it in a pull request; don't repeat the run.
+  - Passed the second time: before merging, look at the previous full run. If the same category needed its second
+    measurement there too, investigate it as a defect. Nothing checks this for you. The previous full run is the
+    latest earlier one, on any branch, whose report has `selection` `gating`: drafts and pull requests that pay for
+    nothing leave no report, and `pending` and `contact` runs don't count. Open it in Actions, Evaluations, and look
+    for the warning; or list the newest reports and read the one before yours:
+
+    ```sh
+    gh api 'repos/{owner}/{repo}/actions/artifacts?per_page=20' \
+      --jq '.artifacts[] | select(.name | startswith("eval-report-")) | "\(.created_at) \(.name)"'
+    gh run download <run id> -n eval-report-<run id>-<attempt> -D previous
+    jq '{selection, category: .second_measurement.category}' previous/report.json
+    ```
+
 - An invalid `CONFIDENTIAL_TERMS` (a term with fewer than 3 letters or digits) fails the step "Mask the confidential
   terms" on every pull request, documentation-only ones included, naming only the term's position: fix the secret at
   once.
