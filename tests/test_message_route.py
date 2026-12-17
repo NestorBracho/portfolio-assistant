@@ -11,7 +11,7 @@ from django.contrib.admin.sites import site
 
 from assistant.adapters.django_store import DjangoConversationStore
 from assistant.core.ports import RouteHistory, TurnRecord, Usage
-from assistant.core.turn import COMPLEX, ROUTER_OFF, SIMPLE, STRONG_LIMIT, Reason, Turn
+from assistant.core.turn import CAPPED, COMPLEX, ROUTER_OFF, SIMPLE, STRONG_LIMIT, Reason, Turn
 from assistant.persistence.models import Conversation, Message
 
 START = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
@@ -40,7 +40,7 @@ def _save(conversation_id, *, complexity=None, route=None, model=STRONG, reason=
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize('route', [None, SIMPLE, COMPLEX, ROUTER_OFF, STRONG_LIMIT])
+@pytest.mark.parametrize('route', [None, SIMPLE, COMPLEX, ROUTER_OFF, STRONG_LIMIT, CAPPED])
 def test_a_message_stores_its_route_beside_the_label(route):
     conversation = Conversation.objects.create()
     message_id = _save(conversation.id, complexity=SIMPLE, route=route)

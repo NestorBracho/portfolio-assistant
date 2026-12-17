@@ -4,6 +4,7 @@ AD-22, AD-45)."""
 import json
 import logging
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -12,7 +13,7 @@ import pytest
 
 from assistant.adapters.anthropic_classifier import AnthropicClassifier
 from assistant.core.catalog import CatalogEntry, EntryKind
-from assistant.core.messages import GUARDRAIL_MESSAGES, message_for
+from assistant.core.messages import BUDGET_MESSAGES, GUARDRAIL_MESSAGES, message_for
 from assistant.core.ports import Classification, Usage
 from assistant.core.pricing import ModelPrice, Prices, cost_eur, priced_eur
 from assistant.core.runner import Runner
@@ -206,8 +207,19 @@ def test_past_the_cap_no_call_is_made():
 
     assert isinstance(outcome, Reply)
     assert outcome.reason is Reason.BUDGET_REACHED
-    assert outcome.answer == message_for(Reason.BUDGET_REACHED, 'en')
+    assert outcome.answer == message_for(Reason.BUDGET_REACHED, 'en', outcome.turn.message_id.int)
     assert classifier.calls == []
+
+
+@pytest.mark.parametrize('number', [0, 1, 2, 3])
+@pytest.mark.parametrize('language', ['es', 'en'])
+def test_past_the_cap_the_reply_is_the_budget_variant_for_the_message_id_in_the_page_language(number, language):
+    # Story 21.2 (FR130, AD-54): as `budget` and `generate` end it
+    stage, _ = guard(cap=Decimal('5'))
+    turn = replace(make_turn(month_spend_eur=Decimal('5')), message_id=uuid.UUID(int=number), page_language=language)
+    outcome = stage(turn)
+    variants = BUDGET_MESSAGES[Reason.BUDGET_REACHED, language]
+    assert outcome.answer == variants[number % len(variants)]
 
 
 def test_just_under_the_cap_the_call_is_made():

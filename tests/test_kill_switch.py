@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from assistant.core.messages import FALLBACK_LANGUAGE, STATIC_MESSAGES, message_for
+from assistant.core.messages import BUDGET_MESSAGES, FALLBACK_LANGUAGE, STATIC_MESSAGES, message_for
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.turn import Continue, Reason, Reply, Turn
 
@@ -30,7 +30,12 @@ def _turn(page_language='en'):
 
 
 def test_the_catalog_holds_exactly_the_static_reasons_in_both_languages():
-    assert set(STATIC_MESSAGES) == {(reason, language) for reason in STATIC_REASONS for language in LANGUAGES}
+    # From phase 6 `budget_reached` has variants, in their own mapping (FR130, AD-54)
+    single = {
+        (reason, language) for reason in STATIC_REASONS if reason != Reason.BUDGET_REACHED for language in LANGUAGES
+    }
+    assert set(STATIC_MESSAGES) == single
+    assert set(BUDGET_MESSAGES) == {(Reason.BUDGET_REACHED, language) for language in LANGUAGES}
 
 
 @pytest.mark.parametrize('language', LANGUAGES)

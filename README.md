@@ -280,7 +280,7 @@ An answer is a `200`:
 
 - `reason` says why the turn ended: `answered` (the model wrote the answer), `disabled` (Clio is paused) or
   `budget_reached` (the monthly spending cap is reached). The last two answer a fixed text that points to the contact
-  form.
+  form; `budget_reached` has a few variants in Clio's voice, the same one for a given message.
 - `sources` lists the sections of the knowledge base the answer rests on, in the order Clio cited them: each one's
   `id`, its `title` (the section's heading path, or a blog post's title) and, as `url`, the page it comes from: a
   path relative to the site for a section of the knowledge base (such as `/en/cv/`), the post's full link for a blog

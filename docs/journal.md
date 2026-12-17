@@ -1123,6 +1123,18 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   fixed cached part: asking to be remembered, or accepting the offer, passes; keeping an order for Clio to follow later
   is still an injection. `guard-v8`.
   Source: assistant/prompts/guardrail.md; runs 50031798010, 50042747045, 50047329531.
+- **The cap's first step lives in the router, not in `budget`.** Two steps near the cap could have been two stages;
+  instead `budget` keeps the one job it had, ending the turn at the cap, and writes the month's spend to the turn, and
+  the router reads it there. From `BUDGET_DEGRADE_SHARE` of the cap (80 % by default) every turn goes to the cheap
+  model as `capped`, checked before the router's own switch, so the step shows in the admin even with the router off,
+  where it changes nothing else. The router reads the month's spend only: the turn's own classifier call is
+  `generate`'s to count, before each call, as it already did. The last step, the reply at the cap, got Clio's voice:
+  three variants per language, picked from the message id like the guardrails', each ending at the contact form,
+  because a visitor who reaches the cap is still a lead. Changing one line of `input_guardrail` to pick the variant
+  moved the guardrail's hash, so a text change outside the guardrail still took a guard version. Proving it needs
+  production, with the cap lowered for a few minutes at a quiet hour: there is no staging.
+  Source: assistant/core/stages/router.py, `_capped`; assistant/core/messages.py, `BUDGET_MESSAGES`; docs/runbook.md,
+  "Testing the cap's two steps"; story 21.2.
 
 ## Open questions for the post
 

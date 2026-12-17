@@ -131,8 +131,9 @@ class Message(models.Model):
     # (AD-14)
     cache_keys = models.JSONField(null=True, blank=True)
     # Phase 6 (FR125, FR134, AD-8, AD-53): why the router chose the model (`simple`, `complex`, `router_off`,
-    # `strong_limit`); the model that answered is `model_id`. Null on a turn that ended before the router and on a
-    # message that predates it. Nullable, so an image that predates the column keeps inserting (AD-14)
+    # `strong_limit`, from story 21.2 `capped`); the model that answered is `model_id`. Null on a turn that ended before
+    # the router and on a message that predates it. Nullable, so an image that predates the column keeps inserting
+    # (AD-14)
     route = models.CharField(max_length=16, null=True, blank=True)
     # A bad or invented answer, flagged by Nestor in the admin with a short note (story 4.2). Kept when the purge
     # empties the texts (AD-9). Database defaults too, so an image that predates the columns keeps inserting (AD-14)

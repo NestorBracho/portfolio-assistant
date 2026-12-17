@@ -45,3 +45,8 @@
   summary: The production Redis has no `maxmemory` or eviction policy, now that the caches share the throttle's server.
   evidence: deploy/docker-compose.yml runs `redis:8.12` with defaults; at about three conversations a day the caches
   hold a few kB, so this matters only if traffic grows (an `allkeys-*` policy could evict rate-limit counters).
+- source_spec: `_bmad-output/implementation-artifacts/spec-21-2-clio-degrades-in-two-steps-near-the-cap.md`
+  summary: The offline test that a turn whose own classifier call carries it past the cap may still be served from the
+  answer cache (FR130, AD-54) belongs to whichever of 20.2 and 21.2 lands second.
+  evidence: the `cache` stage (story 20.2) is not on main yet; `budget` already ends the turn at the cap before the
+  `router` and any cache read, and the router reads only the month's spend, so the hit needs only the test.
