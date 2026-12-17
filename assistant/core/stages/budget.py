@@ -2,11 +2,13 @@
 (FR11, ADR 2, AD-4, AD-7).
 
 The month is the UTC calendar month of `turn.started_at`, the runner's clock, and its spend is read from the messages
-through `ConversationStore`: there is no other record of spend. The cap comes from `ANTHROPIC_MONTHLY_BUDGET_EUR`,
-read once by `config/settings` when the process starts and passed in by the wiring (AD-11). At or above the cap the
-turn ends with a static reply the runner records like any other: knowledge is not looked up and the model is never
-called. The cap is soft: concurrent turns, and the one turn that starts just under it, can overshoot it by a few
-turns' cost; the Anthropic Console limit (story 2.6) is the backstop.
+through `ConversationStore`: there is no other record of spend. The cap comes from `ANTHROPIC_MONTHLY_BUDGET_EUR`, read
+once by `config/settings` when the process starts and passed in by the wiring (AD-11). At or above the cap the turn ends
+with a static reply the runner records like any other: knowledge is not looked up, no cache is read and the model is
+never called. From phase 6 the reply is one of the catalog's `budget_reached` variants, picked from the message id
+(AD-4, AD-54), and `router` reads the spend written here for the cap's first step (FR129). The cap is soft: concurrent
+turns, and the one turn that starts just under it, can overshoot it by a few turns' cost; the Anthropic Console limit
+(story 2.6) is the backstop.
 """
 
 from dataclasses import replace
@@ -39,5 +41,7 @@ class Budget:
         spend = self._store.spend_eur(*month_bounds(turn.started_at))
         turn = replace(turn, month_spend_eur=spend)
         if spend >= self._cap_eur:
-            return Reply(turn, message_for(Reason.BUDGET_REACHED, turn.page_language), Reason.BUDGET_REACHED)
+            return Reply(
+                turn, message_for(Reason.BUDGET_REACHED, turn.page_language, turn.message_id.int), Reason.BUDGET_REACHED
+            )
         return Continue(turn)

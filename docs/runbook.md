@@ -92,6 +92,66 @@ its history; with the router off, its next turns are `router_off`. Switching it 
 labelled `complex` while it was off goes to the strong model from its next turn: the label is the classifier's,
 whatever the route.
 
+## Testing the cap's two steps
+
+The spending cap degrades in two steps (FR129, FR130, AD-54). From `BUDGET_DEGRADE_SHARE` of
+`ANTHROPIC_MONTHLY_BUDGET_EUR` (0.8, so 8 EUR of 10) every turn is answered by `ANTHROPIC_MODEL_CHEAP` and recorded
+with route `capped`, whatever `ROUTER_ENABLED` says; the turn is otherwise normal. At the cap itself the `budget` stage
+ends the turn with reason `budget_reached` and one of the catalog's texts in Clio's voice, each with the contact form's
+path, before any model call or cache read. There is no staging, so story 21.2 proves both steps on the instance by
+lowering the cap for a few minutes (FR131). While it is lowered, real visitors are capped too: do it at a quiet hour,
+steps 1 to 6 in one sitting.
+
+```sh
+COMPOSE="docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml"
+```
+
+1. Read the month's spend so far (the UTC calendar month, from the messages):
+
+   ```sh
+   $COMPOSE exec api python manage.py shell -c "from django.conf import settings; \
+     from django.utils import timezone; from assistant.core.stages.budget import month_bounds; \
+     from assistant.adapters.django_store import DjangoConversationStore; \
+     print(DjangoConversationStore(settings.MODEL_PRICES).spend_eur(*month_bounds(timezone.now())))"
+   ```
+
+   Call it `S`. Every turn's `route` log line also carries it, as `month_spend_eur`. If `S` is 0, ask Clio one
+   question first so it is not. Note the current `ANTHROPIC_MONTHLY_BUDGET_EUR` (call it `C`) and
+   `BUDGET_DEGRADE_SHARE` (call it `F`, 0.8 when unset). If `S` is already at or past `F × C`, production is in the
+   first step today: step 4 will show `capped` too, which is then correct.
+
+2. The first step. On the host, edit `.env` and set the cap above `S` and at most `S / F`, so the spend is past the
+   share and below the cap. Leave room above `S` for the test question and any visitor meanwhile: take the midpoint,
+   `(S + S / F) / 2`. For `S = 2.40` and `F = 0.8`, that is 2.70:
+
+   ```text
+   ANTHROPIC_MONTHLY_BUDGET_EUR=2.70
+   ```
+
+   Recreate the `api` container, with the command of "Switching Clio off", step 2, then
+   ask a question through the widget or the public API. It is answered as usual. In the admin (Messages, filtered by
+   route) the message's route is `capped` and its model the cheap one; the api's `route` log line says
+   `"route": "capped"`. With the router off, `capped` in place of `router_off` is the whole visible difference: its
+   effect on the model is proven again if the router is turned on (AD-53).
+
+3. The second step. Set the cap below `S`, for instance `ANTHROPIC_MONTHLY_BUDGET_EUR=0.01` (0 also works, and blocks
+   every turn), recreate the container and ask again. The body says `"reason":"budget_reached"`, the answer is one of
+   the `budget_reached` texts, ending with `/es/contact/` or `/en/contact/` in the page's language, and nothing was
+   spent: the message has no model and no cost. The probe of
+   [production-protections.md](production-protections.md), `--expect budget_reached`, checks the same from outside and
+   accepts any of the variants.
+
+4. Restore `C`, recreate the container, and ask again: a normal answer, with the route of the router's switch
+   (`router_off` while it is off), not `capped`, unless step 1 found `S` already past `F × C`.
+
+5. Check that the instance's `.env` holds the original value, and only it changed.
+
+6. Record the times, the values used and the routes seen in `docs/journal.md`, and later in
+   `docs/results-phase-6.md`.
+
+If step 3 shows a model answer, or step 4 shows `budget_reached`, or `capped` when `S` was below `F × C`, restore the value and recreate the
+container first, then investigate. The Anthropic Console's limit stays the backstop throughout.
+
 ## Rotating `DJANGO_SECRET_KEY`
 
 Rotate the key when it may have leaked, or as routine. It signs more than sessions: the rate limits and the lead limits

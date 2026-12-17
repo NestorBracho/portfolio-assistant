@@ -32,7 +32,7 @@ if sys.version_info < (3, 11):  # noqa: UP036 - the laptop's Python may be older
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from assistant.core.messages import message_for  # noqa: E402
+from assistant.core.messages import texts_for  # noqa: E402
 from assistant.core.turn import Reason  # noqa: E402
 
 CHAT_PATH = '/api/chat/'
@@ -136,7 +136,8 @@ def _static_reply_problems(data, reason, language):
     problems = []
     if data.get('reason') != str(reason):
         problems.append(f'reason={_printable_reason(data.get("reason"))}, expected {reason}')
-    if data.get('answer') != message_for(reason, language):
+    # From phase 6 `budget_reached` has variants, picked from a message id the probe does not choose (AD-4)
+    if data.get('answer') not in texts_for(reason, language):
         problems.append('answer is not the catalog text')
     return problems
 
@@ -170,7 +171,7 @@ def probe(client, expect, language, out=print):
     if expect in STATIC_REASONS:
         problems += _static_reply_problems(data, expect, language)
         answer_field = (
-            f'answer_matches_catalog={data is not None and data.get("answer") == message_for(expect, language)}'
+            f'answer_matches_catalog={data is not None and data.get("answer") in texts_for(expect, language)}'
         )
     else:
         answer = data.get('answer') if data else None

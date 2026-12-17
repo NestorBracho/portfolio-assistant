@@ -19,9 +19,6 @@
   summary: The evaluation's case store returns an empty route history, so no eval case shows a follow-up staying on the strong model after a complex question, as production does; epic 22's comparison routes follow-ups differently from production until a case's history carries its labels.
   evidence: `evals/store.CaseStore.route_history` returns `RouteHistory()`; a scripted history has no `guard_complexity`. Settled by a multi-turn case whose earlier question is labelled complex, checked for route `complex` on its last turn.
 - source_spec: `_bmad-output/implementation-artifacts/spec-20-2-a-context-free-first-question-is-answered-from-the-cache.md`
-  summary: Story 21.2's criterion "a turn whose own classifier call carries it past the cap may still be served from the cache" has no test yet; whichever of 20.2 and 21.2 lands second writes it.
-  evidence: The `cache` stage runs after `router` and `budget` stays before it, so the pipeline allows it; 21.2 (the `capped` route, `budget` ending the turn before any cache read) was built in parallel. The test: a first turn under the cap, its classifier call pushing the month past it, served from a stored entry with no model call.
-- source_spec: `_bmad-output/implementation-artifacts/spec-20-2-a-context-free-first-question-is-answered-from-the-cache.md`
   summary: An answer cache hit records no added latency of its own, so NFR35's figures (a hit faster than the p95 of answered turns, a miss's added p95 under 50 ms) come from production's request latency by cache outcome (`baseline_report`, story 23.1).
   evidence: The live tier never hits by design (FR123); the stage adds one Redis read and, on a stored entry, one index query. The deploy's step checks one exact hit in the admin and records its latency.
 - source_spec: `_bmad-output/implementation-artifacts/spec-20-2-a-context-free-first-question-is-answered-from-the-cache.md`

@@ -13,6 +13,7 @@ import logging
 import uuid
 from dataclasses import replace
 from datetime import timedelta
+from decimal import Decimal
 
 import pytest
 
@@ -29,20 +30,26 @@ from assistant.core.ports import (
     Section,
     ToolUse,
 )
+from assistant.core.pricing import ModelPrice, Prices, cost_eur
 from assistant.core.runner import Runner
+from assistant.core.stages.budget import Budget
 from assistant.core.stages.cache import Cache
 from assistant.core.stages.generate import Generate, SystemPrompt
+from assistant.core.stages.input_guardrail import InputGuardrail
 from assistant.core.stages.knowledge import LookUpKnowledge
 from assistant.core.stages.output_guardrail import OutputGuardrail
+from assistant.core.stages.router import Router
 from assistant.core.tools import ToolContext, forget_conversation
 from assistant.core.turn import ROUTE_SIMPLE, Reason, ToolCallRecord, Turn
 from assistant.persistence.cache_store import ANSWER_PREFIX, EMBEDDING_PREFIX, CacheFailed, CacheStore, cache_key
 from config import wiring
 from tests.fakes import (
     DEFAULT_USAGE,
+    GUARD_USAGE,
     FakeAnswerCache,
     FakeClock,
     FakeConversationStore,
+    FakeInputClassifier,
     FakeKnowledgeLookup,
     FakeKnowledgeSource,
     FakeLanguageModel,
@@ -662,6 +669,70 @@ def test_a_static_reply_before_the_cache_records_neither():
 
     turn_ = store.saved[-1].turn
     assert (turn_.cache_lookup, turn_.cache_write, turn_.cache_key) == (None, None, None)
+
+
+# Near the cap (FR130, AD-54; story 21.2's criterion, written here as 20.2 landed second)
+
+CAP = Decimal('10')
+CAP_PRICES = Prices(
+    per_model={
+        'fake-guard': ModelPrice(Decimal('1'), Decimal('5')),
+        'fake-model': ModelPrice(Decimal('1'), Decimal('5')),
+    },
+    usd_to_eur=Decimal('1'),
+)
+
+
+def capped_runner(store, cache, model, classifier):
+    """The composition's order from `budget` on, with the cap and the prices: `budget`, the classifier, the router (off,
+    so every route is the cheap model), `cache`, `knowledge`, `generate` and `output_guardrail`."""
+    clock = FakeClock()
+    stages = (
+        Budget(store, CAP),
+        InputGuardrail({'log'}, classifier, prices=CAP_PRICES, cap_eur=CAP),
+        Router(False, 'cheap-m', 'strong-m', cap_eur=CAP),
+        Cache(cache, FakeKnowledgeLookup(chunks=CHUNKS), prompt=(PROMPT.version, PROMPT.hash), guard=GUARD),
+        LookUpKnowledge(FakeKnowledgeSource(knowledge())),
+        Generate(model, clock, PROMPT, prices=CAP_PRICES, cap_eur=CAP),
+        OutputGuardrail(()),
+    )
+    return Runner(store, clock, stages, wiring.build_catalog(), guard=GUARD, answer_cache=cache)
+
+
+def test_a_turn_the_classifier_carries_past_the_cap_is_still_served_from_the_cache():
+    cache = FakeAnswerCache()
+    model = FakeLanguageModel(MODEL_TEXT)
+    # Early in the month the answer is stored, routed `router_off` to the cheap model
+    early = FakeConversationStore()
+    capped_runner(early, cache, model, FakeInputClassifier()).run(QUESTION, 'es', page_path='/es/', page_title='Inicio')
+    assert (early.saved[-1].turn.route, early.saved[-1].turn.cache_write) == ('router_off', answer_cache.STORED)
+    model.calls.clear()
+
+    # Late in the month the spend is under the cap, and the classifier's own call carries the turn past it
+    guard_cost = cost_eur(GUARD_USAGE, CAP_PRICES)
+    spend = CAP - guard_cost / 2
+    late = FakeConversationStore()
+    late.add_spend(FakeClock().now(), spend)
+    classifier = FakeInputClassifier()
+
+    result = capped_runner(late, cache, model, classifier).run(QUESTION, 'es', page_path='/es/', page_title='Inicio')
+
+    turn_ = late.saved[-1].turn
+    assert turn_.month_spend_eur == spend and spend + guard_cost >= CAP
+    assert len(classifier.calls) == 1 and turn_.guard_usages == (GUARD_USAGE,)
+    # The first step's route, the same cheap model, so the same key: the stored answer, with no model call
+    assert (turn_.route, turn_.routed_model, turn_.cache_lookup) == ('capped', 'cheap-m', answer_cache.HIT)
+    assert (result.reason, result.answer) == (Reason.ANSWERED, ANSWER)
+    assert model.calls == [] and turn_.usages == ()
+
+    # Without the entry the same turn ends at the cap: `generate` counts the classifier's call before its own
+    missed = FakeConversationStore()
+    missed.add_spend(FakeClock().now(), spend)
+    result = capped_runner(missed, FakeAnswerCache(), model, FakeInputClassifier()).run(
+        QUESTION, 'es', page_path='/es/', page_title='Inicio'
+    )
+    assert result.reason is Reason.BUDGET_REACHED and model.calls == []
+    assert missed.saved[-1].turn.cache_lookup == answer_cache.MISS
 
 
 # The forget deletes the entries (FR119, AD-40, AD-51)

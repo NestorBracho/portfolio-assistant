@@ -34,6 +34,7 @@ def _load_settings(monkeypatch, **variables):
         'MODEL_MAX_TOKENS',
         'ROUTER_ENABLED',
         'ROUTER_MAX_STRONG_TURNS',
+        'BUDGET_DEGRADE_SHARE',
     ):
         monkeypatch.delenv(name, raising=False)
     for name, value in variables.items():

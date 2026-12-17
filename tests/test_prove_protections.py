@@ -27,7 +27,7 @@ from django.test import Client
 
 from assistant.adapters.django_store import DjangoConversationStore
 from assistant.api.throttling import ChatRateThrottle
-from assistant.core.messages import message_for
+from assistant.core.messages import BUDGET_MESSAGES, message_for
 from assistant.core.runner import Runner
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.turn import Reason
@@ -207,6 +207,22 @@ def test_probe_passes_on_the_static_reply_it_expects(capsys, expect, language):
     assert headers['Origin'] == ORIGIN
     assert payload['page_language'] == language
     assert 'conversation_id' not in payload
+
+
+@pytest.mark.parametrize('language', ['es', 'en'])
+def test_probe_passes_on_any_budget_variant_and_fails_on_another_text(capsys, language):
+    # Story 21.2 (AD-4): the variant comes from a message id the probe does not choose
+    for variant in BUDGET_MESSAGES[Reason.BUDGET_REACHED, language]:
+        code, lines = probe(
+            capsys, Transport([response(200, 'budget_reached', language, answer=variant)]), 'budget_reached', language
+        )
+        assert (code, lines[-1]) == (0, 'PASS')
+    other = message_for(Reason.DISABLED, language)
+    code, lines = probe(
+        capsys, Transport([response(200, 'budget_reached', language, answer=other)]), 'budget_reached', language
+    )
+    assert code == 1
+    assert 'answer_matches_catalog=False' in lines[0]
 
 
 def test_probe_answered_prints_the_answers_length_only(capsys):

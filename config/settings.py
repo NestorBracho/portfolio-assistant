@@ -529,6 +529,24 @@ ROUTER_MAX_STRONG_TURNS = _positive_int('ROUTER_MAX_STRONG_TURNS', '6')
 ANTHROPIC_MONTHLY_BUDGET_EUR = _decimal('ANTHROPIC_MONTHLY_BUDGET_EUR', '10', positive=False)
 
 
+def _share(name, default):
+    """A share of the cap: a decimal strictly between 0 and 1, so neither step can disable the other (AD-54)."""
+    raw = env.str(name, default=default)
+    try:
+        value = Decimal(raw.strip())
+    except InvalidOperation:
+        value = None
+    if value is None or not value.is_finite() or not 0 < value < 1:
+        raise ImproperlyConfigured(f'{name} must be a decimal strictly between 0 and 1, such as {default}, not {raw!r}')
+    return value
+
+
+# The cap's first step (FR129, AD-54): from this share of ANTHROPIC_MONTHLY_BUDGET_EUR the router sends every turn to
+# the cheap model as `capped`, whatever ROUTER_ENABLED says; at the cap itself `budget` ends the turn. Read at startup;
+# docs/runbook.md, "Testing the cap's two steps", proves both in production
+BUDGET_DEGRADE_SHARE = _share('BUDGET_DEGRADE_SHARE', '0.8')
+
+
 def _confidential_terms():
     """The client names Clio must never say (FR28, AD-24): `;`-separated, since company names hold commas.
 

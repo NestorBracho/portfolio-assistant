@@ -506,6 +506,8 @@ def test_the_model_and_the_router_are_built_with_the_settings_per_model_and_rout
     settings.MODEL_MAX_TOKENS = {'cheap-m': 900}
     settings.ANTHROPIC_MODEL_CHEAP, settings.ANTHROPIC_MODEL_STRONG = 'cheap-m', 'strong-m'
     settings.ROUTER_ENABLED, settings.ROUTER_MAX_STRONG_TURNS = True, 3
+    # Story 21.2 (AD-54): the cap's first step, from the cap and its share
+    settings.ANTHROPIC_MONTHLY_BUDGET_EUR, settings.BUDGET_DEGRADE_SHARE = Decimal('20'), Decimal('0.5')
     stages = wiring.build_runner()._stages
     model = stages[-2]._model
     assert (model._thinking, model._max_tokens_by_model) == (settings.MODEL_THINKING, settings.MODEL_MAX_TOKENS)
@@ -516,6 +518,7 @@ def test_the_model_and_the_router_are_built_with_the_settings_per_model_and_rout
         'strong-m',
         3,
     )
+    assert router._degrade_from == Decimal('10')
 
 
 def test_the_prompt_hash_covers_the_tools_as_sent():

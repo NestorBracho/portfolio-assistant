@@ -11,9 +11,10 @@ classifier is called only when the turn carries a page field (a trigger carries 
 alone, and its verdict is ignored. Page events are catalog ids and are never read.
 
 Before the call the month's spend plus the turn's own is checked against the cap, and past it the turn ends with
-`budget_reached` (AD-7). The call's `Usage` joins `guard_usages`, which the store sums into `cost_eur` and `generate`
-into its cap checks (AD-15). The classifier fails open (NFR32): a timeout, an error, a `max_tokens` cut or output that
-fails the schema (the adapter's `failure`), or any exception it raises, lets the turn pass with `guard_fell_open` set.
+`budget_reached` and the catalog's variant for the message id, in the page language, as `budget` ends it (AD-7, AD-54).
+The call's `Usage` joins `guard_usages`, which the store sums into `cost_eur` and `generate` into its cap checks
+(AD-15). The classifier fails open (NFR32): a timeout, an error, a `max_tokens` cut or output that fails the schema (the
+adapter's `failure`), or any exception it raises, lets the turn pass with `guard_fell_open` set.
 A `refusal` arrives from the adapter as `injection`. A caller that composes no classifier gets the patterns alone.
 
 The stage is the only writer of `guard_verdict`, `guard_check` (`pattern:<name>`, or `classifier` when the classifier
@@ -128,7 +129,9 @@ class InputGuardrail:
             # Past the cap no call is made, as `budget` and `generate` refuse theirs (AD-7)
             if turn.guard_check is not None:
                 self._log(turn)
-            return Reply(turn, message_for(Reason.BUDGET_REACHED, turn.page_language), Reason.BUDGET_REACHED)
+            return Reply(
+                turn, message_for(Reason.BUDGET_REACHED, turn.page_language, turn.message_id.int), Reason.BUDGET_REACHED
+            )
         return self._classify(turn, fields, drop_only)
 
     def _classify(self, turn: Turn, fields: dict[str, str], drop_only: bool) -> Continue | Reply:
