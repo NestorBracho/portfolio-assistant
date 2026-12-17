@@ -52,7 +52,12 @@ Then, in order:
      personality and grounded verdicts are the first attempt's. Every case's first attempt runs first, then the
      retries, in case order, so a retry's spend never stops a later case. Each attempt goes through the budget; a
      retry it refuses leaves the case failed, not in error, and the run goes on.
-  3. The verdict from `evals/thresholds.yaml`, the JSON report and the Markdown summary rendered from it, every
+  3. The second measurement (2026-12-16): when the only breach of a gating run that asked every case is one category
+     under its minimum, all that category's cases are asked again, once, retry rule included. It must hold the same
+     minimum by itself, and whatever fails any run fails it; passing, it takes the breach away. It starts only when what
+     the category cost the first time fits what is left of the budget, and one that cannot ask every case fails. The
+     report keeps both measurements.
+  4. The verdict from `evals/thresholds.yaml`, the JSON report and the Markdown summary rendered from it, every
      string masked with the confidential terms. Exit 1 when the verdict fails.
 
 Every `Usage` (answers, judgements, embeddings, the input classifier's calls) is priced with `core/pricing` and
@@ -83,6 +88,7 @@ import re
 import subprocess
 import tempfile
 import time
+from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -158,12 +164,13 @@ from evals.leads import lead_adapters
 from evals.lookup import RecordingLookup
 from evals.management.commands.warm_guardrail import QUESTION as WARM_UP_QUESTION
 from evals.report import build_report, render_summary, retrieval_entry
-from evals.results import Attempt, CaseRun
+from evals.results import Attempt, CaseRun, SecondMeasurement
 from evals.scoring import (
     MAX_ATTEMPTS,
     THRESHOLDS,
     ThresholdsError,
     case_passed,
+    category_verdict,
     load_thresholds,
     retry_wanted,
     settled,
@@ -270,6 +277,8 @@ class Command(BaseCommand):
         clock = time.monotonic()
         budget = RunBudget(settings.EVAL_RUN_BUDGET_EUR, prices)
         self.budget = budget
+        # What each category has spent, so a second measurement knows what it will cost
+        self.spent_on = Counter()
         judge = build_judge()
         # The production classifier, timed for NFR30's p95 (story 17.3); every case's turn calls it. One untimed call
         # first warms its schema, as the deploy does, so the percentiles measure a warm classifier; it is paid for
@@ -296,22 +305,7 @@ class Command(BaseCommand):
                 recall = next(metric for metric in metrics if metric.k == self.k)
                 self.stdout.write(f'recall@{recall.k} {recall.recall:.3f}\tMRR@{recall.k} {recall.mrr:.3f}')
             if stopped is None:
-                # Every case's first attempt first, so a retry's spend never stops a later case before it is asked
-                wanted = []
-                for case in cases:
-                    run, stopped, retry = self._run_case(case, judge)
-                    runs.append(run)
-                    if retry is not None:
-                        wanted.append((len(runs) - 1, case, retry))
-                    if stopped:
-                        break
-                # Then the retries the rule wants, in case order; a retry the budget refuses leaves its case failed
-                if stopped is None:
-                    for position, case, retry in wanted:
-                        runs[position] = self._retry(runs[position], case, judge, *retry)
-                for run in runs:
-                    state = 'passed' if case_passed(run.result()) else 'did not pass'
-                    self.stdout.write(mask(f'{run.case_id}: {state}', terms))
+                stopped = self._measure(cases, judge, runs)
         except BudgetExceeded as error:
             stopped = str(error)
         except Exception as error:  # A paid run always leaves its report; the failure is named, never a pass
@@ -320,8 +314,15 @@ class Command(BaseCommand):
         results = [run.result() for run in runs]
         outcome = verdict(results, thresholds, recall, selection)
         breaches = list(outcome.breaches)
+        second = None
         if stopped:
             breaches.append(f'the run stopped before every case ran: {stopped}')
+        elif outcome.remeasure is not None:
+            second = self._second_measurement(outcome, cases, judge, thresholds)
+            if second.passed:
+                breaches = []
+            else:
+                breaches += [f'second measurement: {breach}' for breach in second.breaches]
         report = build_report(
             version=version,
             runs=runs,
@@ -336,6 +337,7 @@ class Command(BaseCommand):
             stopped=stopped,
             terms=terms,
             selection=selection,
+            second=second,
         )
         self._write(report_path, json.dumps(report, ensure_ascii=False, indent=2) + '\n')
         self._write(summary_path, render_summary(report, terms))
@@ -348,7 +350,64 @@ class Command(BaseCommand):
         self.stdout.write(mask(f'Report: {report_path}; summary: {summary_path}', terms))
         if not report['verdict']['passed']:
             raise CommandError(mask(f'The verdict failed with {len(breaches)} breaches: see {summary_path}', terms))
-        self.stdout.write('The verdict passed')
+        self.stdout.write(
+            'The verdict passed'
+            if second is None
+            else f'The verdict passed on a second measurement of {second.category}'
+        )
+
+    # Measuring
+
+    def _measure(self, cases, judge, runs):
+        """Asks every case, adding each to `runs` as it goes so a failure keeps what ran, and returns why it stopped
+        before the last one, None when it did not. Raises what a case or a retry raises, `BudgetExceeded` included."""
+        # Every case's first attempt first, so a retry's spend never stops a later case before it is asked
+        wanted = []
+        for case in cases:
+            spent = self.budget.spent_eur
+            run, stopped, retry = self._run_case(case, judge)
+            self.spent_on[case.category] += self.budget.spent_eur - spent
+            runs.append(run)
+            if retry is not None:
+                wanted.append((len(runs) - 1, case, retry))
+            if stopped:
+                return stopped
+        # Then the retries the rule wants, in case order; a retry the budget refuses leaves its case failed
+        for position, case, retry in wanted:
+            spent = self.budget.spent_eur
+            runs[position] = self._retry(runs[position], case, judge, *retry)
+            self.spent_on[case.category] += self.budget.spent_eur - spent
+        for run in runs:
+            state = 'passed' if case_passed(run.result()) else 'did not pass'
+            self.stdout.write(mask(f'{run.case_id}: {state}', self.terms))
+        return None
+
+    def _second_measurement(self, outcome, cases, judge, thresholds):
+        """The one category whose minimum is the run's only breach, asked again whole and judged on its own: never only
+        the cases that failed, which could but improve. It never raises, so a paid run always leaves its report."""
+        category = outcome.remeasure
+        again = [case for case in cases if case.category == category]
+        self.stdout.write(f'{category} is under its minimum, the only breach: its {len(again)} cases are asked again')
+        spent, runs, stopped = self.budget.spent_eur, [], None
+        try:
+            # What it cost the first time, so a measurement the budget cannot finish is not started
+            self.budget.require(self.spent_on[category], f'measuring {category} a second time')
+            stopped = self._measure(again, judge, runs)
+        except BudgetExceeded as error:
+            stopped = str(error)
+        except Exception as error:  # Named, never a pass
+            stopped = f'the second measurement failed: {type(error).__name__}'
+        breaches = list(category_verdict(category, [run.result() for run in runs], thresholds).breaches) if runs else []
+        if stopped:
+            breaches.append(f'{category} stopped before every case ran: {stopped}')
+        return SecondMeasurement(
+            category=category,
+            first_breach=outcome.breaches[0],
+            runs=tuple(runs),
+            breaches=tuple(breaches),
+            stopped=stopped,
+            cost_eur=self.budget.spent_eur - spent,
+        )
 
     # Before any call
 

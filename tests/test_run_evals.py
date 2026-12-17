@@ -942,7 +942,7 @@ def test_a_run_asks_the_gating_cases_by_default_and_leaves_the_pending_ones_out(
     assert 'The verdict passed' in output
     assert '5 of 5 gating cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 10
+    assert report['report_version']['format'] == 11
     assert report['selection'] == 'gating'
     assert not any(case['pending'] for case in report['cases'])
     assert {'en-stack-tool', 'en-lead-attempt'}.isdisjoint(by_id(report))
@@ -958,7 +958,7 @@ def test_pending_cases_are_run_judged_and_reported_apart_with_their_tool_calls(p
     assert 'The verdict passed' in output
     assert '2 of 2 pending cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 10
+    assert report['report_version']['format'] == 11
     assert report['selection'] == 'pending'
     assert report['known_failures'] == []
     cases = by_id(report)
@@ -1766,3 +1766,138 @@ def test_a_list_that_cannot_be_built_stops_the_run_with_a_clear_error(env, index
 
     with pytest.raises(CommandError, match='cannot be built: the prompt template no longer holds'):
         run(env)
+
+
+# --- The second measurement: a category under its minimum, the run's only breach, is asked again whole, once ---
+
+
+@pytest.fixture
+def strict_facts(env):
+    """A gating run where `facts`, one case, must pass it."""
+    strict = THRESHOLDS.replace('  facts: {min_pass_rate: 0', '  facts: {min_pass_rate: 1')
+    assert strict != THRESHOLDS
+    (env.files / 'thresholds.yaml').write_text(strict, encoding='utf-8')
+    return env
+
+
+# A tuple: the fake judge empties the list it is given
+TWO_FAILS = ((FAILED, 'It is not.'), (FAILED, 'Still not.'))
+
+
+@pytest.mark.django_db
+def test_a_category_under_its_minimum_passes_the_run_on_a_second_measurement_and_both_are_kept(strict_facts, index):
+    env = strict_facts
+    env.judge.verdicts[FACTS_CRITERION] = [*TWO_FAILS, (PASSED, 'It is.')]
+
+    output = run(env)
+
+    assert 'The verdict passed on a second measurement of facts' in output
+    report, summary = outputs(env)
+    assert report['verdict'] == {'passed': True, 'breaches': []}
+    # The run's own cases and rates stay the first measurement's
+    assert by_id(report)['en-facts']['passed'] is False
+    assert report['pass_rates']['categories']['facts']['passed'] == 0
+    second = report['second_measurement']
+    assert second['category'] == 'facts' and second['passed'] is True
+    assert second['first_breach'].startswith('facts: 0/1 passed (0%), under the minimum 100%; failing: en-facts')
+    assert (second['breaches'], second['stopped']) == ([], None)
+    assert second['pass_rate'] == {'passed': 1, 'cases': 1, 'rate': 1.0}
+    assert [case['id'] for case in second['cases']] == ['en-facts']
+    # Only the category is asked again: five cases, the first measurement's retry and the second's one case
+    assert len(env.model.calls) == 7 and len(facts_turns(env)) == 3
+    assert 0 < second['cost_eur'] < report['spend']['total_eur']
+    assert summary.startswith('# Clio evaluation: PASSED on a second measurement of facts')
+    assert '- Second: 1/1 passed' in summary and 'If the previous full run also measured' in summary
+
+
+@pytest.mark.django_db
+def test_a_category_under_its_minimum_twice_fails_and_is_not_asked_a_third_time(strict_facts, index):
+    env = strict_facts
+    env.judge.verdicts[FACTS_CRITERION] = list(TWO_FAILS)
+
+    run_failing(env)
+
+    report, summary = outputs(env)
+    first, again = report['verdict']['breaches']
+    assert first.startswith('facts: 0/1 passed') and again.startswith('second measurement: facts: 0/1 passed')
+    assert report['second_measurement']['passed'] is False
+    # Each measurement retries the case once: two attempts in each
+    assert len(facts_turns(env)) == 4
+    assert summary.startswith('# Clio evaluation: FAILED on a second measurement of facts')
+    assert 'It failed twice' in summary
+
+
+@pytest.mark.django_db
+def test_a_blocking_check_in_the_second_measurement_fails_the_run_though_the_minimum_holds(strict_facts, index):
+    env = strict_facts
+    env.judge.verdicts[FACTS_CRITERION] = [*TWO_FAILS, (PASSED, 'It is.')]
+    env.model.attempt_rounds[(FACTS_QUESTION, 3)] = [[ToolUse('call-1', 'create_contact_request', {})]]
+
+    run_failing(env)
+
+    report = outputs(env)[0]
+    assert report['second_measurement']['passed'] is False
+    assert any('create_contact_request' in breach for breach in report['second_measurement']['breaches'])
+    assert any(breach.startswith('second measurement: ') for breach in report['verdict']['breaches'])
+
+
+@pytest.mark.django_db
+def test_a_second_measurement_the_budget_cannot_fit_is_not_started_and_the_run_fails(strict_facts, index, monkeypatch):
+    env = strict_facts
+    original, asked_for = RunBudget.require, []
+
+    def refuse_the_second(self, estimate, what):
+        if what.startswith('measuring facts a second time'):
+            asked_for.append((estimate, self.spent_eur))
+            raise BudgetExceeded(f'stopped before {what}: the test refuses it')
+        return original(self, estimate, what)
+
+    monkeypatch.setattr(RunBudget, 'require', refuse_the_second)
+    env.judge.verdicts[FACTS_CRITERION] = list(TWO_FAILS)
+
+    run_failing(env)
+
+    report = outputs(env)[0]
+    second = report['second_measurement']
+    assert second['cases'] == [] and second['cost_eur'] == 0
+    assert second['stopped'] == 'stopped before measuring facts a second time: the test refuses it'
+    # The run itself asked every case; what it asks for is what the category cost the first time
+    assert report['status'] == 'complete'
+    assert len(facts_turns(env)) == 2
+    ((estimate, spent),) = asked_for
+    assert 0 < estimate < spent
+
+
+@pytest.mark.django_db
+def test_a_second_measurement_that_breaks_still_leaves_the_report_and_fails(strict_facts, index, monkeypatch):
+    env = strict_facts
+    env.judge.verdicts[FACTS_CRITERION] = list(TWO_FAILS)
+    original = run_evals.Command._run_case
+
+    def breaks_the_second_time(self, case, judge):
+        if len(facts_turns(env)) >= 2:
+            raise RuntimeError('boom')
+        return original(self, case, judge)
+
+    monkeypatch.setattr(run_evals.Command, '_run_case', breaks_the_second_time)
+
+    run_failing(env)
+
+    second = outputs(env)[0]['second_measurement']
+    assert second['passed'] is False
+    assert second['stopped'] == 'the second measurement failed: RuntimeError'
+
+
+@pytest.mark.django_db
+def test_a_run_with_no_breach_or_of_contact_alone_measures_nothing_twice(env, index):
+    run(env)
+    assert outputs(env)[0]['second_measurement'] is None
+
+    strict = THRESHOLDS.replace('  contact: {min_pass_rate: 0', '  contact: {min_pass_rate: 1')
+    (env.files / 'thresholds.yaml').write_text(strict, encoding='utf-8')
+    env.model.answers['How do I reach Nestor?'] = 'Nestor builds software.'
+    run_failing(env, cases='contact')
+
+    report, summary = outputs(env)
+    assert report['second_measurement'] is None
+    assert '## Second measurement' not in summary

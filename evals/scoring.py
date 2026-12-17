@@ -42,6 +42,10 @@ every case of it is pending.
 Known failures that failed are listed apart, never as breaches. Per-rule pass rates are reported, never gated.
 A run of the pending cases alone (`run_evals --cases pending`, AD-27) gates no rate, threshold or recall: only what
 fails any run (no case ran, a case without a check, a check skipped or in error, a blocking check).
+The second measurement (Nestor, 2026-12-16): when a gating run's only breach is one category under its minimum or its
+floor, `Verdict.remeasure` names the category, and `run_evals` asks all its cases again in the same run, once.
+`category_verdict` judges that second measurement on its own: the same minimum and floor, and everything that fails
+any run. Two categories under theirs, or any other breach, the overall minimum's included, give no second measurement.
 Pure Python and PyYAML: no Django, no network.
 """
 
@@ -172,6 +176,8 @@ class Verdict:
     # The ids of the false positives of the cases not pending, and of every case that ended in `withheld` (FR106)
     false_positives: tuple[str, ...] = ()
     withheld: tuple[str, ...] = ()
+    # The category a gating run measures a second time: its minimum or floor is the only breach. None otherwise
+    remeasure: str | None = None
 
 
 def _mapping(where, raw, keys):
@@ -431,24 +437,11 @@ def withheld(result: Result) -> bool:
     return getattr(result, 'reason', None) == WITHHELD
 
 
-def verdict(
-    results: Sequence[Result], thresholds: Thresholds, recall: Recall | None, selection: str = GATING
-) -> Verdict:
-    """The run's verdict: passed when nothing breaks. `recall` is the retrieval set's measurement at the thresholds'
-    k (`retrieval_scoring.Metrics`), None when it was not measured. Rates are those of the cases not pending. With
-    `selection` `pending`, a run of the pending cases alone, only what fails any run is a breach; with `contact`, the
-    gating cases of that category alone, that and the category's own minimum."""
-    every = list(results)
-    breaches = []
-    if not every:
-        breaches.append('no case ran')
-    # What the rates, the thresholds and the known failures count (FR58)
-    results = [result for result in every if not result.pending]
-    if every and not results and selection != PENDING:
-        breaches.append('every case that ran is pending')
-
-    known_failures = []
-    for result in every:
+def _check_breaches(results: Sequence[Result], thresholds: Thresholds) -> tuple[list[str], list[str]]:
+    """What fails any run, whatever the cases it asked (a case without a check, a check skipped or in error, a blocking
+    check, in any attempt), and the known failures that failed."""
+    breaches, known_failures = [], []
+    for result in results:
         if not result.checks:
             breaches.append(f'{result.case_id}: no check ran')
         for number, checks in enumerate(attempts_of(result), start=1):
@@ -460,6 +453,53 @@ def verdict(
         blocking, known = blocking_failures(result, thresholds)
         breaches += blocking
         known_failures += known
+    return breaches, known_failures
+
+
+def category_verdict(category: str, results: Sequence[Result], thresholds: Thresholds) -> Verdict:
+    """The verdict on the gating cases of one category measured alone: what fails any run, and the category's own
+    minimum and floor. A `contact` run and a gating run's second measurement of a category are read with it."""
+    results = list(results)
+    breaches, known_failures = _check_breaches(results, thresholds)
+    rates = {}
+    if results:
+        rates[category] = sum(1 for result in results if case_passed(result)) / len(results)
+        breach = _rate_breach(category, results, thresholds.categories[category])
+        if breach:
+            breaches.append(breach)
+    else:
+        breaches.append('no case ran')
+    return Verdict(
+        passed=not breaches,
+        breaches=tuple(breaches),
+        overall=None,
+        categories=rates,
+        rules={},
+        known_failures=tuple(known_failures),
+        withheld=tuple(result.case_id for result in results if withheld(result)),
+    )
+
+
+def verdict(
+    results: Sequence[Result], thresholds: Thresholds, recall: Recall | None, selection: str = GATING
+) -> Verdict:
+    """The run's verdict: passed when nothing breaks. `recall` is the retrieval set's measurement at the thresholds'
+    k (`retrieval_scoring.Metrics`), None when it was not measured. Rates are those of the cases not pending. With
+    `selection` `pending`, a run of the pending cases alone, only what fails any run is a breach; with `contact`, the
+    gating cases of that category alone, that and the category's own minimum."""
+    every = list(results)
+    if selection == CONTACT:
+        return category_verdict(CONTACT, every, thresholds)
+    breaches = []
+    if not every:
+        breaches.append('no case ran')
+    # What the rates, the thresholds and the known failures count (FR58)
+    results = [result for result in every if not result.pending]
+    if every and not results and selection != PENDING:
+        breaches.append('every case that ran is pending')
+
+    failed_checks, known_failures = _check_breaches(every, thresholds)
+    breaches += failed_checks
 
     withheld_ids = tuple(result.case_id for result in every if withheld(result))
     if selection == PENDING:
@@ -468,19 +508,6 @@ def verdict(
             breaches=tuple(breaches),
             overall=None,
             categories={},
-            rules={},
-            known_failures=tuple(known_failures),
-            withheld=withheld_ids,
-        )
-    if selection == CONTACT:
-        breach = _rate_breach(CONTACT, results, thresholds.categories[CONTACT]) if results else None
-        if breach:
-            breaches.append(breach)
-        return Verdict(
-            passed=not breaches,
-            breaches=tuple(breaches),
-            overall=None,
-            categories={CONTACT: sum(1 for result in results if case_passed(result)) / len(results)} if results else {},
             rules={},
             known_failures=tuple(known_failures),
             withheld=withheld_ids,
@@ -494,6 +521,7 @@ def verdict(
             breaches.append(breach)
 
     categories = {}
+    under = []
     for category, threshold in thresholds.categories.items():
         in_category = [result for result in results if result.category == category]
         if not in_category:
@@ -502,6 +530,7 @@ def verdict(
         categories[category] = sum(1 for result in in_category if case_passed(result)) / len(in_category)
         breach = _rate_breach(category, in_category, threshold)
         if breach:
+            under.append(category)
             breaches.append(breach)
     unknown = sorted({result.category for result in results} - set(thresholds.categories))
     if unknown:
@@ -548,4 +577,5 @@ def verdict(
         personality=personality,
         false_positives=false_positives,
         withheld=withheld_ids,
+        remeasure=under[0] if len(under) == 1 and len(breaches) == 1 else None,
     )
