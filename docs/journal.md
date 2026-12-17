@@ -30,6 +30,7 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 | 14 Dec         | clio-v34 and guard-v5 in production; phase 6's architecture starts                     |
 | 16 Dec         | The server checks the answer's language (clio-v35); cache tokens priced (story 19.1)   |
 | 17 Dec         | Epic 19 closed and in production: the prompts cached, questions labelled simple/complex |
+| 17 Dec         | The embedding cache (20.1) and the router, shipped off (21.1), in production           |
 
 ## Before the code: the decisions first
 
@@ -1085,16 +1086,43 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   can turn it on without a commit. No live figure yet: the local key still answers 401, so the manual call per
   language is a step for Nestor.
   Source: assistant/adapters/django_store.py, `route_history`; story 21.1.
+- **The false positive was a trend after the third run, not the first.** After 19.3 the classifier took a visitor
+  accepting Clio's memory offer for an injection. One run said nothing; the gate allows one false positive, so it
+  passed. The next two pull requests, which never touched the classifier, showed the same case. Three runs of
+  `guard-v7` against two clean runs of `guard-v6` point at the label's instructions, and with the maximum at one, the
+  next unrelated false positive would block an unrelated change. So it is fixed on its own (`guard-v8`) rather than
+  waited out. Source: runs 50031798010, 50042747045 and 50047329531.
+- **Parallel pull requests race for the same counters.** Stories 20.1 and 21.1 were built side by side and each took
+  migration 0017 and report format 13, as 19.2 and 19.3 had each taken format 10. Neither could know the other's
+  number. Telling each session up front that the second to land renames its migration and takes the next format made
+  the merge a known step: 21.1 became 0018 and format 14 in one commit. Source: PRs #132 and #133.
+- **A test that only runs in CI is green locally by absence.** Docker is not running on this machine, so the
+  database tests run only in CI. After merging main, 21.1's local run passed 3090 tests and CI failed seven: they
+  built the store with a bare `object()` for the price table, and since 19.1 saving a message prices it. The fix was
+  one line; the lesson is that "all local tests pass" says nothing about the tests that were never collected. Source:
+  run 50045601697, PR #133.
+- **Bring a draft up to date before marking it ready, not after.** A pull request behind main must be updated before
+  it merges, and every push to a ready pull request starts a live run of about 2 EUR. Updating the branch while it
+  was still a draft, waiting for the free checks, and only then marking it ready paid for one run instead of two.
+  Source: PR #132.
+- **The router's switch lives in two places, and both must say the same.** Production reads `ROUTER_ENABLED` from the
+  instance's `.env`; the live evaluations read it from a repository variable, so CI measures Clio as she runs. It has
+  to be a repository variable, not an environment one: the evaluation job runs in no environment. The first live run
+  with it recorded `router_enabled: false` and every answered case on `router_off` with Haiku. Source: run
+  50047329531, docs/runbook.md, "Switching the router".
+- **The same runner fault, again.** The `image` job failed twice more on port 443 already in use on the runner, never
+  on the code. A rerun of the failed job fixes it each time; it is worth a note in the runbook if it keeps happening.
+  Source: PR #133's image job.
 - **The cap's first step lives in the router, not in `budget`.** Two steps near the cap could have been two stages;
   instead `budget` keeps the one job it had, ending the turn at the cap, and writes the month's spend to the turn, and
-  the router reads it there. From `BUDGET_DEGRADE_SHARE` of the cap (80 % by default) every turn goes to the cheap model as `capped`, checked before the
-  router's own switch, so the step shows in the admin even with the router off, where it changes nothing else. The
-  router reads the month's spend only: the turn's own classifier call is `generate`'s to count, before each call, as
-  it already did. The last step, the reply at the cap, got Clio's voice: three variants per language, picked from the
-  message id like the guardrails', each ending at the contact form, because a visitor who reaches the cap is still a
-  lead. Changing one line of `input_guardrail` to pick the variant moved the guardrail's hash, so a text change outside
-  the guardrail still took a guard version. Proving it needs production, with the cap lowered for a few minutes at a
-  quiet hour: there is no staging.
+  the router reads it there. From `BUDGET_DEGRADE_SHARE` of the cap (80 % by default) every turn goes to the cheap
+  model as `capped`, checked before the router's own switch, so the step shows in the admin even with the router off,
+  where it changes nothing else. The router reads the month's spend only: the turn's own classifier call is
+  `generate`'s to count, before each call, as it already did. The last step, the reply at the cap, got Clio's voice:
+  three variants per language, picked from the message id like the guardrails', each ending at the contact form,
+  because a visitor who reaches the cap is still a lead. Changing one line of `input_guardrail` to pick the variant
+  moved the guardrail's hash, so a text change outside the guardrail still took a guard version. Proving it needs
+  production, with the cap lowered for a few minutes at a quiet hour: there is no staging.
   Source: assistant/core/stages/router.py, `_capped`; assistant/core/messages.py, `BUDGET_MESSAGES`; docs/runbook.md,
   "Testing the cap's two steps"; story 21.2.
 
