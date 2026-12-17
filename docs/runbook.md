@@ -58,6 +58,40 @@ environment from `env_file: ../.env` when its container is created, and `docker 
 container with the environment it already had: the edited `.env` is never read. Only recreating the container, as
 the command above does, gives the process the new value.
 
+## Switching the router
+
+The router (FR125, AD-53) sends a question the input classifier labels `complex`, and every later turn of its
+conversation, to `ANTHROPIC_MODEL_STRONG`, at most `ROUTER_MAX_STRONG_TURNS` turns per conversation. It ships off:
+every turn goes to `ANTHROPIC_MODEL_CHEAP`, recorded with route `router_off`. It is turned on only when the comparison
+of FR127 earns it, and ADR 12 records the figures. Production and CI's live check must run the same switch, so both
+change in the same step (AD-27):
+
+1. On the host, edit `.env` at the repository root and set:
+
+   ```text
+   ROUTER_ENABLED=true
+   ```
+
+   `false` (or empty) switches it off. Check that `MODEL_THINKING` and `MODEL_MAX_TOKENS` name both models, or leave
+   them unset for their defaults; the process refuses to start otherwise.
+
+2. Recreate the `api` container, with the command of "Switching Clio off", step 2. Like the kill switch, the router's
+   switch is read once, at startup.
+
+3. In the same step, change the repository's Actions variable: GitHub, Settings › Secrets and variables › Actions ›
+   Variables, `ROUTER_ENABLED`, to the same value (`true` or `false`). The live job reads it, and each report records
+   the switch it ran with (`report_version.router_enabled`).
+
+4. Check it. Ask a complex question (a comparison or a trade-off) and a simple one, each in a conversation of its
+   own (after a complex question, every later turn of its conversation is `complex` too), then find both messages
+   in the admin (Messages, filtered by route): with the router on, `complex` answered by the strong model and
+   `simple` by the cheap one; with it off, both `router_off`. The `route` log line of each turn says the same.
+
+To switch it back, set both to `false` and recreate the container. A conversation that already had strong turns keeps
+its history; with the router off, its next turns are `router_off`. Switching it on, a conversation whose question was
+labelled `complex` while it was off goes to the strong model from its next turn: the label is the classifier's,
+whatever the route.
+
 ## Rotating `DJANGO_SECRET_KEY`
 
 Rotate the key when it may have leaked, or as routine. It signs more than sessions: the rate limits and the lead limits

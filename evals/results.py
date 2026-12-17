@@ -55,6 +55,10 @@ class Attempt:
     grounded: CheckResult | None = None
     # The label the input classifier gave the question (story 19.3), None when it gave none
     complexity: str | None = None
+    # The model that answered (None when none did) and the router's route (None when the turn ended before it), story
+    # 21.1
+    model: str | None = None
+    route: str | None = None
 
     def all_checks(self) -> tuple[CheckResult, ...]:
         return (*self.checks, *(check for _, check in self.judged))
@@ -100,6 +104,10 @@ class CaseRun:
     # the one the case expects, None when it does not say. Reported, and counted in no check, rate or threshold
     complexity: str | None = None
     expected_complexity: str | None = None
+    # Story 21.1 (FR123, FR134): the model that answered the first attempt, None when none did, and the router's route,
+    # None when the turn ended before it. Reported, and counted in no check, rate or threshold
+    model: str | None = None
+    route: str | None = None
 
     def first_checks(self) -> tuple[CheckResult, ...]:
         """The first attempt's checks, deterministic and judged: what the retry rule reads."""

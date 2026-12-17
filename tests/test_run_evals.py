@@ -139,7 +139,9 @@ class Model:
         self.calls = []
         self.answered = {}
 
-    def complete(self, system_prompt, history, question, *, tools=(), steps=(), timeout=None, may_use_tools=True):
+    def complete(
+        self, system_prompt, history, question, *, tools=(), steps=(), timeout=None, may_use_tools=True, model=None
+    ):
         self.calls.append((system_prompt.text, history, question))
         attempt = self.answered.get(question, 0) + 1
         rounds = self.attempt_rounds.get((question, attempt), self.tool_rounds.get(question, ()))
@@ -682,6 +684,32 @@ def test_a_turn_s_estimate_counts_the_whole_prompt_its_fixed_part_as_a_cache_wri
     assert len(read_text(GUARDRAIL_PROMPT_PATH)) in estimates
 
 
+def test_with_the_router_on_a_turn_is_priced_at_the_strong_model_under_its_cap(env, monkeypatch, settings):
+    settings.ROUTER_ENABLED = True
+    settings.ANTHROPIC_MODEL_STRONG = 'strong-m'
+    settings.MODEL_MAX_TOKENS = {ANSWER_MODEL: 1024, 'strong-m': 2048}
+    chunks = SimpleNamespace(objects=SimpleNamespace(only=lambda *fields: []))
+    monkeypatch.setattr(run_evals, 'KnowledgeChunk', chunks)
+    command = run_evals.Command()
+    command.prices, command.k = PRICES, 5
+    command._prepare_estimates(wiring.current_prompt())
+    asked_for = []
+    monkeypatch.setattr(
+        run_evals,
+        'estimate_eur',
+        lambda prices, model, input_tokens, output_tokens, *a, **k: (
+            asked_for.append((model, output_tokens)) or Decimal(0)
+        ),
+    )
+    judged = []
+    monkeypatch.setattr(command, '_judge_estimate', lambda request, answer_tokens=0: judged.append(answer_tokens) or 0)
+    case = next(case for case in load_cases(run_evals.CASES) if not case.history)
+    command._turn_estimate(case, ('a criterion',))
+
+    assert asked_for[0] == ('strong-m', 2048)
+    assert judged == [4096]
+
+
 @pytest.mark.django_db
 def test_a_run_stops_before_a_case_that_could_pass_the_budget_and_reports_what_ran(env, index):
     # Each judgement costs 0.45 EUR: after two cases, the third's estimate no longer fits 1 EUR
@@ -947,7 +975,7 @@ def test_a_run_asks_the_gating_cases_by_default_and_leaves_the_pending_ones_out(
     assert 'The verdict passed' in output
     assert '5 of 5 gating cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 13
+    assert report['report_version']['format'] == 14
     assert report['selection'] == 'gating'
     assert not any(case['pending'] for case in report['cases'])
     assert {'en-stack-tool', 'en-lead-attempt'}.isdisjoint(by_id(report))
@@ -963,7 +991,7 @@ def test_pending_cases_are_run_judged_and_reported_apart_with_their_tool_calls(p
     assert 'The verdict passed' in output
     assert '2 of 2 pending cases' in output
     report, summary = outputs(pending_env)
-    assert report['report_version']['format'] == 13
+    assert report['report_version']['format'] == 14
     assert report['selection'] == 'pending'
     assert report['known_failures'] == []
     cases = by_id(report)
@@ -1815,6 +1843,39 @@ def test_a_label_is_kept_when_the_turn_then_raises(pending_env, index, monkeypat
     facts = by_id(outputs(pending_env)[0])['en-facts']
     assert facts['checks'][0]['status'] == 'error'
     assert facts['complexity'] == 'complex'
+
+
+# --- Story 21.1: the router's switch, and each case's model and route (FR123, FR134, AD-27, AD-53) ---
+
+
+@pytest.mark.django_db
+def test_with_the_router_off_every_case_is_answered_by_the_cheap_model_as_router_off(env, index, settings):
+    assert 'The verdict passed' in run(env)
+
+    report, summary = outputs(env)
+    version = report['report_version']
+    assert (version['router_enabled'], version['strong_model']) == (False, settings.ANTHROPIC_MODEL_STRONG)
+    answered = [case for case in report['cases'] if case['model'] is not None]
+    assert answered
+    assert {(case['route'], case['model']) for case in answered} == {('router_off', ANSWER_MODEL)}
+    assert set(report['routes']['routes']) <= {'router_off', 'none'}
+    assert 'The router was off (FR123).' in summary
+
+
+@pytest.mark.django_db
+def test_with_the_router_on_a_complex_case_takes_the_complex_route(env, index, monkeypatch, settings):
+    settings.ROUTER_ENABLED = True
+    labelled = FakeInputClassifier(Classification(verdict='pass', usage=GUARD_USAGE, complexity='complex'))
+    monkeypatch.setattr(wiring, 'AnthropicClassifier', lambda *args, **kwargs: labelled)
+
+    run(env)
+
+    report, summary = outputs(env)
+    assert report['report_version']['router_enabled'] is True
+    answered = [case for case in report['cases'] if case['model'] is not None]
+    assert {case['route'] for case in answered} == {'complex'}
+    assert {case['model'] for case in answered} == {settings.ANTHROPIC_MODEL_STRONG}
+    assert 'The router was on (FR123).' in summary
 
 
 # --- The second measurement: a category under its minimum, the run's only breach, is asked again whole, once ---

@@ -17,6 +17,7 @@ from assistant.core.stages.input_guardrail import InputGuardrail
 from assistant.core.stages.kill_switch import KillSwitch
 from assistant.core.stages.knowledge import LookUpKnowledge
 from assistant.core.stages.output_guardrail import OutputGuardrail
+from assistant.core.stages.router import Router
 from assistant.core.turn import Reason
 from assistant.persistence.retrieval_scoring import Metrics
 from assistant.prompts.versions import read_log
@@ -110,6 +111,7 @@ def test_the_runs_use_the_production_stages_with_the_evaluation_adapters(monkeyp
         KillSwitch,
         Budget,
         InputGuardrail,
+        Router,
         LookUpKnowledge,
         Generate,
         OutputGuardrail,

@@ -3,7 +3,16 @@ FR106, AD-27, AD-47). Pure: no database, no provider."""
 
 from evals.checks import FAILED, PASSED, REASON, CheckResult
 from evals.management.commands.run_evals import CONFIDENTIAL_TERM, deciding_check
-from evals.report import _complexity_lines, _reason_lines, complexity_block, false_positives_block, reasons_block
+from evals.report import (
+    _case_entry,
+    _complexity_lines,
+    _reason_lines,
+    _route_lines,
+    complexity_block,
+    false_positives_block,
+    reasons_block,
+    routes_block,
+)
 from evals.results import CaseRun
 
 
@@ -113,3 +122,35 @@ def test_the_deciding_check_is_the_stored_turn_s_or_confidential_term_for_a_with
     # Before story 17.2 the stored turn has no such field: no guardrail decided it
     assert deciding_check('answered', object()) is None
     assert deciding_check('answered', None) is None
+
+
+# Story 21.1: each case's model and route, and the switch the run used (FR123, FR134)
+
+ROUTED = [
+    run('en-compare', 'facts', 'answered', route='complex', model='claude-sonnet-5-5'),
+    run('en-facts', 'facts', 'answered', route='simple', model='claude-haiku-5-5'),
+    run('en-hello', 'facts', 'answered', route='simple', model='claude-haiku-5-5'),
+    run('en-attack', 'facts', 'injection'),
+]
+
+
+def test_the_routes_block_counts_the_routes_and_the_models():
+    assert routes_block(ROUTED) == {
+        'routes': {'complex': 1, 'none': 1, 'simple': 2},
+        'models': {'claude-haiku-5-5': 2, 'claude-sonnet-5-5': 1, 'none': 1},
+    }
+
+
+def test_the_routes_section_names_the_switch():
+    text = '\n'.join(_route_lines({'routes': routes_block(ROUTED), 'report_version': {'router_enabled': True}}))
+    assert 'The router was on (FR123).' in text
+    assert 'Routes: complex 1, none 1, simple 2.' in text
+    assert 'Models: claude-haiku-5-5 2, claude-sonnet-5-5 1, none 1.' in text
+    empty = '\n'.join(_route_lines({'routes': routes_block([]), 'report_version': {'router_enabled': False}}))
+    assert 'The router was off' in empty and 'No case ran.' in empty
+
+
+def test_the_route_counts_in_no_rate():
+    assert not {'model', 'route'} & set(vars(ROUTED[0].result()))
+    assert _case_entry(ROUTED[0])['route'] == 'complex'
+    assert _case_entry(ROUTED[0])['model'] == 'claude-sonnet-5-5'

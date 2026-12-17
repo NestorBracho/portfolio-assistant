@@ -12,7 +12,8 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
     report_version   format, commit, worktree_clean, prompt_version, prompt_hash, index_version, answer_model,
                      judge_model, embedding_model, guardrail_model, guard_version, guard_hash (story 17.3),
                      judge_instructions_sha256, grounded_sha256 (the grounded criterion and the list of what Clio
-                     can do, before story 18.2), k
+                     can do, before story 18.2), k; strong_model and router_enabled, the switch the run used (story
+                     21.1)
     selection        gating | pending | contact: which cases the run asked (`run_evals --cases`, AD-27)
     status           complete | partial; stopped: why a partial run stopped, else null
     started_at, duration_seconds
@@ -23,8 +24,9 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
                      personality: {verdict, reason}, null when the case was not judged; grounded: {verdict, reason},
                      null when the case was not asked it (story 18.1), `not_judged` after a guardrail's fixed
                      reply; complexity: the input classifier's label, null when it gave none, and
-                     expected_complexity: the case's own, null when it does not say (story 19.3); all of the first
-                     attempt.
+                     expected_complexity: the case's own, null when it does not say (story 19.3); model: the model
+                     that answered, null when none did, and route: why the router chose it, null when the turn ended
+                     before it (story 21.1); all of the first attempt.
                      passed: the case's outcome under the retry rule. retries[]: each further attempt, {answer,
                      reason, check, sources, tool_calls[], knowledge_degraded, passed, checks[], judged[],
                      personality, cost_eur}; retry_refused: why the budget refused a retry, else null
@@ -48,6 +50,8 @@ Report layout (`report_version.format` is bumped when a key changes meaning or g
     complexity       labels{}: how many cases' first attempts got each label of the input classifier (`none` when it
                      gave none); expected{}: per label a case expects, {labelled, cases, missed[] {id, label}},
                      pending ones included; counted in no pass rate and gated by nothing (FR124, FR127, story 19.3)
+    routes           routes{}, models{}: how many cases' first attempts took each route and were answered by each
+                     model (`none` when none), pending ones included; gated by nothing (FR123, FR134, story 21.1)
     withheld[]       the cases whose first attempt ended in `withheld`, pending ones included: never false positives
     retries          cases (retried), attempts (made after the first), refused (cases whose retry the budget refused),
                      cost_eur (what the attempts after the first spent)
@@ -107,7 +111,9 @@ from evals.scoring import (
 # 12: per case `complexity` and `expected_complexity`, and the `complexity` block: the classifier's label, gating
 #     nothing (story 19.3)
 # 13: the `embedding_cache` block: the query-embedding cache's outcomes and the time it adds to a miss (story 20.1)
-FORMAT = 13
+# 14: `report_version.strong_model` and `.router_enabled`, per case `model` and `route`, and the `routes` block (story
+#     21.1)
+FORMAT = 14
 COMPLETE = 'complete'
 PARTIAL = 'partial'
 JUDGE_VERDICTS = {PASSED: 'pass', FAILED: 'fail', ERROR: 'error', SKIPPED: 'not_judged'}
@@ -256,6 +262,8 @@ def _case_entry(run: CaseRun) -> dict:
         'grounded': _personality_entry(run.grounded),
         'complexity': run.complexity,
         'expected_complexity': run.expected_complexity,
+        'model': run.model,
+        'route': run.route,
         'retries': [_retry_entry(attempt) for attempt in run.retries],
         'retry_refused': run.retry_refused,
     }
@@ -294,6 +302,15 @@ def complexity_block(runs: Sequence[CaseRun]) -> dict:
             missed = [{'id': run.case_id, 'label': run.complexity} for run in wanted if run.complexity != label]
             expected[label] = {'labelled': len(wanted) - len(missed), 'cases': len(wanted), 'missed': missed}
     return {'labels': _counts(run.complexity or 'none' for run in runs), 'expected': expected}
+
+
+def routes_block(runs: Sequence[CaseRun]) -> dict:
+    """How many cases' first attempts took each route and were answered by each model, pending ones included: the
+    block measures, it gates nothing (FR123, FR134)."""
+    return {
+        'routes': _counts(run.route or 'none' for run in runs),
+        'models': _counts(run.model or 'none' for run in runs),
+    }
 
 
 def false_positives_block(runs: Sequence[CaseRun], verdict: Verdict | None = None) -> dict:
@@ -413,6 +430,7 @@ def build_report(
         'reasons': reasons_block(runs),
         'false_positives': false_positives_block(runs, verdict),
         'complexity': complexity_block(runs),
+        'routes': routes_block(runs),
         'withheld': list(verdict.withheld),
         'retries': retries_block(runs),
         'retrieval': retrieval,
@@ -516,6 +534,7 @@ def render_summary(report: dict, terms: Sequence[str]) -> str:
     lines += _grounded_lines(report)
     lines += _reason_lines(report)
     lines += _complexity_lines(report)
+    lines += _route_lines(report)
 
     if report['known_failures']:
         lines += ['## Known failures', '']
@@ -745,6 +764,19 @@ def _complexity_lines(report: dict) -> list[str]:
             missed = ', '.join(f'`{_cell(item["id"])}` ({_cell(item["label"] or "none")})' for item in share['missed'])
             line += f' The others: {missed}.'
         lines += [line, '']
+    return lines
+
+
+def _route_lines(report: dict) -> list[str]:
+    """The routes section: the router's switch, and how many cases took each route and were answered by each model."""
+    routes = report['routes']
+    switch = report['report_version'].get('router_enabled')
+    state = 'unknown' if switch is None else ('on' if switch else 'off')
+    lines = ['## Routes', '', f'The router was {state} (FR123). Pending cases included; it gates nothing.', '']
+    if not routes['routes']:
+        return [*lines, 'No case ran.', '']
+    for title, counts in (('Routes', routes['routes']), ('Models', routes['models'])):
+        lines += [f'{title}: ' + ', '.join(f'{_cell(name)} {count}' for name, count in counts.items()) + '.', '']
     return lines
 
 

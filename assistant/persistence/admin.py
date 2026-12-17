@@ -131,6 +131,7 @@ class MessageAdmin(NoAddNoDeleteMixin, TurnDisplayMixin, admin.ModelAdmin):
         'reason',
         'guard_check',
         'model_id',
+        'route',
         'tools',
         'latency_ms',
         'model_cost',
@@ -141,6 +142,9 @@ class MessageAdmin(NoAddNoDeleteMixin, TurnDisplayMixin, admin.ModelAdmin):
         'bad_answer',
         'reason',
         'guard_check',
+        # Phase 6 (FR134): by the model that answered and why the router chose it
+        'model_id',
+        'route',
         'page_language',
         'cut_off',
         'prompt_version',

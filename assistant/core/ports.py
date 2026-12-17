@@ -158,20 +158,27 @@ class ToolOutput:
 @dataclass(frozen=True)
 class ToolStep:
     """One earlier round of a turn's tool loop (AD-28): the text the model wrote with its calls, the calls, and their
-    results in the same order."""
+    results in the same order. `replay` is the call's own `Completion.replay`, opaque to the core."""
 
     text: str
     uses: tuple[ToolUse, ...]
     outputs: tuple[ToolOutput, ...]
+    replay: tuple[Mapping, ...] = field(default=(), hash=False)
 
 
 @dataclass(frozen=True)
 class Completion:
-    """The model's answer to one call, its usage, and the tool calls it asked for (none for a plain answer)."""
+    """The model's answer to one call, its usage, and the tool calls it asked for (none for a plain answer).
+
+    `replay` is what the adapter needs to send the call's own content back in the next call of the loop, its thinking
+    blocks unchanged (phase 6, AD-28): opaque to the core, empty when the adapter rebuilds it from the text and the
+    calls. Like every raw result it lives only inside `generate`'s loop (AD-34): no turn field, record or log holds
+    it."""
 
     text: str
     usage: Usage
     tool_uses: tuple[ToolUse, ...] = ()
+    replay: tuple[Mapping, ...] = field(default=(), hash=False)
 
 
 @dataclass(frozen=True)
@@ -338,12 +345,23 @@ class LanguageModel(Protocol):
         steps: tuple[ToolStep, ...] = (),
         timeout: float | None = None,
         may_use_tools: bool = True,
+        model: str | None = None,
     ) -> Completion:
         """One model call: the history, the question, then the turn's earlier tool `steps` (AD-28). `tools` are the
         tools the model may call; `timeout`, when given, is the most this call may take, with no retry (AD-12).
         With `may_use_tools` False the model reads the same `tools` and cannot call one: leaving them out instead
-        would change the prefix the provider caches (AD-49)."""
+        would change the prefix the provider caches (AD-49). `model` is the model the router chose for the turn
+        (AD-53); None is the adapter's own default, the cheap model."""
         ...
+
+
+@dataclass(frozen=True)
+class RouteHistory:
+    """What the router needs of a conversation's earlier messages (AD-16, AD-53): whether any was labelled `complex`,
+    and how many the strong model answered."""
+
+    complex_before: bool = False
+    strong_turns: int = 0
 
 
 @runtime_checkable
@@ -383,6 +401,12 @@ class ConversationStore(Protocol):
     def memory_offered(self, conversation_id: UUID) -> bool:
         """Whether an answered message of the conversation showed the offer to remember the visitor (AD-43), as the
         message stored it (a static reply showed no button, so it does not count)."""
+        ...
+
+    def route_history(self, conversation_id: UUID) -> RouteHistory:
+        """Whether any message of the conversation stored the complexity label `complex`, and how many the strong
+        model answered, as a route `complex` with a model id says (AD-16, AD-53). Every message counts, not only those
+        the history loads."""
         ...
 
     def spend_eur(self, start: datetime, end: datetime) -> Decimal:

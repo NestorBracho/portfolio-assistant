@@ -6,7 +6,7 @@ import pytest
 
 from assistant.core.turn import RUNNER, Continue, Reason, Reply, Turn
 
-STAGE_WRITERS = {'budget', 'input_guardrail', 'knowledge', 'generate'}
+STAGE_WRITERS = {'budget', 'input_guardrail', 'router', 'knowledge', 'generate'}
 RUNNER_FIELDS = {
     'conversation_id',
     'message_id',
@@ -28,6 +28,8 @@ RUNNER_FIELDS = {
     'memory_offer_line',
     'guard_version',
     'guard_hash',
+    'complex_before',
+    'strong_turns_before',
 }
 
 

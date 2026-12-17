@@ -41,6 +41,13 @@ GUARD_PASS = 'pass'
 SIMPLE = 'simple'
 COMPLEX = 'complex'
 COMPLEXITIES = (SIMPLE, COMPLEX)
+# Phase 6 (FR125, FR134, AD-53): why the router chose the turn's model. `simple` and `complex` share the labels' names;
+# `router_off` when `ROUTER_ENABLED` is off, `strong_limit` when the conversation has used up its strong turns
+ROUTE_SIMPLE = SIMPLE
+ROUTE_COMPLEX = COMPLEX
+ROUTER_OFF = 'router_off'
+STRONG_LIMIT = 'strong_limit'
+ROUTES = (ROUTE_SIMPLE, ROUTE_COMPLEX, ROUTER_OFF, STRONG_LIMIT)
 # The page fields `input_guardrail` may drop, by the name a message records and the classifier's labels; from story
 # 16.7 the section and the fragment, the reading context (AD-44), which a message also records by name when a turn
 # carried them
@@ -127,6 +134,11 @@ class Turn:
     # Phase 5 (AD-8, AD-45): the guardrail's manual version (`guard-vN`) and hash, recorded on every message
     guard_version: str | None = _written_by(RUNNER, default=None)
     guard_hash: str | None = _written_by(RUNNER, default=None)
+    # Phase 6 (AD-16, AD-53): whether an earlier message of the conversation was labelled `complex`, and how many of its
+    # messages the strong model answered, read through `ConversationStore.route_history`, not from the loaded history,
+    # which holds only the last exchanges. False and 0 on a new conversation
+    complex_before: bool = _written_by(RUNNER, default=False)
+    strong_turns_before: int = _written_by(RUNNER, default=0)
     # Written by the stages, in pipeline order
     month_spend_eur: Decimal | None = _written_by('budget', default=None)
     # Phase 5 (AD-45): the input guardrail's verdict on the question (`pass`, `injection` or `off_topic`); the check
@@ -143,6 +155,10 @@ class Turn:
     # Phase 6 (FR124, AD-45): whether the question is `simple` or `complex`, as the classifier labelled one that passes.
     # None on a trigger turn, a blocked one, and when the classifier fell open, failed or did not run
     guard_complexity: str | None = _written_by('input_guardrail', default=None)
+    # Phase 6 (FR125, AD-53): the model `generate` calls on every call of the turn, and why (`ROUTES`). Distinct from
+    # the message's model id, which comes from the usages. None on every turn that ended before the router
+    routed_model: str | None = _written_by('router', default=None)
+    route: str | None = _written_by('router', default=None)
     knowledge: Knowledge | None = _written_by('knowledge', default=None)
     answer: str | None = _written_by('generate', default=None)
     usages: tuple[Usage, ...] = _written_by('generate', default=())

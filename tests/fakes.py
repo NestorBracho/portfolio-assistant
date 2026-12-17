@@ -18,11 +18,12 @@ from assistant.core.ports import (
     LeadOutcome,
     LookedUpSection,
     Lookup,
+    RouteHistory,
     Section,
     TurnRecord,
     Usage,
 )
-from assistant.core.turn import Reason
+from assistant.core.turn import COMPLEX, Reason
 
 LEAD_ID = uuid.UUID('0e1ead00-0000-4000-8000-000000000001')
 DEFAULT_USAGE = Usage(model_id='fake-model', input_tokens=10, output_tokens=5, stop_reason='end_turn')
@@ -48,8 +49,8 @@ class FakeInputClassifier:
 
 class FakeLanguageModel:
     """Answers every call with the same text and usage, and keeps the calls it received as (system prompt, history,
-    question); the tools, steps and timeout of each call go to `requests`. `script`, when given, is the completions
-    (or exceptions to raise) of the calls in order, and the last one repeats."""
+    question); the tools, steps, timeout and model of each call go to `requests`. `script`, when given, is the
+    completions (or exceptions to raise) of the calls in order, and the last one repeats."""
 
     def __init__(self, text='A fake answer.', usage=DEFAULT_USAGE, script=None):
         self.completion = Completion(text=text, usage=usage)
@@ -57,9 +58,13 @@ class FakeLanguageModel:
         self.calls = []
         self.requests = []
 
-    def complete(self, system_prompt, history, question, *, tools=(), steps=(), timeout=None, may_use_tools=True):
+    def complete(
+        self, system_prompt, history, question, *, tools=(), steps=(), timeout=None, may_use_tools=True, model=None
+    ):
         self.calls.append((system_prompt.text, history, question))
-        self.requests.append({'tools': tools, 'steps': steps, 'timeout': timeout, 'may_use_tools': may_use_tools})
+        self.requests.append(
+            {'tools': tools, 'steps': steps, 'timeout': timeout, 'may_use_tools': may_use_tools, 'model': model}
+        )
         if not self.script:
             return self.completion
         answer = self.script[min(len(self.requests), len(self.script)) - 1]
@@ -107,6 +112,9 @@ class FakeConversationStore:
         self.fail_on_memory_offered = False
         # Phase 6 (AD-40, AD-51): the cache keys each conversation's messages recorded, as the real store keeps them
         self.keys = {}
+        # Phase 6 (AD-16, AD-53): the route history each conversation reports beyond its saved records, and each query
+        self.route_histories = {}
+        self.route_history_calls = []
 
     def add_conversation(self):
         conversation_id = uuid.uuid4()
@@ -155,6 +163,17 @@ class FakeConversationStore:
         # As the real store: only an answered turn showed the offer's button (AD-43)
         if record.reason is Reason.ANSWERED and turn.memory_offer:
             self.offered.add(turn.conversation_id)
+
+    def route_history(self, conversation_id):
+        """As the real store: any message labelled `complex`, and the messages with route `complex` and a model call,
+        counted over the saved records, plus whatever `route_histories` sets for the conversation."""
+        self.route_history_calls.append(conversation_id)
+        base = self.route_histories.get(conversation_id, RouteHistory())
+        turns = [record.turn for record in self.saved if record.turn.conversation_id == conversation_id]
+        return RouteHistory(
+            complex_before=base.complex_before or any(turn.guard_complexity == COMPLEX for turn in turns),
+            strong_turns=base.strong_turns + sum(1 for turn in turns if turn.route == COMPLEX and turn.usages),
+        )
 
     def memory_offered(self, conversation_id):
         self.memory_offered_calls.append(conversation_id)

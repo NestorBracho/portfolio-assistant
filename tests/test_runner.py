@@ -8,10 +8,10 @@ import pytest
 
 from assistant.core.catalog import Catalog, CatalogEntry, EntryKind
 from assistant.core.messages import message_for
-from assistant.core.ports import Exchange, Knowledge, Section, Usage
+from assistant.core.ports import Exchange, Knowledge, RouteHistory, Section, Usage
 from assistant.core.runner import HISTORY_LIMIT, NoAnswerError, Runner
 from assistant.core.stages.kill_switch import KillSwitch
-from assistant.core.turn import Continue, Reason, Reply, StageFailed, ToolCallRecord
+from assistant.core.turn import COMPLEX, Continue, Reason, Reply, StageFailed, ToolCallRecord
 from tests.fakes import FakeClock, FakeConversationStore
 
 QUESTION = 'What did Nestor build last year?'
@@ -486,3 +486,74 @@ def test_a_stage_failing_after_billing_calls_is_recorded_with_them_and_the_cause
     assert (saved.reason, saved.error_kind, saved.answer) == (Reason.ERROR, 'StageFailedError', None)
     assert saved.turn.usages == (USAGE,)
     assert saved.turn.tool_calls == (record,)
+
+
+# Phase 6 (AD-16, AD-53): the route history, read over every earlier message
+
+
+def test_a_new_conversation_starts_with_no_complex_question_and_no_strong_turn(store, clock):
+    spy = Spy(then=answering)
+
+    Runner(store, clock, (spy,)).run(QUESTION, 'en')
+
+    assert (spy.turns[0].complex_before, spy.turns[0].strong_turns_before) == (False, 0)
+    assert store.route_history_calls == []
+
+
+def test_a_complex_thread_is_kept_past_the_loaded_history(store, clock):
+    conversation_id = store.add_conversation()
+    for number in range(HISTORY_LIMIT + 2):
+        store.add_message(conversation_id, f'Question {number}?', f'Answer {number}.')
+    # The complex question and the strong turns are older than the last HISTORY_LIMIT exchanges the history loads
+    store.route_histories[conversation_id] = RouteHistory(complex_before=True, strong_turns=4)
+    spy = Spy(then=answering)
+
+    Runner(store, clock, (spy,)).run(QUESTION, 'en', conversation_id)
+
+    [turn] = spy.turns
+    assert len(turn.history) == HISTORY_LIMIT
+    assert (turn.complex_before, turn.strong_turns_before) == (True, 4)
+    assert store.route_history_calls == [conversation_id]
+
+
+def test_the_route_history_counts_the_turns_the_runner_saved(store, clock):
+    conversation_id = store.add_conversation()
+
+    def strong(turn):
+        turn = replace(turn, guard_complexity=COMPLEX, route=COMPLEX, routed_model='strong')
+        return answering(turn)
+
+    Runner(store, clock, (strong,)).run(QUESTION, 'en', conversation_id)
+    spy = Spy(then=answering)
+    Runner(store, clock, (spy,)).run(QUESTION, 'en', conversation_id)
+
+    assert (spy.turns[0].complex_before, spy.turns[0].strong_turns_before) == (True, 1)
+
+
+def test_a_turn_served_without_a_model_call_is_not_a_strong_turn(store, clock):
+    # A turn answered from the answer cache (story 20.2) has route `complex` but no usage: the strong model did not
+    # answer it (AD-53)
+    conversation_id = store.add_conversation()
+
+    def served(turn):
+        return Continue(replace(turn, route=COMPLEX, routed_model='strong', answer=ANSWER))
+
+    Runner(store, clock, (served,)).run(QUESTION, 'en', conversation_id)
+    spy = Spy(then=answering)
+    Runner(store, clock, (spy,)).run(QUESTION, 'en', conversation_id)
+
+    assert spy.turns[0].strong_turns_before == 0
+
+
+def test_the_unsaved_turn_s_log_line_carries_the_route(store, clock, caplog):
+    store.fail_on_save = True
+
+    def routed(turn):
+        return answering(replace(turn, route=COMPLEX, routed_model='strong'))
+
+    with caplog.at_level(logging.ERROR):
+        Runner(store, clock, (routed,)).run(QUESTION, 'en')
+
+    [line] = [json.loads(record.getMessage()) for record in caplog.records if 'turn_not_saved' in record.getMessage()]
+    assert (line['route'], line['routed_model']) == (COMPLEX, 'strong')
+    assert (line['complex_before'], line['strong_turns_before']) == (False, 0)

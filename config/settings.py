@@ -444,6 +444,86 @@ if ANTHROPIC_MAX_TOKENS <= 300:
     raise ImproperlyConfigured(
         f'ANTHROPIC_MAX_TOKENS must be above 300, so a tool call fits, not {ANTHROPIC_MAX_TOKENS}'
     )
+
+# Phase 6 (FR126, AD-28): thinking and the output cap per answering model, as `model=value` pairs separated by commas.
+# Thinking is `disabled`, `between_tools` or `adaptive`, optionally followed by `:` and the effort (`low` to `max`).
+# Haiku 5.5 keeps thinking off under ANTHROPIC_MAX_TOKENS; Sonnet 5.5 refuses `disabled`, so its lowest setting,
+# `between_tools`, at effort `low`, under a cap raised by 1024 tokens for the short notes it writes between tool calls
+# (https://platform.claude.com/docs/en/build-with-claude/thinking, checked 2026-12-17). `disabled` and `between_tools`
+# are accepted at effort `high` or below. Both models must be named in both settings
+THINKING_TYPES = ('disabled', 'between_tools', 'adaptive')
+EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
+_OFF_EFFORTS = ('low', 'medium', 'high')
+STRONG_THINKING_ALLOWANCE = 1024
+# Models that answer `disabled` with a 400 (checked 2026-12-17, platform.claude.com/docs/en/build-with-claude/thinking)
+_REFUSE_DISABLED = ('claude-sonnet-5-5',)
+
+
+def _per_model(name, cheap, strong):
+    """`model=value` pairs from the environment; unset, the cheap model's value `cheap` and the strong one's `strong`
+    (the cheap one's alone when both settings name the same model). A model named twice or a pair without `=` is
+    refused."""
+    raw = env.str(name, default='').strip()
+    if not raw:
+        return {ANTHROPIC_MODEL_STRONG: strong, ANTHROPIC_MODEL_CHEAP: cheap}
+    pairs = {}
+    for item in raw.split(','):
+        if not item.strip():
+            continue
+        model, sep, value = (part.strip() for part in item.partition('='))
+        if not sep or not model or not value:
+            raise ImproperlyConfigured(f'{name} must be model=value pairs separated by commas, not {item.strip()!r}')
+        if model in pairs:
+            raise ImproperlyConfigured(f'{name} names {model!r} twice')
+        pairs[model] = value
+    for model in (ANTHROPIC_MODEL_CHEAP, ANTHROPIC_MODEL_STRONG):
+        if model not in pairs:
+            raise ImproperlyConfigured(f'{name} must give a value for {model!r}')
+    return pairs
+
+
+def _thinking(model, value):
+    kind, _, effort = (part.strip() for part in value.partition(':'))
+    if kind not in THINKING_TYPES:
+        raise ImproperlyConfigured(f'MODEL_THINKING for {model!r} must be one of {", ".join(THINKING_TYPES)}')
+    if effort and effort not in EFFORTS:
+        raise ImproperlyConfigured(f'MODEL_THINKING for {model!r}: the effort must be one of {", ".join(EFFORTS)}')
+    if effort and kind != 'adaptive' and effort not in _OFF_EFFORTS:
+        raise ImproperlyConfigured(f'MODEL_THINKING for {model!r}: {kind} is accepted at effort high or below')
+    if kind == 'disabled' and model in _REFUSE_DISABLED:
+        raise ImproperlyConfigured(f'MODEL_THINKING: {model!r} refuses disabled thinking; use between_tools')
+    return {'type': kind, 'effort': effort or None}
+
+
+def _max_tokens(model, value):
+    if not (value.isascii() and value.isdigit()) or int(value) <= 300:
+        raise ImproperlyConfigured(f'MODEL_MAX_TOKENS for {model!r} must be a whole number above 300, not {value!r}')
+    return int(value)
+
+
+def _default_thinking(model):
+    """Off, or as near off as the model accepts: between tool calls, at low effort."""
+    return 'between_tools:low' if model in _REFUSE_DISABLED else 'disabled'
+
+
+MODEL_THINKING = {
+    model: _thinking(model, value)
+    for model, value in _per_model(
+        'MODEL_THINKING', _default_thinking(ANTHROPIC_MODEL_CHEAP), _default_thinking(ANTHROPIC_MODEL_STRONG)
+    ).items()
+}
+MODEL_MAX_TOKENS = {
+    model: _max_tokens(model, value)
+    for model, value in _per_model(
+        'MODEL_MAX_TOKENS', str(ANTHROPIC_MAX_TOKENS), str(ANTHROPIC_MAX_TOKENS + STRONG_THINKING_ALLOWANCE)
+    ).items()
+}
+
+# The router (FR125, AD-53): off by default, so every turn goes to the cheap model. Read once at startup, like the kill
+# switch; docs/runbook.md, "Switching the router", changes it on the instance and in CI's Actions variable together.
+# ROUTER_MAX_STRONG_TURNS is how many of a conversation's messages the strong model may answer
+ROUTER_ENABLED = env.bool('ROUTER_ENABLED', default=False)
+ROUTER_MAX_STRONG_TURNS = _positive_int('ROUTER_MAX_STRONG_TURNS', '6')
 # The spending cap (FR11, ADR 2): once the month's spend in UTC reaches it, every turn gets the static
 # `budget_reached` reply and the model is never called. 0 blocks every turn
 ANTHROPIC_MONTHLY_BUDGET_EUR = _decimal('ANTHROPIC_MONTHLY_BUDGET_EUR', '10', positive=False)

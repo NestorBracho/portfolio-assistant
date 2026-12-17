@@ -61,14 +61,15 @@ SCRIPTED_MODEL = 'scripted'
 
 class ScriptedModel:
     """A `LanguageModel` that asks, call after call, for each round of `rounds` (the tool calls of one model call),
-    then answers every later call with `text`, at no cost. Keeps the calls it received and the tool steps each one
-    carried."""
+    then answers every later call with `text`, at no cost. Keeps the calls it received, the tool steps each one
+    carried and the model each one asked for (story 21.1)."""
 
     def __init__(self, text: str, rounds: Sequence[Sequence[ToolUse]] = ()):
         self._text = text
         self._rounds = tuple(tuple(round_) for round_ in rounds)
         self.calls: list[tuple[str, tuple[Exchange, ...], str]] = []
         self.steps: list[tuple[ToolStep, ...]] = []
+        self.models: list[str | None] = []
 
     def complete(
         self,
@@ -80,9 +81,11 @@ class ScriptedModel:
         steps: tuple[ToolStep, ...] = (),
         timeout: float | None = None,
         may_use_tools: bool = True,
+        model: str | None = None,
     ) -> Completion:
         self.calls.append((system_prompt.text, history, question))
         self.steps.append(steps)
+        self.models.append(model)
         number = len(self.calls)
         if number <= len(self._rounds):
             usage = Usage(model_id=SCRIPTED_MODEL, input_tokens=0, output_tokens=0, stop_reason='tool_use')
