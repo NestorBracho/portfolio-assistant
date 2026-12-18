@@ -442,7 +442,10 @@ def test_a_known_model_takes_its_own_default_price_whichever_slot_names_it(monke
 
 def test_opus_is_known_with_its_cache_rates(monkeypatch):
     _without_prices(monkeypatch)
-    module = _load_settings(monkeypatch, ANTHROPIC_MODEL_STRONG='claude-opus-5-5', **SETTINGS)
+    # Opus as the strong model needs another strong judge (story 22.1)
+    module = _load_settings(
+        monkeypatch, ANTHROPIC_MODEL_STRONG='claude-opus-5-5', EVAL_JUDGE_MODEL_STRONG='claude-sonnet-5-5', **SETTINGS
+    )
     assert module.MODEL_PRICES.price_for('claude-opus-5-5') == ModelPrice(
         Decimal('4'), Decimal('20'), Decimal('5'), Decimal('0.20')
     )

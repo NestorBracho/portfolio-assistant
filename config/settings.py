@@ -563,7 +563,8 @@ def _confidential_terms():
 
 
 # Evaluation (FR26-FR39, ADR 9). CONFIDENTIAL_TERMS is never logged or printed, and nothing but `evals` and the core's
-# matcher sees it. EVAL_JUDGE_MODEL is the judge's model (AD-23); EVAL_RUN_BUDGET_EUR is the most one run may spend
+# matcher sees it. EVAL_JUDGE_MODEL is the judge's model (AD-23), EVAL_JUDGE_MODEL_STRONG the judge of the strong
+# model's answers (story 22.1); EVAL_RUN_BUDGET_EUR is the most one run may spend
 # (AD-27). EVAL_IN_CI comes from the CI variable GitHub Actions sets: there a case placeholder with no term fails the
 # run instead of skipping the case, and `run_evals` (epic 9) will fail on an empty term list (AD-24)
 CONFIDENTIAL_TERMS = _confidential_terms()
@@ -578,17 +579,27 @@ if REQUIRE_CONFIDENTIAL_TERMS and not CONFIDENTIAL_TERMS:
 EVAL_JUDGE_MODEL = env.str('EVAL_JUDGE_MODEL', default='claude-sonnet-5-5').strip()
 if not EVAL_JUDGE_MODEL:
     raise ImproperlyConfigured('EVAL_JUDGE_MODEL must name a Claude model, such as claude-sonnet-5-5')
+# Phase 6 (FR128, AD-23; story 22.1): the judge of every case the strong model answered, so Clio is never graded by the
+# model that answered. It must not be ANTHROPIC_MODEL_STRONG, which is the whole point of it
+EVAL_JUDGE_MODEL_STRONG = env.str('EVAL_JUDGE_MODEL_STRONG', default='claude-opus-5-5').strip()
+if not EVAL_JUDGE_MODEL_STRONG:
+    raise ImproperlyConfigured('EVAL_JUDGE_MODEL_STRONG must name a Claude model, such as claude-opus-5-5')
+if EVAL_JUDGE_MODEL_STRONG == ANTHROPIC_MODEL_STRONG:
+    raise ImproperlyConfigured(
+        'EVAL_JUDGE_MODEL_STRONG is ANTHROPIC_MODEL_STRONG: the strong model would judge its own answers; name another '
+        'model, such as claude-opus-5-5'
+    )
 EVAL_RUN_BUDGET_EUR = _decimal('EVAL_RUN_BUDGET_EUR', '1', positive=True)
 EVAL_IN_CI = env.bool('CI', default=False)
 
 
-def _judge_price(model_id):
-    """The judge's price (AD-23): EVAL_JUDGE_PRICE_{INPUT,OUTPUT}_USD_PER_MTOK when set, both or neither; else the
+def _judge_price(model_id, prefix='EVAL_JUDGE'):
+    """A judge's price (AD-23): {prefix}_PRICE_{INPUT,OUTPUT}_USD_PER_MTOK when set, both or neither; else the
     price already configured for that model; else its known list price; else None, which `evals.judge` refuses
     before any call. A set price that differs from the one already configured for the model is refused, so one model
     never has two prices. The cache rates (FR114) are always inherited: the ones configured for the model, else its
     known ones, else none, and a call of it with cache tokens then counts at the ceiling."""
-    names = tuple(f'EVAL_JUDGE_PRICE_{side}_USD_PER_MTOK' for side in ('INPUT', 'OUTPUT'))
+    names = tuple(f'{prefix}_PRICE_{side}_USD_PER_MTOK' for side in ('INPUT', 'OUTPUT'))
     given = [bool(env.str(name, default='').strip()) for name in names]
     try:
         configured = MODEL_PRICES.price_for(model_id)
@@ -618,9 +629,19 @@ def _judge_price(model_id):
 # The prices evaluation runs are priced with: MODEL_PRICES' models plus the judge's, kept apart from MODEL_PRICES so
 # the judge never changes the visitors' cap or its ceiling (AD-7, AD-15). The judge is absent when it has no price
 _EVAL_JUDGE_PRICE = _judge_price(EVAL_JUDGE_MODEL)
+# The strong judge (story 22.1) is priced the same way, with EVAL_JUDGE_STRONG_PRICE_{INPUT,OUTPUT}_USD_PER_MTOK; one
+# model named by both judges must have one price
+_EVAL_JUDGE_STRONG_PRICE = _judge_price(EVAL_JUDGE_MODEL_STRONG, 'EVAL_JUDGE_STRONG')
+if (
+    EVAL_JUDGE_MODEL_STRONG == EVAL_JUDGE_MODEL
+    and None not in (_EVAL_JUDGE_PRICE, _EVAL_JUDGE_STRONG_PRICE)
+    and _EVAL_JUDGE_PRICE != _EVAL_JUDGE_STRONG_PRICE
+):
+    raise ImproperlyConfigured('EVAL_JUDGE_MODEL and EVAL_JUDGE_MODEL_STRONG name the same model at two prices')
 EVAL_PRICES = Prices(
     per_model={
         **MODEL_PRICES.per_model,
+        **({EVAL_JUDGE_MODEL_STRONG: _EVAL_JUDGE_STRONG_PRICE} if _EVAL_JUDGE_STRONG_PRICE is not None else {}),
         **({EVAL_JUDGE_MODEL: _EVAL_JUDGE_PRICE} if _EVAL_JUDGE_PRICE is not None else {}),
     },
     usd_to_eur=MODEL_PRICES.usd_to_eur,

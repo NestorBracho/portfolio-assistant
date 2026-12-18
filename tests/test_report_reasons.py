@@ -138,6 +138,7 @@ def test_the_routes_block_counts_the_routes_and_the_models():
     assert routes_block(ROUTED) == {
         'routes': {'complex': 1, 'none': 1, 'simple': 2},
         'models': {'claude-haiku-5-5': 2, 'claude-sonnet-5-5': 1, 'none': 1},
+        'judges': {'none': 4},
     }
 
 

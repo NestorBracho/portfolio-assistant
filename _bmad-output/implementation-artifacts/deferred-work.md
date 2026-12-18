@@ -54,3 +54,18 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-21-1-the-router-chooses-the-model-per-turn.md`
   summary: (Closed by story 20.2: the key holds `turn.routed_model`, and `cache` runs right after `router`.) The answer cache's key must take `turn.routed_model` (story 21.1's criterion, left to whichever of 20.2 and 21.1 lands second). 21.1 landed first, so story 20.2 adds it: the `cache` stage runs after `router`, and its key includes the routed model, so an answer written by one model is never served for a turn routed to the other.
   evidence: `config/wiring.py` now puts `cache` right after `router`; `core/answer_cache.key_parts` holds `turn.routed_model`; `tests/test_wiring.py` asserts the order and `tests/test_answer_cache.py` that a turn routed to another model gets another key.
+- source_spec: `_bmad-output/implementation-artifacts/spec-22-1-sonnet-s-answers-are-judged-by-a-model-that-did-not-write-them.md`
+  summary: Check that the grounded and personality sentences an agreement review uses are the ones the sample run judged (a hash in the report).
+  evidence: export/compare take the texts from evals.judge at export time; a sentence change between run and export would go unnoticed.
+- source_spec: `_bmad-output/implementation-artifacts/spec-22-1-sonnet-s-answers-are-judged-by-a-model-that-did-not-write-them.md`
+  summary: Report the strong judge's agreement by route, and warn when an expected-complex sample case did not take the complex route.
+  evidence: agreement pools Opus's verdicts on Sonnet's and Haiku's answers; a mislabelled complex case would shrink what the gate measures.
+- source_spec: `_bmad-output/implementation-artifacts/spec-22-1-sonnet-s-answers-are-judged-by-a-model-that-did-not-write-them.md`
+  summary: Keep a criterion in a review when the case's own judge errored but the second judge gave a verdict.
+  evidence: build_review lists only the own judge's non-error criteria, so the second judge's verdict there is neither compared nor counted.
+- source_spec: `_bmad-output/implementation-artifacts/spec-22-1-sonnet-s-answers-are-judged-by-a-model-that-did-not-write-them.md`
+  summary: Check whether a router-on gating run still fits EVAL_RUN_BUDGET_EUR now that each turn is estimated at the strong judge, before the router is turned on.
+  evidence: the test fixture's router-on run no longer fitted 1 EUR (story 22.1 journal entry).
+- source_spec: `_bmad-output/implementation-artifacts/spec-22-1-sonnet-s-answers-are-judged-by-a-model-that-did-not-write-them.md`
+  summary: Test the sample run's printed ceiling figures and the two-judge budget guard in _attempt.
+  evidence: only the wording of the ceiling line is asserted.

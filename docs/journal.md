@@ -1165,6 +1165,21 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   came back to 14 of 14 on 20.2's, with nothing touched in between. The rule set in #128 holds: a category that needs a
   second look in two consecutive full runs is a defect to investigate; one run at the floor is noise. Source: runs
   50074969790, 50096174678.
+- **A stored report cannot be judged again.** The plan was to have Opus re-judge the answers of a past run, for free
+  answers. But the report keeps the sections' ids, not the text the judge read, nor what the tools returned; rebuilding
+  that knowledge would grade the answer against something else. So the agreement sample is its own run: each answer is
+  judged by both judges in the same pass, with the same request, and Nestor labels that one report. Sonnet's verdicts on
+  personality come from the same answers at no extra labelling. Source: evals/management/commands/run_evals.py,
+  `--cases sample`; story 22.1.
+- **The judge is chosen from the route, so a price ceiling moves with it.** Picking Opus only for the `complex` route
+  keeps a router-off run exactly as it was, every case on Sonnet. But the budget's estimate before a turn cannot know the
+  route, so with the router on it prices the judgement at the dearer judge; the test fixture's run of five cases no
+  longer fitted 1 EUR. The real figure is in the cost table's new rows, split by judge. Source: evals/budget.py,
+  `by_judge`; tests/test_run_evals.py; story 22.1.
+- **The tests that only run in CI can run here after all.** Docker was running this time, with the pgvector image
+  already pulled, so a throwaway database on another port ran `test_run_evals.py` locally (109 tests) before pushing.
+  It caught three things the pure tests could not: the router-on fixture's budget, the ceiling price that now includes
+  Opus, and a test that patched `_run_case` with the old signature. Source: story 22.1.
 
 ## Open questions for the post
 
