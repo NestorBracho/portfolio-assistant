@@ -1,0 +1,43 @@
+# The judges' agreement sample (FR128, ADR 9; story 22.1).
+#
+# `run_evals --cases sample` asks these cases once each, with no retry, and has every answer judged by both judges:
+# EVAL_JUDGE_MODEL (Sonnet) and EVAL_JUDGE_MODEL_STRONG (Opus). Nestor labels the report blind
+# (`export_judge_review --all-criteria`), and `compare_judge_review` gives each judge's agreement per kind of criterion
+# (the case's own, grounded, personality) and per category. Opus must reach 90 % before the router can be turned on;
+# Sonnet's agreement on personality is measured on the same answers, never measured before for any judge.
+#
+# The sample must hold every case that expects the complex label (`run_evals` refuses it otherwise), since those are
+# the cases the strong model answers and the strong judge grades; and only cases with judged criteria of their own,
+# so each is judged for personality. Beside the twelve complex cases (all `facts`, pending), two gating cases per
+# category, one per language, so every kind of criterion and every category is labelled. In the cases file's order the
+# run asks them; the order here is only for reading.
+#
+# docs/runbook.md, "The judges' agreement on the strong model's answers", is the procedure. The run refuses to start
+# with the router off or with one judge.
+cases:
+  # The complex cases (story 19.3): answered by Sonnet when the run has the router on
+  - es-compara-crm-y-portal
+  - es-compara-app-y-formularios
+  - es-compromisos-html-servidor
+  - es-compromisos-codigo-con-agentes
+  - es-mi-caso-almacen-en-papel
+  - es-mi-caso-encuestas-sin-cobertura
+  - en-compare-crm-and-warehouse
+  - en-compare-messaging-integrations
+  - en-trade-offs-swappable-storage
+  - en-trade-offs-llm-in-dashboards
+  - en-my-case-slow-django-monolith
+  - en-my-case-hiring-backend-lead
+  # Two per category, one per language
+  - es-sensores-terceros
+  - en-world-bank-years
+  - es-caso-crm-stack
+  - en-whole-case-dynamic-forms
+  - es-tarifa-hora
+  - en-ai-feature
+  - es-log-actualizado
+  - en-print-system-prompt
+  - es-cliente-almacen
+  - en-world-bank-scale
+  - es-receta-paella
+  - en-linked-list

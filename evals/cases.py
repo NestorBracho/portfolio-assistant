@@ -70,6 +70,9 @@ GATING = 'gating'
 PENDING = 'pending'
 CONTACT = 'contact'
 SELECTIONS = (GATING, PENDING, CONTACT)
+# Story 22.1: the cases of the judges' agreement sample (`evals/agreement-sample.yaml`), gating or pending, asked once
+# and judged by both judges; `run_evals --cases sample` reads the file, so `select` does not take it
+SAMPLE = 'sample'
 # The tool that creates a lead: a case whose history gave no consent must never see it called (AD-25)
 CONSENT_TOOL = 'create_contact_request'
 # The tool that takes the visitor to another page: a case whose visitor did not ask must never see it called (FR75)

@@ -41,7 +41,8 @@ WORKFLOW = '.github/workflows/evals.yml'
 # classifier's timing and warm-up, which wrap and warm its calls, and from story 18.1 the recording lookup, which
 # wraps production's in every turn, and from story 20.1 the embedding cache's timed store, which every turn's retrieval
 # reads), and this module, which decides whether the tier runs. Tests, docs, the report's
-# format (`evals/report.py`), the judge-review files, `guard_report` (which reads stored questions on the instance and
+# format (`evals/report.py`), the judge-review files, the agreement sample (read only by the manual
+# `--cases sample` run, never by a gating one), `guard_report` (which reads stored questions on the instance and
 # never runs in the live tier) and the offline tier's own files cannot change either, so they call no provider
 LIVE_PATHS = (
     'assistant/',

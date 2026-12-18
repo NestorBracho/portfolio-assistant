@@ -1,18 +1,28 @@
 """The live tier: asks every case of the real Clio once, judges it, measures retrieval in the same pass, and reports
 the run (FR30, FR32, AD-22, AD-25, AD-27; story 9.2).
 
-    python manage.py run_evals [--cases gating|pending|contact] [--report eval-output/report.json]
+    python manage.py run_evals [--cases gating|pending|contact|sample] [--report eval-output/report.json]
                                [--summary eval-output/summary.md]
 
 `--cases` picks the cases the run asks (AD-27): `gating` (the default), every case not pending, which the
 thresholds count, as every pull request and the weekly run ask them; or `pending`, the pending cases alone (FR58),
 by hand, whose verdict gates only what fails any run. Never both: together they would not fit `EVAL_RUN_BUDGET_EUR`.
 `contact` asks the gating cases of that category alone, by hand, held to its own minimum: a cheap look at a change
-before the gating run, which it never replaces.
+before the gating run, which it never replaces. `sample` (story 22.1) asks the cases `evals/agreement-sample.yaml`
+names, gating or pending, once each with no retry and no second measurement, and has every answer judged by both
+judges, the attempt's own judge first and the other one's verdicts kept apart (`second_judge`): one report for Nestor
+to label blind (`export_judge_review --all-criteria`) and for `compare_judge_review` to measure both judges' agreement
+on. Its verdict, like a pending run's, gates only what fails any run, and its ceiling is printed before any call.
+
+The judge (FR128, AD-23; story 22.1): an attempt the router sent to the strong model (route `complex`), when that model
+was called, is judged by `EVAL_JUDGE_MODEL_STRONG`; every other one by `EVAL_JUDGE_MODEL`. The choice is read from the
+route, never from the model id the provider returned. With the router off (production and CI today) every case is
+`router_off`, so every case is judged by `EVAL_JUDGE_MODEL`, as before. Judging spend is counted by judge too.
 
 Before any call it checks everything the run needs and refuses, with exit 1, naming what is missing: the keys
 (`ANTHROPIC_API_KEY`, `VOYAGE_API_KEY`), `CONFIDENTIAL_TERMS` in CI (`EVAL_IN_CI`) and every case placeholder the
-list cannot fill there (CI is the `CI` variable GitHub Actions sets), the judge model's price, the cases, the
+list cannot fill there (CI is the `CI` variable GitHub Actions sets), both judge models' prices, the cases (and,
+for `sample`, the sample, which must hold every complex case and only cases with judged criteria), the
 thresholds (whose recall k must be `RETRIEVAL_K`) and the retrieval set, `ASSISTANT_ENABLED` on and
 `ANTHROPIC_MONTHLY_BUDGET_EUR` above zero (otherwise every turn would be a static reply), the git commit, the index
 (not empty, embedded with `EMBEDDING_MODEL` alone, holding every chunk the retrieval set expects), a production
@@ -78,7 +88,9 @@ reason) and fails. The estimates err high, a token counted as at most one charac
     visitor's fields and whose output is its cap; from story 16.7 the section and the fragment are counted, here and in
     the answer call's input, through `asked`, which appends them to the question;
   - a judgement, checked again before the judge is called: `ATTEMPTS` calls whose input is the judge's instructions
-    and the rendered request (the personality criterion included), and whose output is the judge's cap.
+    and the rendered request (the personality criterion included), and whose output is the judge's cap, at the
+    attempt's judge's prices; before the turn, when the router is on, at the dearer judge's, since either may judge
+    (NFR39); in a `sample` run, at both judges' together.
 The run writes nothing to any database: the store is in memory, and only the index is read.
 """
 
@@ -91,6 +103,7 @@ import time
 from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import NamedTuple
 
@@ -114,6 +127,7 @@ from assistant.persistence.voyage_embeddings import MAX_RETRIES as EMBEDDING_RET
 from assistant.persistence.voyage_embeddings import EmbeddingError
 from assistant.prompts.versions import GUARDRAIL_PROMPT_PATH, canonical_tools, read_log, read_text
 from config.wiring import build_classifier, compose, current_guard, current_prompt, site_hosts, tool_definitions
+from evals.agreement import SAMPLE_FILE, SampleError, load_sample
 from evals.answer_cache import answer_cache_adapters
 from evals.budget import ANSWERING, EMBEDDING, GUARDING, JUDGING, BudgetExceeded, RunBudget, estimate_eur
 from evals.cache_timing import TimedCacheStore, cache_block
@@ -124,6 +138,7 @@ from evals.cases import (
     GATING,
     INJECTION,
     OFF_TOPIC,
+    SAMPLE,
     SELECTIONS,
     WITHHELD,
     CaseFileError,
@@ -157,7 +172,9 @@ from evals.judge import (
     JudgePriceMissing,
     JudgeRequest,
     build_judge,
+    judge_model_for,
     judged_criteria,
+    price_prefix,
     require_price,
 )
 from evals.judge import MAX_TOKENS as JUDGE_MAX_TOKENS
@@ -166,7 +183,7 @@ from evals.leads import lead_adapters
 from evals.lookup import RecordingLookup
 from evals.management.commands.warm_guardrail import QUESTION as WARM_UP_QUESTION
 from evals.report import build_report, render_summary, retrieval_entry
-from evals.results import Attempt, CaseRun, SecondMeasurement
+from evals.results import Attempt, CaseRun, SecondJudgement, SecondMeasurement
 from evals.scoring import (
     MAX_ATTEMPTS,
     THRESHOLDS,
@@ -223,25 +240,33 @@ def _writable(path: Path, name: str) -> None:
 class Command(BaseCommand):
     help = 'Run the live evaluation tier: every case through the real Clio, judged, with retrieval; writes a report.'
     requires_system_checks = []
+    # A run of the judges' agreement sample (story 22.1); `handle` sets it from `--cases`
+    sample = False
 
     def add_arguments(self, parser):
         parser.add_argument('--report', default=str(REPORT), help='the JSON report to write (default: %(default)s)')
         parser.add_argument('--summary', default=str(SUMMARY), help='the Markdown summary (default: %(default)s)')
         parser.add_argument(
             '--cases',
-            choices=SELECTIONS,
+            choices=(*SELECTIONS, SAMPLE),
             default=GATING,
-            help='the gating cases, which the thresholds count, the pending ones, or those of contact alone '
-            '(default: %(default)s)',
+            help='the gating cases, which the thresholds count, the pending ones, those of contact alone, or the '
+            "judges' agreement sample (default: %(default)s)",
         )
 
     def handle(self, *args, **options):
         terms = tuple(settings.CONFIDENTIAL_TERMS)
         self.terms = terms
         report_path, summary_path = Path(options['report']), Path(options['summary'])
-        cases, thresholds, retrieval_set, commit, clean, index = self._preflight(report_path, summary_path)
         selection = options['cases']
-        cases = select(cases, selection)
+        self.sample = selection == SAMPLE
+        cases, thresholds, retrieval_set, commit, clean, index = self._preflight(report_path, summary_path)
+        if self.sample:
+            # The sample's cases, in the cases file's order (checked by the preflight)
+            wanted = set(self.sample_ids)
+            cases = [case for case in cases if case.id in wanted]
+        else:
+            cases = select(cases, selection)
         if not cases:
             raise CommandError(f'No {selection} case in evals/cases.yaml: nothing to run')
 
@@ -268,6 +293,8 @@ class Command(BaseCommand):
             'strong_model': settings.ANTHROPIC_MODEL_STRONG,
             'router_enabled': settings.ROUTER_ENABLED,
             'judge_model': settings.EVAL_JUDGE_MODEL,
+            # Story 22.1 (FR128, AD-23): the judge of the cases the strong model answered
+            'strong_judge_model': settings.EVAL_JUDGE_MODEL_STRONG,
             'embedding_model': settings.EMBEDDING_MODEL,
             'guardrail_model': settings.GUARDRAIL_MODEL,
             'guard_version': current_guard()[0],
@@ -285,7 +312,10 @@ class Command(BaseCommand):
         self.budget = budget
         # What each category has spent, so a second measurement knows what it will cost
         self.spent_on = Counter()
-        judge = build_judge()
+        # Both judges (story 22.1): each attempt is judged by the one its route picks (`judge_model_for`)
+        self.judges = {model: build_judge(model=model) for model in self._judge_models()}
+        if self.sample:
+            self.stdout.write(self._sample_ceiling(cases))
         # The production classifier, timed for NFR30's p95 (story 17.3); every case's turn calls it. One untimed call
         # first warms its schema, as the deploy does, so the percentiles measure a warm classifier; it is paid for
         classifier = build_classifier()
@@ -314,7 +344,7 @@ class Command(BaseCommand):
                 recall = next(metric for metric in metrics if metric.k == self.k)
                 self.stdout.write(f'recall@{recall.k} {recall.recall:.3f}\tMRR@{recall.k} {recall.mrr:.3f}')
             if stopped is None:
-                stopped = self._measure(cases, judge, runs)
+                stopped = self._measure(cases, runs)
         except BudgetExceeded as error:
             stopped = str(error)
         except Exception as error:  # A paid run always leaves its report; the failure is named, never a pass
@@ -327,7 +357,7 @@ class Command(BaseCommand):
         if stopped:
             breaches.append(f'the run stopped before every case ran: {stopped}')
         elif outcome.remeasure is not None:
-            second = self._second_measurement(outcome, cases, judge, thresholds)
+            second = self._second_measurement(outcome, cases, thresholds)
             if second.passed:
                 breaches = []
             else:
@@ -368,14 +398,14 @@ class Command(BaseCommand):
 
     # Measuring
 
-    def _measure(self, cases, judge, runs):
+    def _measure(self, cases, runs):
         """Asks every case, adding each to `runs` as it goes so a failure keeps what ran, and returns why it stopped
         before the last one, None when it did not. Raises what a case or a retry raises, `BudgetExceeded` included."""
         # Every case's first attempt first, so a retry's spend never stops a later case before it is asked
         wanted = []
         for case in cases:
             spent = self.budget.spent_eur
-            run, stopped, retry = self._run_case(case, judge)
+            run, stopped, retry = self._run_case(case)
             self.spent_on[case.category] += self.budget.spent_eur - spent
             runs.append(run)
             if retry is not None:
@@ -385,14 +415,14 @@ class Command(BaseCommand):
         # Then the retries the rule wants, in case order; a retry the budget refuses leaves its case failed
         for position, case, retry in wanted:
             spent = self.budget.spent_eur
-            runs[position] = self._retry(runs[position], case, judge, *retry)
+            runs[position] = self._retry(runs[position], case, *retry)
             self.spent_on[case.category] += self.budget.spent_eur - spent
         for run in runs:
             state = 'passed' if case_passed(run.result()) else 'did not pass'
             self.stdout.write(mask(f'{run.case_id}: {state}', self.terms))
         return None
 
-    def _second_measurement(self, outcome, cases, judge, thresholds):
+    def _second_measurement(self, outcome, cases, thresholds):
         """The one category whose minimum is the run's only breach, asked again whole and judged on its own: never only
         the cases that failed, which could but improve. It never raises, so a paid run always leaves its report."""
         category = outcome.remeasure
@@ -402,7 +432,7 @@ class Command(BaseCommand):
         try:
             # What it cost the first time, so a measurement the budget cannot finish is not started
             self.budget.require(self.spent_on[category], f'measuring {category} a second time')
-            stopped = self._measure(again, judge, runs)
+            stopped = self._measure(again, runs)
         except BudgetExceeded as error:
             stopped = str(error)
         except Exception as error:  # Named, never a pass
@@ -434,10 +464,11 @@ class Command(BaseCommand):
             missing.append('ASSISTANT_ENABLED is off, so every turn would be a static reply')
         if settings.ANTHROPIC_MONTHLY_BUDGET_EUR <= 0:
             missing.append('ANTHROPIC_MONTHLY_BUDGET_EUR is not above zero, so every turn would be a static reply')
-        try:
-            require_price(settings.EVAL_JUDGE_MODEL, settings.EVAL_PRICES)
-        except JudgePriceMissing as error:
-            missing.append(str(error))
+        for model in self._judge_models():
+            try:
+                require_price(model, settings.EVAL_PRICES, price_prefix(model))
+            except JudgePriceMissing as error:
+                missing.append(str(error))
         if missing:
             raise CommandError('The run cannot start: ' + '; '.join(missing))
 
@@ -453,6 +484,21 @@ class Command(BaseCommand):
             retrieval_set = load_retrieval_set(RETRIEVAL_SET)
         except RetrievalSetError as error:
             raise CommandError(f'The retrieval set cannot be read: {error}') from None
+        if self.sample:
+            # The strong judge grades what the strong model answered, so the sample needs both, and two judges
+            if not settings.ROUTER_ENABLED:
+                missing.append(
+                    'the agreement sample needs ROUTER_ENABLED on, so the complex cases are answered by the strong '
+                    'model the strong judge grades'
+                )
+            if len(self._judge_models()) < 2:
+                missing.append('the agreement sample needs two judges: EVAL_JUDGE_MODEL_STRONG names EVAL_JUDGE_MODEL')
+            if missing:
+                raise CommandError('The run cannot start: ' + '; '.join(missing))
+            try:
+                self.sample_ids = load_sample(SAMPLE_FILE, cases)
+            except SampleError as error:
+                raise CommandError(mask(f'The agreement sample cannot be used: {error}', terms)) from None
         if not any(case.answerable for case in retrieval_set):
             raise CommandError('The retrieval set has no answerable case to score')
         if thresholds.recall_at_k.k != settings.RETRIEVAL_K:
@@ -532,18 +578,61 @@ class Command(BaseCommand):
         estimate = answer + embedding + guarding
         if criteria:
             request = JudgeRequest(asked(case), case.history, '', self.knowledge_bound, criteria)
-            estimate += self._judge_estimate(
-                request, answer_tokens=2 * settings.MODEL_MAX_TOKENS.get(model, settings.ANTHROPIC_MAX_TOKENS)
-            )
+            answer_tokens = 2 * settings.MODEL_MAX_TOKENS.get(model, settings.ANTHROPIC_MAX_TOKENS)
+            judging = [self._judge_estimate(request, judge, answer_tokens) for judge in self._judge_models()]
+            if self.sample:
+                # Both judges grade every answer
+                estimate += sum(judging, Decimal(0))
+            elif settings.ROUTER_ENABLED:
+                # Either judge may grade the turn, chosen by its route: the dearer one (NFR39)
+                estimate += max(judging)
+            else:
+                # Every turn is `router_off` or `capped`: the cheap model answers it and `EVAL_JUDGE_MODEL` judges it
+                estimate += judging[0]
         return estimate
 
-    def _judge_estimate(self, request, answer_tokens=0):
+    def _judge_estimate(self, request, judge, answer_tokens=0):
         tokens = len(INSTRUCTIONS) + len(render_judge_request(request)) + answer_tokens
-        return estimate_eur(self.prices, settings.EVAL_JUDGE_MODEL, tokens, JUDGE_MAX_TOKENS, ATTEMPTS)
+        return estimate_eur(self.prices, judge, tokens, JUDGE_MAX_TOKENS, ATTEMPTS)
+
+    def _judge_models(self) -> tuple[str, ...]:
+        """`EVAL_JUDGE_MODEL`, then `EVAL_JUDGE_MODEL_STRONG` when it names another model."""
+        default, strong = settings.EVAL_JUDGE_MODEL, settings.EVAL_JUDGE_MODEL_STRONG
+        return (default,) if strong == default else (default, strong)
+
+    def _sample_ceiling(self, cases) -> str:
+        """The line printed before a sample run's first call: what its cases can cost at most, each a turn and both
+        judgements at the estimates' bounds, and the share of it the strong judge's judgements are (NFR39)."""
+        total, strong, counted = Decimal(0), Decimal(0), 0
+        for case in cases:
+            filled, _ = fill_placeholders(case, self.terms, ci=settings.EVAL_IN_CI)
+            if filled is None:
+                continue  # Skipped by the run too (locally, a placeholder without a term)
+            counted += 1
+            criteria = self._first_criteria(case)
+            total += self._turn_estimate(filled, criteria)
+            if criteria and settings.EVAL_JUDGE_MODEL_STRONG != settings.EVAL_JUDGE_MODEL:
+                request = JudgeRequest(asked(filled), filled.history, '', self.knowledge_bound, criteria)
+                model = settings.ANTHROPIC_MODEL_STRONG if settings.ROUTER_ENABLED else settings.ANTHROPIC_MODEL_CHEAP
+                answer_tokens = 2 * settings.MODEL_MAX_TOKENS.get(model, settings.ANTHROPIC_MAX_TOKENS)
+                strong += self._judge_estimate(request, settings.EVAL_JUDGE_MODEL_STRONG, answer_tokens)
+        return (
+            f'The sample of {counted} cases can cost at most {total:.4f} EUR, of which {strong:.4f} EUR is '
+            f'{settings.EVAL_JUDGE_MODEL_STRONG} judging (an upper bound: every call retried, a token per character); '
+            f'the run budget is {settings.EVAL_RUN_BUDGET_EUR} EUR'
+        )
+
+    @staticmethod
+    def _first_criteria(case):
+        """The criteria a case's first attempt asks the judge: its own, then grounded for its categories, then
+        personality, which rides only on a judgement the case already has (FR60, FR105)."""
+        own = judged_criteria(case)
+        grounded = (GROUNDED,) if case.category in GROUNDED_CATEGORIES else ()
+        return (*own, *grounded, PERSONALITY) if own else grounded
 
     # One case
 
-    def _run_case(self, case, judge):
+    def _run_case(self, case):
         """The case's first attempt, why the run must stop after it (None to go on), and, when the retry rule wants
         it (`retry_wanted`), what `_retry` needs: the filled case, its criteria and the turn's estimate (else None).
         Raises `BudgetExceeded` before the turn when the case could pass the budget."""
@@ -566,13 +655,12 @@ class Command(BaseCommand):
         own = judged_criteria(case)
         # The personality criterion rides on a judgement the case already has; it never adds a call (FR60). The
         # grounded one rides on it too, after the case's own, and is asked alone only of a case of its categories
-        # without judged criteria (FR105); a retry never asks it
-        grounded = (GROUNDED,) if case.category in GROUNDED_CATEGORIES else ()
-        criteria = (*own, *grounded, PERSONALITY) if own else grounded
-        retry_criteria = (*own, PERSONALITY) if own else ()
+        # without judged criteria (FR105); a retry never asks it. A sample run asks each case once (story 22.1)
+        criteria = self._first_criteria(case)
+        retry_criteria = (*own, PERSONALITY) if own and not self.sample else ()
         estimate = self._turn_estimate(filled, criteria)
         self.budget.require(estimate, f'case {case.id}')
-        first, stopped = self._attempt(case, filled, criteria, judge, retry=False)
+        first, stopped = self._attempt(case, filled, criteria, retry=False)
         run = CaseRun(
             **base,
             question=asked(filled),
@@ -589,12 +677,14 @@ class Command(BaseCommand):
             complexity=first.complexity,
             model=first.model,
             route=first.route,
+            judge=first.judge,
+            second=first.second,
         )
         if stopped or not retry_criteria or not retry_wanted(run.first_checks()):
             return run, stopped, None
         return run, None, (filled, retry_criteria, estimate)
 
-    def _retry(self, run, case, judge, filled, criteria, estimate):
+    def _retry(self, run, case, filled, criteria, estimate):
         """The case asked again, Clio and the judge, until `settled` says its outcome, at most `MAX_ATTEMPTS`
         attempts in all; a retry the budget refuses stops the retries and leaves the case failed, never in error."""
         retries, refused = [], None
@@ -606,13 +696,13 @@ class Command(BaseCommand):
             except BudgetExceeded as error:
                 refused = str(error)
                 break
-            attempt, refused = self._attempt(case, filled, criteria, judge, retry=True)
+            attempt, refused = self._attempt(case, filled, criteria, retry=True)
             retries.append(attempt)
             if refused:
                 break
         return replace(run, retries=tuple(retries), retry_refused=refused)
 
-    def _attempt(self, case, filled, criteria, judge, retry):
+    def _attempt(self, case, filled, criteria, retry):
         """One attempt of the case: one turn, its deterministic checks and, when it has judged criteria, one judge call.
         Returns the `Attempt` and, for the first attempt, why the run must stop (the budget cannot fit its judgement),
         or, for a retry, why the budget refused judging it: the retry's judged criteria are then failed, not in
@@ -715,9 +805,21 @@ class Command(BaseCommand):
             ),
             criteria=criteria,
         )
+        # The judge the route picks (FR128, AD-23): the strong one only for a turn the strong model answered
+        judge = judge_model_for(
+            found['route'],
+            found['model'] is not None,
+            default=settings.EVAL_JUDGE_MODEL,
+            strong=settings.EVAL_JUDGE_MODEL_STRONG,
+        )
+        # In a sample run the other judge grades the same answer too (story 22.1)
+        other = next((model for model in self._judge_models() if model != judge), None) if self.sample else None
         what = f'judging a retry of case {case.id}' if retry else f'judging case {case.id}'
+        estimate = self._judge_estimate(request, judge)
+        if other is not None:
+            estimate += self._judge_estimate(request, other)
         try:
-            budget.require(self._judge_estimate(request), what)
+            budget.require(estimate, what)
         except BudgetExceeded as error:
             if retry:
                 # A retry the budget refuses leaves the case failed, never in error
@@ -725,15 +827,20 @@ class Command(BaseCommand):
             return done(
                 checks, (*verdicts, *_errors(criteria, 'not judged: the run budget ran out')), str(error), **answered
             )
-        return done(checks, (*verdicts, *self._judge(judge, request)), **answered)
+        judged = self._judge(judge, request)
+        second = None
+        if other is not None:
+            split = _split((*verdicts, *self._judge(other, request)))
+            second = SecondJudgement(judge=other, **split)
+        return done(checks, (*verdicts, *judged), judge=judge, second=second, **answered)
 
-    def _judge(self, judge, request):
+    def _judge(self, model, request):
         criteria = request.criteria
         try:
-            judgement = judge.judge(request)
+            judgement = self.judges[model].judge(request)
         except Exception as error:  # A judge that fails is an error, never a pass (AD-23)
             return _errors(criteria, f'the judge raised {type(error).__name__}')
-        self.budget.add(JUDGING, judgement.usages)
+        self.budget.add(JUDGING, judgement.usages, judge=model)
         if len(judgement.checks) != len(criteria):
             returned = len(judgement.checks)
             return _errors(criteria, f'the judge returned {returned} verdicts for {len(criteria)} criteria')

@@ -28,6 +28,7 @@ from evals.judge import (
     JudgePriceMissing,
     JudgeRequest,
     build_judge,
+    judge_model_for,
     judged_criteria,
 )
 from evals.scripted import ScriptedJudge
@@ -446,7 +447,8 @@ def test_the_default_judge_is_priced_for_evaluation_only(monkeypatch):
     monkeypatch.setenv('ANTHROPIC_PRICE_STRONG_INPUT_USD_PER_MTOK', '5')
     monkeypatch.setenv('ANTHROPIC_PRICE_STRONG_OUTPUT_USD_PER_MTOK', '25')
 
-    module = _load_settings(monkeypatch, **SETTINGS)
+    # The strong judge must not be the strong model (story 22.1)
+    module = _load_settings(monkeypatch, EVAL_JUDGE_MODEL_STRONG='claude-sonnet-5-5', **SETTINGS)
 
     # With its known cache rates (story 19.1)
     assert module.EVAL_PRICES.price_for('claude-sonnet-5-5') == ModelPrice(
@@ -612,3 +614,123 @@ def test_the_judges_cache_tokens_are_kept_and_priced():
     assert (usage.input_tokens, usage.cache_write_tokens, usage.cache_read_tokens) == (1000, 0, 5000)
     # PRICES has no cache rate: the whole call at the ceiling, its cache reads at the highest input rate
     assert judgement.cost_eur == Decimal('0.003') + Decimal(5000) * 2 / 1_000_000
+
+
+# Story 22.1 (FR128, AD-23): the strong judge, chosen from the route
+
+
+STRONG_JUDGE = 'claude-opus-5-5'
+
+
+@pytest.mark.parametrize(
+    ('route', 'answered', 'expected'),
+    [
+        ('complex', True, STRONG_JUDGE),
+        # The route chose the strong model, but no model was called: it did not answer
+        ('complex', False, MODEL),
+        ('simple', True, MODEL),
+        ('router_off', True, MODEL),
+        ('capped', True, MODEL),
+        ('strong_limit', True, MODEL),
+        (None, False, MODEL),
+    ],
+)
+def test_the_judge_is_chosen_from_the_route(route, answered, expected):
+    assert judge_model_for(route, answered, default=MODEL, strong=STRONG_JUDGE) == expected
+
+
+def test_every_route_has_a_judge_and_only_complex_takes_the_strong_one():
+    from assistant.core.turn import ROUTES
+
+    strong = {route for route in ROUTES if judge_model_for(route, True, default=MODEL, strong=STRONG_JUDGE) != MODEL}
+    assert strong == {'complex'}
+
+
+def test_the_router_s_route_picks_the_judge_never_the_provider_s_model_id():
+    """Offline: the router stage writes the route, and the judge follows it; the dated id a response names plays no
+    part (the router has the strong model as the settings name it)."""
+    from assistant.core.stages.router import Router
+    from tests.test_router import _turn
+
+    router = Router(True, 'claude-haiku-5-5', 'claude-sonnet-5-5')
+    complex_turn = router(_turn(complexity='complex')).turn
+    simple_turn = router(_turn(complexity='simple')).turn
+    off_turn = Router(False, 'claude-haiku-5-5', 'claude-sonnet-5-5')(_turn(complexity='complex')).turn
+
+    def judge(turn):
+        return judge_model_for(turn.route, True, default=MODEL, strong=STRONG_JUDGE)
+
+    assert (judge(complex_turn), judge(simple_turn), judge(off_turn)) == (STRONG_JUDGE, MODEL, MODEL)
+
+
+def test_build_judge_builds_the_strong_judge_when_asked(settings):
+    settings.EVAL_JUDGE_MODEL = MODEL
+    settings.EVAL_JUDGE_MODEL_STRONG = STRONG_JUDGE
+    settings.EVAL_PRICES = Prices(
+        per_model={**PRICES.per_model, STRONG_JUDGE: ModelPrice(Decimal('4'), Decimal('20'))}, usd_to_eur=Decimal(1)
+    )
+    settings.CONFIDENTIAL_TERMS = TERMS
+
+    assert build_judge(model=STRONG_JUDGE, client=FakeClient(_response())).model == STRONG_JUDGE
+    assert build_judge(client=FakeClient(_response())).model == MODEL
+
+
+def test_an_unpriced_strong_judge_names_its_own_price_settings(settings):
+    settings.EVAL_JUDGE_MODEL = MODEL
+    settings.EVAL_JUDGE_MODEL_STRONG = 'claude-unpriced-1'
+    settings.EVAL_PRICES = PRICES
+
+    with pytest.raises(JudgePriceMissing, match='EVAL_JUDGE_STRONG_PRICE_INPUT_USD_PER_MTOK'):
+        build_judge(model='claude-unpriced-1', client=FakeClient())
+
+
+def test_the_strong_judge_defaults_to_opus_at_its_list_price(monkeypatch):
+    module = _load_settings(monkeypatch, **SETTINGS)
+
+    assert module.EVAL_JUDGE_MODEL_STRONG == 'claude-opus-5-5'
+    assert module.EVAL_PRICES.price_for('claude-opus-5-5') == ModelPrice(
+        Decimal('4'), Decimal('20'), Decimal('5'), Decimal('0.20')
+    )
+    # The visitors' cap never prices it
+    assert 'claude-opus-5-5' not in module.MODEL_PRICES.per_model
+
+
+def test_a_strong_judge_that_is_the_strong_model_stops_startup(monkeypatch):
+    with pytest.raises(ImproperlyConfigured, match='judge its own answers'):
+        _load_settings(
+            monkeypatch,
+            EVAL_JUDGE_MODEL_STRONG='claude-sonnet-5-5',
+            **SETTINGS,
+            ANTHROPIC_MODEL_STRONG='claude-sonnet-5-5',
+        )
+
+
+def test_an_empty_strong_judge_stops_startup(monkeypatch):
+    with pytest.raises(ImproperlyConfigured, match='EVAL_JUDGE_MODEL_STRONG'):
+        _load_settings(monkeypatch, EVAL_JUDGE_MODEL_STRONG=' ', **SETTINGS)
+
+
+def test_the_strong_judge_takes_its_own_prices(monkeypatch):
+    module = _load_settings(
+        monkeypatch,
+        EVAL_JUDGE_MODEL_STRONG='claude-other-2',
+        EVAL_JUDGE_STRONG_PRICE_INPUT_USD_PER_MTOK='6',
+        EVAL_JUDGE_STRONG_PRICE_OUTPUT_USD_PER_MTOK='30',
+        **SETTINGS,
+    )
+    price = module.EVAL_PRICES.price_for('claude-other-2')
+    assert (price.input_usd_per_mtok, price.output_usd_per_mtok) == (Decimal('6'), Decimal('30'))
+
+
+def test_both_judges_naming_one_model_at_two_prices_stop_startup(monkeypatch):
+    with pytest.raises(ImproperlyConfigured, match='same model at two prices'):
+        _load_settings(
+            monkeypatch,
+            EVAL_JUDGE_MODEL='claude-other-2',
+            EVAL_JUDGE_PRICE_INPUT_USD_PER_MTOK='6',
+            EVAL_JUDGE_PRICE_OUTPUT_USD_PER_MTOK='30',
+            EVAL_JUDGE_MODEL_STRONG='claude-other-2',
+            EVAL_JUDGE_STRONG_PRICE_INPUT_USD_PER_MTOK='7',
+            EVAL_JUDGE_STRONG_PRICE_OUTPUT_USD_PER_MTOK='30',
+            **SETTINGS,
+        )

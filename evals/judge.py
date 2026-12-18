@@ -37,7 +37,12 @@ each, so the run's budget check before the next case must allow for that much, n
 `GROUNDED` the grounded criterion's (FR105), which it adds on the first attempt of the `GROUNDED_CATEGORIES` cases.
 
 `build_judge()` builds the judge from settings and raises `JudgePriceMissing` before any client exists when the judge
-model has no price. `ScriptedJudge`, in `evals.scripted`, is the offline tier's judge.
+model has no price; `build_judge(model=settings.EVAL_JUDGE_MODEL_STRONG)` builds the strong judge the same way.
+`ScriptedJudge`, in `evals.scripted`, is the offline tier's judge.
+
+Phase 6 (FR128, AD-23; story 22.1): `judge_model_for` picks the judge of one attempt from the router's route: the
+strong judge (`EVAL_JUDGE_MODEL_STRONG`) when the route sent the turn to the strong model and that model was called,
+`EVAL_JUDGE_MODEL` otherwise. Never from the `Usage`'s model id, which is the provider's dated name.
 """
 
 import hashlib
@@ -57,6 +62,7 @@ from assistant.adapters.anthropic_usage import usage_of
 from assistant.core.confidential import mask
 from assistant.core.ports import Usage
 from assistant.core.pricing import Prices, UnknownModelError, priced_eur
+from assistant.core.turn import ROUTE_COMPLEX
 from evals.cases import Case, Exchange
 from evals.checks import ERROR, FAILED, JUDGED, PASSED, CheckResult
 
@@ -365,15 +371,30 @@ class ClaudeJudge:
         return priced_eur(usage, self._prices)
 
 
-def require_price(model: str, prices: Prices) -> None:
-    """Raises `JudgePriceMissing` when `prices` has no price for `model`."""
+def require_price(model: str, prices: Prices, prefix: str = 'EVAL_JUDGE') -> None:
+    """Raises `JudgePriceMissing` when `prices` has no price for `model`, naming the `prefix` judge's price settings."""
     try:
         prices.price_for(model)
     except UnknownModelError:
         raise JudgePriceMissing(
-            f'The judge model {model!r} has no configured price: set EVAL_JUDGE_PRICE_INPUT_USD_PER_MTOK and '
-            'EVAL_JUDGE_PRICE_OUTPUT_USD_PER_MTOK'
+            f'The judge model {model!r} has no configured price: set {prefix}_PRICE_INPUT_USD_PER_MTOK and '
+            f'{prefix}_PRICE_OUTPUT_USD_PER_MTOK'
         ) from None
+
+
+def judge_model_for(route: str | None, answered: bool, *, default: str, strong: str) -> str:
+    """The judge of one attempt (FR128, AD-23): `strong` when the router's `route` sent the turn to the strong model
+    (`complex`) and a model was called (`answered`), so the strong model answered; `default` otherwise: the cheap
+    model answered (`router_off`, `simple`, `capped`, `strong_limit`), or nothing did. Read from the route, never from
+    the model id the provider returned."""
+    return strong if route == ROUTE_COMPLEX and answered else default
+
+
+def price_prefix(model: str) -> str:
+    """The prefix of the price settings of the judge named `model`: the strong judge's when it is only that one."""
+    if model == settings.EVAL_JUDGE_MODEL_STRONG and model != settings.EVAL_JUDGE_MODEL:
+        return 'EVAL_JUDGE_STRONG'
+    return 'EVAL_JUDGE'
 
 
 def build_client(api_key: str) -> anthropic.Anthropic:
@@ -381,12 +402,14 @@ def build_client(api_key: str) -> anthropic.Anthropic:
     return anthropic.Anthropic(api_key=api_key, timeout=TIMEOUT_SECONDS, max_retries=0)
 
 
-def build_judge(*, client=None, sleep: Callable[[float], None] = time.sleep) -> ClaudeJudge:
-    """The judge from settings: `EVAL_JUDGE_MODEL`, priced with `EVAL_PRICES`, masking with `CONFIDENTIAL_TERMS`,
-    calling with `ANTHROPIC_API_KEY`. Raises `JudgePriceMissing` before any client is built when the model has no
-    price, and ValueError when the key is empty and no `client` is given."""
-    model, prices = settings.EVAL_JUDGE_MODEL, settings.EVAL_PRICES
-    require_price(model, prices)
+def build_judge(*, model: str | None = None, client=None, sleep: Callable[[float], None] = time.sleep) -> ClaudeJudge:
+    """The judge from settings: `model` (`EVAL_JUDGE_MODEL` when None, or `EVAL_JUDGE_MODEL_STRONG`), priced with
+    `EVAL_PRICES`, masking with `CONFIDENTIAL_TERMS`, calling with `ANTHROPIC_API_KEY`. Raises `JudgePriceMissing`
+    before any client is built when the model has no price, and ValueError when the key is empty and no `client` is
+    given."""
+    model = settings.EVAL_JUDGE_MODEL if model is None else model
+    prices = settings.EVAL_PRICES
+    require_price(model, prices, price_prefix(model))
     if client is None:
         if not settings.ANTHROPIC_API_KEY:
             raise ValueError('ANTHROPIC_API_KEY is empty: set it to call the judge')
