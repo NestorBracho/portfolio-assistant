@@ -666,7 +666,8 @@ core alone, so it measured another system than production's), never a pass.
 
 `.github/workflows/evals.yml` runs the live tier as the job `live-evals`, the check `main`'s protection will require
 once story 10.2 sets the thresholds (FR34, FR35, story 9.3; see step 3 below). It runs on every pull request to
-`main`, every Monday at 05:17 UTC on `main`, and by hand (Actions, Evaluations, Run workflow), when it measures the
+`main`, every Monday at 05:17 UTC on `main` (paused from 2026-12-18 until phase 6 closes, to keep the eval budget for
+Epics 22 and 23; the workflow's comment says how to restore it), and by hand (Actions, Evaluations, Run workflow), when it measures the
 branch chosen there (`main` by default) with the cases chosen there: `gating` (the default), `pending` or `contact`. Only a
 gating run reports as `live-evals`; the others go by `evals-pending` and `evals-contact`, so they never satisfy the
 required check. Pull

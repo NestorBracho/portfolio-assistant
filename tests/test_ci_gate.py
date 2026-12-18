@@ -287,13 +287,14 @@ def test_the_workflow_lives_where_the_gate_says_and_is_one_of_its_paths():
 def test_the_workflow_runs_on_pull_requests_to_main_weekly_and_by_hand_never_on_push():
     triggers = _triggers(_workflow())
 
-    assert set(triggers) == {'pull_request', 'schedule', 'workflow_dispatch'}
+    # The weekly schedule is paused until phase 6 closes (2026-12-18); restoring it restores these two lines:
+    # {'pull_request', 'schedule', 'workflow_dispatch'} and triggers['schedule'] == [{'cron': '17 5 * * 1'}]
+    assert set(triggers) == {'pull_request', 'workflow_dispatch'}
     # GitHub's default activity types, and ready_for_review: marking a draft ready runs the live tier
     assert triggers['pull_request'] == {
         'branches': ['main'],
         'types': ['opened', 'synchronize', 'reopened', 'ready_for_review'],
     }
-    assert triggers['schedule'] == [{'cron': '17 5 * * 1'}]
     code = [line.split('#')[0] for line in WORKFLOW_FILE.read_text(encoding='utf-8').splitlines()]
     assert not any('pull_request_target' in line for line in code)
     assert not any('paths' in (options or {}) for options in triggers.values() if isinstance(options, dict))

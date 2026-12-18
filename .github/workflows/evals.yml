@@ -15,8 +15,10 @@ on:
     branches: [main]
     # GitHub's default three, and ready_for_review: a draft's runs pass without a provider, so marking it ready runs it
     types: [opened, synchronize, reopened, ready_for_review]
-  schedule:
-    - cron: '17 5 * * 1'  # Mondays at 05:17 UTC; a failure fails the workflow, so GitHub notifies Nestor
+  # The weekly run (Mondays at 05:17 UTC) is paused from 2026-12-18 until phase 6 closes, to keep the eval budget for
+  # Epics 22 and 23, whose pull request and baseline runs measure main anyway. To restore it, put back:
+  #   schedule:
+  #     - cron: '17 5 * * 1'  # a failure fails the workflow, so GitHub notifies Nestor
   workflow_dispatch:
     inputs:
       cases:
