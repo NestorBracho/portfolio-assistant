@@ -591,6 +591,10 @@ if EVAL_JUDGE_MODEL_STRONG == ANTHROPIC_MODEL_STRONG:
     )
 EVAL_RUN_BUDGET_EUR = _decimal('EVAL_RUN_BUDGET_EUR', '1', positive=True)
 EVAL_IN_CI = env.bool('CI', default=False)
+# Story 22.2 (AD-55): the evaluation workspace's Anthropic key, passed for a run of `replay_conversations` on the
+# instance and never kept in production's .env. The command refuses to start without it, or when it is production's
+# ANTHROPIC_API_KEY, so a replay never spends the visitors' budget
+REPLAY_ANTHROPIC_API_KEY = env.str('REPLAY_ANTHROPIC_API_KEY', default='').strip()
 
 
 def _judge_price(model_id, prefix='EVAL_JUDGE'):

@@ -247,6 +247,7 @@ RETRIEVAL = 'Retrieval, answered messages only'
 TOOLS = 'Tool use, per tool'
 GUARDRAILS = 'Guardrails, all reasons (nearest rank)'
 READING = 'Reading context, all reasons'
+CACHES = 'Caches and routes, all reasons (nearest rank)'
 LEADS = 'Leads against conversations'
 
 
@@ -351,6 +352,8 @@ def test_the_first_five_sections_of_a_phase_1_range_are_unchanged(known_set):
         + section(output, GUARDRAILS)
         + '\n\n'
         + section(output, READING)
+        + '\n\n'
+        + section(output, CACHES)
         + '\n\n'
         + section(output, LEADS)
     )
@@ -562,3 +565,27 @@ def test_the_guardrails_section_reads_no_text_and_prints_names_only(guarded_set)
     for query in queries.captured_queries:
         assert '"question"' not in query['sql'].lower()
     assert QUESTION not in output and ANSWER not in output
+
+
+# --- Story 22.2: caches and routes, from the stored outcomes ---
+
+
+def test_the_caches_and_routes_read_the_stored_outcomes_and_print_no_key():
+    conversation = Conversation.objects.create()
+    stored = message(conversation, DAY, latency_ms=900)
+    Message.objects.filter(pk=stored.pk).update(
+        route='router_off', cache_lookup='miss', embedding_cache='miss', cache_keys=['answer:secret-key']
+    )
+    hit = message(conversation, DAY + timedelta(minutes=1), latency_ms=40)
+    Message.objects.filter(pk=hit.pk).update(
+        model_id=None, route='router_off', cache_lookup='hit', embedding_cache='hit'
+    )
+
+    output = baseline_report('--start', '2026-11-10', '--end', '2026-11-10')
+
+    assert value(output, 'answer cache hit rate') == '1 (50.0 %)'
+    assert value(output, 'embedding cache hit rate') == '1 (50.0 %)'
+    assert value(output, 'model claude-haiku-5-5') == '1 (50.0 %)'
+    assert value(output, 'route router_off') == '2 (100.0 %)'
+    assert value(output, 'answer cache hit p95') == '40 ms'
+    assert 'secret-key' not in output and QUESTION not in output

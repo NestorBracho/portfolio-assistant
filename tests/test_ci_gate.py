@@ -93,6 +93,9 @@ def test_a_change_to_a_behaviour_path_runs_live(path):
         'evals/management/commands/export_judge_review.py',
         'evals/management/commands/compare_judge_review.py',
         'evals/management/commands/guard_report.py',
+        # Story 22.2: the replay reads stored conversations on the instance and never runs in the live tier
+        'evals/replay.py',
+        'evals/management/commands/replay_conversations.py',
         'assistant/api/views.py',
         'assistant/api/serializers.py',
         'assistant/api/throttling.py',
@@ -121,6 +124,8 @@ def test_every_evals_file_is_either_live_or_named_as_not_live():
         'evals/management/commands/export_judge_review.py',
         'evals/management/commands/compare_judge_review.py',
         'evals/management/commands/guard_report.py',
+        'evals/replay.py',
+        'evals/management/commands/replay_conversations.py',
     }
     tracked = subprocess.run(
         ['git', 'ls-files', 'evals'], cwd=ROOT, capture_output=True, text=True, check=True
