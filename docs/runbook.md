@@ -893,3 +893,77 @@ minutes without a call to that prompt), so it never credits a read that two diff
 shared: production, whose visitors share the fixed block when they come within five minutes of each other, may read it
 a little more often. What was never stored is not replayed: the page title,
 the text of the reading context and the memory state.
+
+## Comparing the two models (phase 6, story 22.4)
+
+`compare_models` is the paired comparison FR127 decides the router with (AD-53, ADR 12). It asks every case of
+`evals/cases.yaml` that expects the complex label (the twelve of story 19.3, `pending` or not) through production's
+pipeline, once with the router on (the strong arm) and, for each case the router sent to the strong model, once with
+the router off (the cheap arm), and has both answers judged by `EVAL_JUDGE_MODEL_STRONG` (Opus), so a difference
+between the arms is the model's, not the judge's. No retry. A case the router did not send to the strong model is
+reported unpaired, with its route and label, and costs no cheap turn and no judgement. It writes nothing to any
+database and only reads the index, as `run_evals` does. It is never a gating run: it exits 0 whatever the figures, and
+1 only when it refused to start or stopped before every case ran. It is a command of its own, not a `run_evals` flag:
+a change to `run_evals` calls the providers on every pull request, and the comparison is run by hand.
+
+**When.** After Opus's agreement reached 90 % (story 22.1's sample) and in the same month as the router-on baseline of
+story 23.1 (decided 2026-12-14): January 2027, once the evaluation budget is topped up.
+
+**What it costs.** About 1 EUR a run, from story 22.1's figures: 24 Opus judgements at about 0.024 EUR each (twice
+Sonnet's measured 0.0122), 12 Sonnet answers at about 0.025 EUR, and a few cents for Haiku's answers, the classifier
+and the embeddings. FR127 pools the runs: three runs, as the baseline runs three times, are about 3 EUR. A case the
+router does not send to Sonnet costs one turn and nothing else. Before any call the command prints two figures for the
+run, with every call made once and with every retry, both far above that (a token per character, every output at its
+cap), and the most one step can cost; it refuses to start when the first plus one step passes `EVAL_RUN_BUDGET_EUR`,
+since the budget's check before each step could otherwise stop it before its last case. So set
+`EVAL_RUN_BUDGET_EUR` for the run at what `--estimate-only` asks for, and let the evaluation workspace's monthly limit,
+set to the expected spend plus a margin, be the hard stop.
+
+1. Build the index of the commit to measure in a database that is not production's, and set the evaluation
+   workspace's `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY` and `CONFIDENTIAL_TERMS`, as for a local `run_evals`
+   ([Running the live evaluation tier](#running-the-live-evaluation-tier), steps 1 and 2). The router's switch in
+   `.env` does not matter: each arm sets its own.
+2. The estimate, which makes no call:
+
+   ```sh
+   python manage.py compare_models --estimate-only
+   ```
+
+   It prints the cases (and any skipped: a placeholder without a term), the two totals, the step and the budget the
+   run needs (the first total plus the step). Set `EVAL_RUN_BUDGET_EUR` in the shell for the run to at least that,
+   rounded up.
+3. Three runs, each to its own report:
+
+   ```sh
+   python manage.py compare_models --report eval-output/comparison-1.json --summary eval-output/comparison-1.md
+   python manage.py compare_models --report eval-output/comparison-2.json --summary eval-output/comparison-2.md
+   python manage.py compare_models --report eval-output/comparison-3.json --summary eval-output/comparison-3.md
+   ```
+
+   Each summary shows the two arms side by side, case by case (the model and route, each criterion's verdict, grounded,
+   personality, cost and latency, then both answers), and FR127's conditions 1 to 4 for that run alone. A run that
+   stops (`status: partial`) is reported and pooled as partial and never meets the conditions: fix the cause (the
+   budget, the workspace limit) and run it again.
+4. Pool them, without any call or key:
+
+   ```sh
+   python manage.py compare_models --pool eval-output/comparison-1.json eval-output/comparison-2.json eval-output/comparison-3.json
+   ```
+
+   It prints FR127's conditions 1 to 4 pooled over the runs: one judge for both arms; the cases labelled complex in each
+   run (ten or more each) and the suite's makeup (twelve or more, six per language); the one-sided 90 % test on the
+   difference of two proportions (pooled-variance z test, a gain when z is above 1.2816) for the `facts` criteria (the
+   complex cases' own judged criteria) and for `grounded`; both arms' personality pass rates (the strong one no lower);
+   and both arms' cost and p95 over the paired cases. Only pass and fail count in a rate; a verdict in error or not
+   judged is counted apart, and a pair where either arm raised or was not answered by its own model is left out of
+   every figure and counted on a line of its own, so both arms are always measured on the same questions. It refuses
+   reports of different models, judges or judge instructions, and a run given twice. Copy the figures into ADR 12;
+   conditions 5 and 6 come from the router-on runs of `run_evals` and from `replay_conversations` (story 23.2).
+
+   The test counts every criterion as an independent trial, as FR127 states it, though three runs repeat the same
+   twelve cases and a case has two or three criteria: its p-value is optimistic. Record z and p beside the rates in
+   ADR 12, and read a gain just above the critical value with that caution.
+
+The p95 is measured from where it runs, with the providers' real latency; each arm has its own in-memory embedding
+cache, so the arm asked second is not faster for it. Both arms share the provider's prompt cache within their own
+model, as production's visitors do.
