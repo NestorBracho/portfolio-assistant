@@ -1214,6 +1214,23 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   live run cancelled while its containers started, and Nestor merged it as admin with bypassing allowed for that one
   merge, then restored. The risk taken, untested live as a pair, was small: each passed its own run (118/135 and
   113/135) and the next live run measures `main` with both. Source: PR #141; runs 50273154411, 50273156906, 50295097162.
+- **Measuring a semantic cache needs no language model.** Whether close questions could share an answer is a
+  question about embeddings: the first questions and the look-alike pairs are embedded with Voyage, the processor that
+  already embedded them, and compared in memory. So `replay_conversations --semantic` needs no Claude key and costs a
+  fraction of a cent, while the evaluation workspace's budget is nearly spent until its January top-up
+  (the weekly live run is paused until phase 6 closes). Source: evals/semantic.py; story 22.3.
+- **A semantic cache only earns its place beyond the exact one.** Every exact repeat is also a semantic hit, so a
+  threshold "that still gives hits" would pass on hits the exact answer cache already gets. The evaluation counts the
+  hits beyond the exact ones apart, and proposes a threshold only when there are some. Source: evals/semantic.py,
+  `propose`; story 22.3.
+- **The threshold is set by the hardest pair, so the hard pairs are the point.** ADR 12's rule puts the threshold just
+  above the most similar pair of different meaning; one word that changes the question ("for the WMS" against "before
+  the WMS", "with Django" against "without") can sit higher than any paraphrase. A pair the rule finds too close is the
+  measured no, not a pair to delete. Source: evals/semantic_pairs.yaml; story 22.3.
+- **Which files a change touches decides what it costs.** A pull request that touches a live path runs the live
+  evaluation, about 2 EUR. Story 22.3 was built in files the gate calls not live (a new module beside the replay, the
+  pairs, the command, tests and docs), each new `evals/` file named as not live in the gate's test, so it reviews for
+  free. Source: evals/ci.py, tests/test_ci_gate.py; story 22.3.
 - **A requirement can name a flag that would cost more to build than to run.** AD-27 wrote the comparison as
   `run_evals --compare-models`. But `run_evals` is a live path: any pull request touching it runs the paid live check,
   about 2 EUR, and the evaluation budget had about 7.5 EUR left until January. So the comparison became a command of its

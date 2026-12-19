@@ -894,6 +894,62 @@ shared: production, whose visitors share the fixed block when they come within f
 a little more often. What was never stored is not replayed: the page title,
 the text of the reading context and the memory state.
 
+## Evaluating the semantic cache
+
+Story 22.3 (FR122, ADR 12, AD-55): `replay_conversations --semantic` measures whether a cache of *close* questions
+could ever be safe. It is never served in phase 6; this only says whether a later story should. It reads the same
+conversations as the replay, replays no turn and calls no Claude model: it embeds each conversation's first question
+that a cache could have answered (not a trigger, no page events before it, not asking to be remembered) and both
+sides of every look-alike pair in `evals/semantic_pairs.yaml`, through production's embedding cache over an in-memory
+store (never Redis). It prints counts and figures only, never a question.
+
+It needs only the instance's own `VOYAGE_API_KEY`, already in `.env`: the processor that embedded those questions when
+they were asked. No Anthropic key, neither production's nor the evaluation workspace's; `REPLAY_ANTHROPIC_API_KEY` is
+not read. One batched Voyage call (or a few, 128 texts each) for a few hundred short texts costs a small fraction of a
+cent; the command prints the most it can cost first and refuses to start above `--max-spend-eur` (default
+`EVAL_RUN_BUDGET_EUR`).
+
+1. Open a shell on the host and go to `/opt/portfolio-assistant` as in [the replay](#replaying-the-stored-conversations),
+   steps 1 and 2. The estimate, with no call:
+
+   ```sh
+   $COMPOSE exec cron python manage.py replay_conversations --semantic --estimate-only
+   ```
+
+2. The run:
+
+   ```sh
+   $COMPOSE exec cron python manage.py replay_conversations --semantic
+   ```
+
+   `--limit N` takes the oldest N conversations, as the replay does. `--runs`, `--router` and `--no-prompt-cache-*`
+   are the replay's and are refused here.
+
+3. Read the output:
+   - **What was embedded**: conversations read, first questions counted and left out by rule, texts embedded and how
+     many Voyage embedded (a repeated text is embedded once), the entries' lifetime (`ANSWER_CACHE_TTL_S`).
+     The estimate before it already shows the first questions left out by rule, so `--estimate-only` says how many
+     will be counted.
+   - **Look-alike pairs**: per language, the highest similarity of a pair of *different* meaning and the lowest of a
+     pair of the *same* meaning, each with the pair's id (published text), and the threshold that language alone would
+     set. The higher of the two sets the threshold.
+   - **Candidate thresholds**, 0.80 to 0.99 and the proposed one: the would-be hits on the first questions (in stored
+     order: a question hits when an entry from less than `ANSWER_CACHE_TTL_S` before, on the same page language and
+     path, has the same question once normalised or is at least that similar; a miss becomes an entry, a hit stores
+     nothing), how many of those hits are beyond exact (hits the exact answer cache alone, simulated apart, would not
+     have given), the wrong hits on the pairs per language, and the same-meaning pairs it would catch per language.
+   - **ADR 12's rule**: the smallest step of 0.001 strictly above the highest different-meaning similarity, in either
+     language, proposed only when it still gives hits beyond the exact cache's; otherwise `none`, with why. That is the
+     measured no.
+
+   The would-be hits are an upper bound: the simulation keys entries on the page language and path only (not the
+   title, memory, routed model or prompt and guardrail versions, which were never stored or may have changed), and it
+   stores every first question that missed, even one production would not have stored (a refusal, a failure).
+
+4. Story 23.2 copies the proposal (or the no) and the table into ADR 12 and `docs/results-phase-6.md`. The pairs are
+   Nestor's to review: a different-meaning pair the rule finds too close may be the right answer (no threshold), never
+   a pair to delete.
+
 ## Comparing the two models (phase 6, story 22.4)
 
 `compare_models` is the paired comparison FR127 decides the router with (AD-53, ADR 12). It asks every case of

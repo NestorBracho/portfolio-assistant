@@ -26,8 +26,9 @@ configuration. This module holds everything but the command's preflight and prin
   for production, so the before, the after and production are computed one way.
 
 Never a question, an answer, a key or a stored id leaves this module: a `ReplayResult` holds counts, rows of names and
-figures, and the run's spend. Story 22.3 extends it through `replay`'s `on_turn`, which sees each replayed turn's
-stored question and its record in memory, to embed the first questions; it prints counts only too.
+figures, and the run's spend. `replay`'s `on_turn` sees each replayed turn's stored question and its record in memory,
+for a caller that needs them; story 22.3's semantic evaluation (`evals.semantic`) reads the same selection's first
+questions instead, without replaying a turn, and prints counts only too.
 """
 
 import time
