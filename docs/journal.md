@@ -32,6 +32,7 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
 | 17 Dec         | Epic 19 closed and in production: the prompts cached, questions labelled simple/complex |
 | 17 Dec         | The embedding cache (20.1) and the router, shipped off (21.1), in production           |
 | 17 Dec         | Phase 5's withheld reply proven in production; Epics 20 and 21 closed and deployed     |
+| 18 Dec         | The judge and replay tools (22.1, 22.2) in production; the weekly run paused for budget |
 
 ## Before the code: the decisions first
 
@@ -1195,6 +1196,24 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   carries its own cost, so the replay's expected spend is that cost per run with a margin, and it refuses to start a
   replay that could stop halfway, since a before without its after compares nothing. Source:
   evals/management/commands/replay_conversations.py; story 22.2.
+- **A budget is a plan, not a balance.** With 13 EUR left in the evaluation workspace on 2026-12-18, the rest of the
+  phase was priced step by step from the runs already paid (about 2 EUR a full run, 1.8 of it the judge): about 25 EUR
+  with the router left off, about 35 with it on. Three choices followed. The weekly run was paused until the phase
+  closes, since each pull request's run and Epic 23's baseline measure `main` anyway (it saves about 2 EUR a week).
+  Stories 22.3 and 22.4 are built only in files outside `LIVE_PATHS`, as a separate `compare_models` command beside
+  `run_evals` rather than a flag inside it, which a comparison that never gates allows; each saves its pull request's
+  run. And the paid measurements wait for a January top-up, so the comparison and the baseline share a month as story
+  23.2 requires. Source: evals/ci.py, .github/workflows/evals.yml; PR #140.
+- **The pause rode on a run already being paid for.** Changing the workflow is itself a live path, so pausing the
+  weekly run in a pull request of its own would have cost a run. It went into PR #140 before it was marked ready.
+  Source: .github/workflows/evals.yml; commit f8d8aea.
+- **Merging two measured pull requests without measuring them a third time.** Main requires a branch to be up to date
+  and the gate measures the whole pull request against `main`, so updating the second PR after the first merged would
+  have run the live tier again for conflicts in three docs files. Instead: the PR went back to draft (a draft's run
+  calls no provider), main was merged in and the offline checks passed on the combined code, it was marked ready, its
+  live run cancelled while its containers started, and Nestor merged it as admin with bypassing allowed for that one
+  merge, then restored. The risk taken, untested live as a pair, was small: each passed its own run (118/135 and
+  113/135) and the next live run measures `main` with both. Source: PR #141; runs 50273154411, 50273156906, 50295097162.
 
 ## Open questions for the post
 
