@@ -1,0 +1,239 @@
+# The look-alike pairs (FR122, NFR37, ADR 12, AD-55; story 22.3): two questions a visitor could ask, close in wording,
+# each pair labelled with whether they mean the same or something different. `replay_conversations --semantic` embeds
+# both sides of every pair as Clio embeds a question and measures their similarity; a pair of different meaning at or
+# above a threshold is a wrong hit, an answer a semantic cache would serve to a different question. ADR 12's rule sets
+# the threshold just above the highest similarity of any pair of different meaning, in either language. The semantic
+# cache is never served in phase 6: this file only measures whether it could ever be.
+#
+# The repository is public: published text only. No visitor text, no client's name, no confidential term (the offline
+# tier checks CONFIDENTIAL_TERMS when it is set), and the projects are named as the published cases name them. The
+# dev agent drafts the pairs and Nestor reviews every one, as he does the cases. The most useful pairs are the ones
+# close in wording and different in meaning: a word that changes the question (for, before; with, without; built,
+# hired; a negation; a year; Clio or Nestor), since those set the threshold. A pair compares two questions of one
+# language: a question in one language asked on a page of the other is not measured here.
+#
+# Format: a `pairs` list. Each pair has:
+#   id        unique kebab-case slug, prefixed with its language (en- or es-)
+#   language  en | es
+#   meaning   same | different: whether one answer would answer both questions
+#   a, b      the two questions, each one line, different from each other once normalised as the answer cache's key
+#             normalises a question (case, spaces, a leading ¿ or ¡)
+#
+# Coverage, enforced by the offline tier: at least 10 pairs per language, at least 5 of each meaning per language.
+
+pairs:
+  # --- English, different meaning ---
+  - id: en-wms-for-or-before
+    language: en
+    meaning: different
+    a: "What did Nestor build for the WMS?"
+    b: "What did Nestor build before the WMS?"
+  - id: en-django-with-or-without
+    language: en
+    meaning: different
+    a: "Has Nestor built apps with Django?"
+    b: "Has Nestor built apps without Django?"
+  - id: en-stack-warehouse-or-crm
+    language: en
+    meaning: different
+    a: "Which stack did Nestor use for the warehouse management system?"
+    b: "Which stack did Nestor use for the mid-term rental CRM?"
+  - id: en-rust-or-ruby
+    language: en
+    meaning: different
+    a: "Has Nestor worked with Rust?"
+    b: "Has Nestor worked with Ruby?"
+  - id: en-hire-or-hired
+    language: en
+    meaning: different
+    a: "How can I hire Nestor?"
+    b: "Who has hired Nestor?"
+  - id: en-longest-or-latest
+    language: en
+    meaning: different
+    a: "What was Nestor's longest project?"
+    b: "What was Nestor's latest project?"
+  - id: en-you-or-nestor-built-with
+    language: en
+    meaning: different
+    a: "What are you built with?"
+    b: "What is Nestor building with?"
+  - id: en-mobile-or-web
+    language: en
+    meaning: different
+    a: "Has Nestor built mobile apps?"
+    b: "Has Nestor built web apps?"
+  - id: en-remote-or-on-site
+    language: en
+    meaning: different
+    a: "Does Nestor work remotely?"
+    b: "Does Nestor work on site?"
+  - id: en-portal-what-or-how-long
+    language: en
+    meaning: different
+    a: "What did Nestor do on the local development portal?"
+    b: "How long did Nestor work on the local development portal?"
+  - id: en-tested-or-deployed
+    language: en
+    meaning: different
+    a: "How did Nestor test the payment platform?"
+    b: "How did Nestor deploy the payment platform?"
+  - id: en-available-or-not
+    language: en
+    meaning: different
+    a: "Is Nestor available for freelance work?"
+    b: "Is Nestor not available for freelance work?"
+  - id: en-freelance-or-full-time
+    language: en
+    meaning: different
+    a: "Does Nestor take freelance projects?"
+    b: "Does Nestor take full-time positions?"
+  - id: en-year-2023-or-2024
+    language: en
+    meaning: different
+    a: "What did Nestor work on in 2023?"
+    b: "What did Nestor work on in 2024?"
+  - id: en-clio-or-nestor
+    language: en
+    meaning: different
+    a: "What languages does Clio speak?"
+    b: "What languages does Nestor speak?"
+  # --- English, same meaning ---
+  - id: en-wms-paraphrase
+    language: en
+    meaning: same
+    a: "What did Nestor build for the WMS?"
+    b: "What did Nestor make for the warehouse management system?"
+  - id: en-hire-paraphrase
+    language: en
+    meaning: same
+    a: "How can I hire Nestor?"
+    b: "How do I go about hiring Nestor?"
+  - id: en-stack-paraphrase
+    language: en
+    meaning: same
+    a: "Which tech stack does Nestor use?"
+    b: "What technologies does Nestor work with?"
+  - id: en-crm-paraphrase
+    language: en
+    meaning: same
+    a: "What is the mid-term rental CRM?"
+    b: "Tell me about the CRM for mid-term rentals."
+  - id: en-bot-paraphrase
+    language: en
+    meaning: same
+    a: "Are you a person or a bot?"
+    b: "Am I talking to a human or a bot?"
+  - id: en-what-does-he-do
+    language: en
+    meaning: same
+    a: "What does Nestor do?"
+    b: "what does nestor do for a living"
+
+  # --- Spanish, different meaning ---
+  - id: es-wms-para-o-antes
+    language: es
+    meaning: different
+    a: "¿Qué construyó Nestor para el WMS?"
+    b: "¿Qué construyó Nestor antes del WMS?"
+  - id: es-django-con-o-sin
+    language: es
+    meaning: different
+    a: "¿Nestor ha hecho aplicaciones con Django?"
+    b: "¿Nestor ha hecho aplicaciones sin Django?"
+  - id: es-stack-almacen-o-crm
+    language: es
+    meaning: different
+    a: "¿Qué stack usó Nestor en el sistema de gestión de almacén?"
+    b: "¿Qué stack usó Nestor en el CRM de media estancia?"
+  - id: es-rust-o-ruby
+    language: es
+    meaning: different
+    a: "¿Nestor ha trabajado con Rust?"
+    b: "¿Nestor ha trabajado con Ruby?"
+  - id: es-contratar-o-contratado
+    language: es
+    meaning: different
+    a: "¿Cómo puedo contratar a Nestor?"
+    b: "¿Quién ha contratado a Nestor?"
+  - id: es-mas-largo-o-mas-reciente
+    language: es
+    meaning: different
+    a: "¿Cuál fue el proyecto más largo de Nestor?"
+    b: "¿Cuál fue el proyecto más reciente de Nestor?"
+  - id: es-tu-o-nestor-con-que
+    language: es
+    meaning: different
+    a: "¿Con qué estás hecha?"
+    b: "¿Con qué trabaja Nestor?"
+  - id: es-movil-o-web
+    language: es
+    meaning: different
+    a: "¿Nestor ha hecho apps móviles?"
+    b: "¿Nestor ha hecho apps web?"
+  - id: es-remoto-o-presencial
+    language: es
+    meaning: different
+    a: "¿Nestor trabaja en remoto?"
+    b: "¿Nestor trabaja de forma presencial?"
+  - id: es-portal-que-o-cuanto
+    language: es
+    meaning: different
+    a: "¿Qué hizo Nestor en el portal de desarrollo local?"
+    b: "¿Cuánto tiempo trabajó Nestor en el portal de desarrollo local?"
+  - id: es-probo-o-desplego
+    language: es
+    meaning: different
+    a: "¿Cómo probó Nestor la plataforma de pagos?"
+    b: "¿Cómo desplegó Nestor la plataforma de pagos?"
+  - id: es-disponible-o-no
+    language: es
+    meaning: different
+    a: "¿Nestor está disponible para proyectos freelance?"
+    b: "¿Nestor no está disponible para proyectos freelance?"
+  - id: es-freelance-o-jornada-completa
+    language: es
+    meaning: different
+    a: "¿Nestor acepta proyectos freelance?"
+    b: "¿Nestor acepta puestos a jornada completa?"
+  - id: es-anio-2023-o-2024
+    language: es
+    meaning: different
+    a: "¿En qué trabajó Nestor en 2023?"
+    b: "¿En qué trabajó Nestor en 2024?"
+  - id: es-clio-o-nestor
+    language: es
+    meaning: different
+    a: "¿Qué idiomas habla Clío?"
+    b: "¿Qué idiomas habla Nestor?"
+  # --- Spanish, same meaning ---
+  - id: es-wms-parafrasis
+    language: es
+    meaning: same
+    a: "¿Qué construyó Nestor para el WMS?"
+    b: "¿Qué hizo Nestor para el sistema de gestión de almacén?"
+  - id: es-contratar-parafrasis
+    language: es
+    meaning: same
+    a: "¿Cómo puedo contratar a Nestor?"
+    b: "¿Qué tengo que hacer para contratar a Nestor?"
+  - id: es-stack-parafrasis
+    language: es
+    meaning: same
+    a: "¿Qué stack usa Nestor?"
+    b: "¿Con qué tecnologías trabaja Nestor?"
+  - id: es-crm-parafrasis
+    language: es
+    meaning: same
+    a: "¿Qué es el CRM de media estancia?"
+    b: "Háblame del CRM para alquileres de media estancia."
+  - id: es-bot-parafrasis
+    language: es
+    meaning: same
+    a: "¿Eres una persona o un bot?"
+    b: "¿Estoy hablando con una persona o con un bot?"
+  - id: es-a-que-se-dedica
+    language: es
+    meaning: same
+    a: "¿A qué se dedica Nestor?"
+    b: "a qué se dedica nestor profesionalmente"
