@@ -35,13 +35,26 @@ and `baseline_report`'s caches-and-routes section over its turns (hit rates per 
 and route, mean cost and p95 by model and by answer cache outcome); then the before and after side by side. Never a
 question, an answer, a key or an id. The pipeline's own INFO log lines are silenced while it runs, since they would
 read as visitors' turns in the instance's logs.
+
+The semantic cache's evaluation (story 22.3, FR122, ADR 12):
+
+    python manage.py replay_conversations --semantic [--limit N] [--max-spend-eur 2] [--estimate-only]
+
+reads the same conversations, replays no turn and calls no Claude model, so it needs no `REPLAY_ANTHROPIC_API_KEY`:
+it embeds each conversation's first question that a cache could have answered and both sides of every look-alike
+pair of `evals/semantic_pairs.yaml`, with `VOYAGE_API_KEY`, through production's embedding cache over an in-memory
+store (`evals.semantic`). It prints, for each candidate threshold, the would-be hits on those first questions (and how
+many of them the exact answer cache already gets) and the wrong hits on the pairs, then the threshold ADR 12's rule
+proposes or the measured no, and its Voyage spend. Never a question, a vector or a key. Nothing serves or stores a
+semantic hit. The replay's own options (`--runs`, `--router`, `--no-prompt-cache-*`) do not apply and are refused.
 """
 
 import argparse
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
+import yaml
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
@@ -50,11 +63,14 @@ from assistant.adapters.pgvector_knowledge import render
 from assistant.core.runner import HISTORY_LIMIT
 from assistant.core.stages.generate import MAX_MODEL_CALLS, REWRITE_CALLS, split_at_first_slot
 from assistant.persistence.baseline import render as render_sections
+from assistant.persistence.cache_store import EMBEDDING_PREFIX, Breaker, CacheStore
 from assistant.persistence.voyage_embeddings import MAX_RETRIES as EMBEDDING_RETRIES
+from assistant.persistence.voyage_embeddings import EmbeddingError, VoyageEmbeddings
 from assistant.prompts.versions import GUARDRAIL_PROMPT_PATH, canonical_tools, read_log, read_text
-from config.wiring import current_prompt, tool_definitions
+from config.wiring import build_embedding_cache, current_prompt, tool_definitions
 from evals import replay as replays
-from evals.budget import RunBudget, estimate_eur
+from evals import semantic
+from evals.budget import EMBEDDING, RunBudget, estimate_eur
 
 RUNS = ('both', replays.BEFORE_NAME, replays.AFTER_NAME)
 # The expected spend is the stored cost times this: "before" pays the full prompt on every call, and an answer differs
@@ -110,6 +126,11 @@ class Command(BaseCommand):
             '--no-prompt-cache-classifier', action='store_true', help='after: no mark on the classifier'
         )
         parser.add_argument('--estimate-only', action='store_true', help='print the estimate and make no call')
+        parser.add_argument(
+            '--semantic',
+            action='store_true',
+            help='evaluate the semantic cache on the first questions and the look-alike pairs (Voyage only)',
+        )
 
     def handle(self, *args, **options):
         limit = options['limit']
@@ -117,6 +138,8 @@ class Command(BaseCommand):
             raise CommandError('--limit must be at least 1')
         max_spend = options['max_spend_eur']
         max_spend = settings.EVAL_RUN_BUDGET_EUR if max_spend is None else max_spend
+        if options['semantic']:
+            return self._semantic(options, limit, max_spend)
         router = settings.ROUTER_ENABLED if options['router'] is None else options['router'] == 'on'
         configs = []
         if options['runs'] in ('both', replays.BEFORE_NAME):
@@ -204,6 +227,84 @@ class Command(BaseCommand):
         stopped = next((result.stopped for result in results if result.stopped is not None), None)
         if stopped is not None:
             raise CommandError(f'The replay stopped: {stopped}')
+
+    def _semantic(self, options, limit, max_spend):
+        """The semantic cache's evaluation (story 22.3): Voyage only, counts and figures only."""
+        given = [
+            flag
+            for flag, set_ in (
+                ('--runs', options['runs'] != 'both'),
+                ('--router', options['router'] is not None),
+                ('--no-prompt-cache-answering', options['no_prompt_cache_answering']),
+                ('--no-prompt-cache-classifier', options['no_prompt_cache_classifier']),
+            )
+            if set_
+        ]
+        if given:
+            raise CommandError(f'--semantic replays no turn: {", ".join(given)} does not apply')
+        estimate_only = options['estimate_only']
+        if not estimate_only and not settings.VOYAGE_API_KEY:
+            raise CommandError('The evaluation cannot start: VOYAGE_API_KEY is empty')
+        try:
+            pairs = semantic.load_pairs()
+        except (semantic.PairsError, yaml.YAMLError) as error:
+            raise CommandError(str(error)) from None
+        now = datetime.now(UTC)
+        selection = replays.read_stored(now, limit=limit)
+        questions, left_out = semantic.first_questions(selection.conversations)
+        texts = [question.question for question in questions] + [text for pair in pairs for text in (pair.a, pair.b)]
+        distinct = list(dict.fromkeys(texts))
+        prices = settings.EVAL_PRICES
+        # A token is at most one character; every attempt Voyage's client may make
+        estimate = estimate_eur(
+            prices, settings.EMBEDDING_MODEL, sum(len(text) for text in distinct), 0, EMBEDDING_RETRIES + 1
+        )
+        self._print(
+            'Semantic cache estimate',
+            [
+                ('conversations read', str(len(selection.conversations))),
+                ('left out, a message emptied', str(selection.emptied)),
+                ('left out, beyond --limit', str(selection.beyond_limit)),
+                ('first questions counted', str(len(questions))),
+                *((f'first questions left out, {rule}', str(count)) for rule, count in sorted(left_out.items())),
+                ('pairs', str(len(pairs))),
+                ('distinct texts to embed', str(len(distinct))),
+                ('most it can cost', f'{replays.eur(estimate)} (no cache hit, every retry, a token per character)'),
+                ('max spend', replays.eur(max_spend)),
+            ],
+        )
+        if estimate_only:
+            return
+        if estimate > max_spend:
+            raise CommandError(
+                f'The most it can cost, {replays.eur(estimate)}, is above --max-spend-eur {replays.eur(max_spend)}'
+            )
+        budget = RunBudget(max_spend, prices)
+        budget.require(estimate, 'the embeddings')
+        ttl = timedelta(seconds=settings.ANSWER_CACHE_TTL_S)
+        # Production's embedding cache (keys, packing, lifetime) over the replay's in-memory store: never Redis
+        cache = replays.SimulatedCache(replays.SimulatedClock(now), (EMBEDDING_PREFIX,))
+        embedding_cache = build_embedding_cache(CacheStore(cache=cache, breaker=Breaker(settings.CACHE_BREAKER_S)))
+        try:
+            embedded = semantic.embed(texts, embedding_cache, self._embedder())
+        except EmbeddingError as error:
+            raise CommandError(f'Voyage could not embed the texts: {error}') from None
+        for usage in embedded.usages:
+            budget.add(EMBEDDING, [usage])
+        sections = semantic.sections(
+            conversations=len(selection.conversations),
+            questions=questions,
+            left_out=left_out,
+            pairs=pairs,
+            embedded=embedded,
+            ttl=ttl,
+        )
+        spent = replays.spend(budget)
+        sections.append(replays.Section("Semantic cache spend (the instance's Voyage key, not a message)", spent.lines))
+        self.stdout.write(render_sections(sections))
+
+    def _embedder(self):
+        return VoyageEmbeddings(settings.EMBEDDING_MODEL, settings.EMBEDDING_DIMENSIONS, settings.VOYAGE_API_KEY)
 
     def _preflight(self) -> str:
         key = settings.REPLAY_ANTHROPIC_API_KEY
