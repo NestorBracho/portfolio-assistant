@@ -1231,6 +1231,34 @@ personal data, no client named that the log keeps anonymous. Figures go here onl
   evaluation, about 2 EUR. Story 22.3 was built in files the gate calls not live (a new module beside the replay, the
   pairs, the command, tests and docs), each new `evals/` file named as not live in the gate's test, so it reviews for
   free. Source: evals/ci.py, tests/test_ci_gate.py; story 22.3.
+- **A requirement can name a flag that would cost more to build than to run.** AD-27 wrote the comparison as
+  `run_evals --compare-models`. But `run_evals` is a live path: any pull request touching it runs the paid live check,
+  about 2 EUR, and the evaluation budget had about 7.5 EUR left until January. So the comparison became a command of its
+  own, `compare_models`, that inherits `run_evals`'s preflight, estimates and judging without editing a line of it, and
+  the pure part (pairing, the test, pooling) went beside the scoring rather than into it. The gate's own test, which
+  makes every new file under `evals/` be named live or not live, made that a deliberate choice instead of an accident.
+  Source: evals/management/commands/compare_models.py, evals/comparison.py, tests/test_ci_gate.py; story 22.4.
+- **A paired run is cheaper when the strong arm goes first.** The router decides which cases count: only a case it
+  sends to the strong model is a pair. Asking that arm first means a case labelled simple costs one turn and no
+  judgement, and both arms of a pair are judged by the same function, so a single judge is structural, not a
+  convention. Each arm keeps its own embedding cache, or the arm asked second would look faster for a reason that has
+  nothing to do with its model. Source: evals/comparison.py, `compare`; story 22.4.
+- **A bound is the right stop before a step, and the wrong total for a run.** The first version refused to start when
+  the sum of every step's worst case (every retry, a token per character) passed the run budget; for twelve cases with
+  Opus judging that sum is several times what a run costs, so it would have refused at any budget worth setting. The
+  refusal now uses the total with every call made once, plus the largest single step, since that is what the
+  per-step check can stop on; the worst-case total is printed for information. The same lesson as the replay's, in
+  another command. Source: evals/management/commands/compare_models.py, `_estimates`; story 22.4.
+- **Pool from the cases, not from the figures.** Each run's report keeps every verdict of every arm, and `--pool`
+  recounts from them, so three runs are tested as one sample of 36 pairs rather than averaged, and a figure a report
+  printed can never disagree with the pooled one. The test itself is ten lines of `statistics.NormalDist`: no SciPy
+  for one z value. Source: evals/comparison.py, `pool`, `two_proportion_test`; story 22.4.
+- **Two caches with one name are one cache.** Each arm was given "its own" in-memory embedding cache, two
+  `TimedCacheStore()`s. But Django's `LocMemCache` keeps its data in a module-level dictionary keyed by the cache's
+  name, and both took the default name, so the cheap arm, asked second, read the strong arm's embedding and looked
+  cheaper and faster than it was. A review with no stake in the design found it by reading Django's source; the fix is
+  a name per arm and a test that Voyage is asked once per arm. Source: evals/management/commands/compare_models.py;
+  story 22.4.
 
 ## Open questions for the post
 

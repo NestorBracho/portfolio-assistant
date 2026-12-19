@@ -509,8 +509,9 @@ flowchart LR
   A second measurement (AD-25) is part of the same run, budget and report, which keeps both: the run's cases and rates
   are the first's, and `second_measurement` holds the second's cases, rate, breaches and cost.
   *Phase 6:* the report records, per case, the model that answered, its route and the judge that graded it, and splits
-  the judging cost by judge. A comparison run (`--compare-models`, AD-53) answers each case the classifier labels
-  complex twice, once per model, and reports both arms side by side; it is never a gating run. The budget check's
+  the judging cost by judge. A comparison run (`compare_models`, AD-53; a command of its own since story 22.4, so
+  building it never made `run_evals`, a live path, call the providers on a pull request) answers each case the
+  classifier labels complex twice, once per model, and reports both arms side by side; it is never a gating run. The budget check's
   estimate prices a run with the router on at the strong model's and the strong judge's rates; before a comparison
   or a router-on baseline runs, its cost is estimated, and Nestor raises `EVAL_RUN_BUDGET_EUR` or the workspace's
   limit, or spreads the runs over two months (NFR39). CI's live job reads `ROUTER_ENABLED` from a GitHub Actions
@@ -1339,7 +1340,7 @@ tests/           # fakes for every port live here
 | FR123 the evaluations and the cache | `evals` `run_evals`, `config/wiring` | AD-22 |
 | FR124 the simple or complex label | `prompts/guardrail.md`, `adapters/anthropic_classifier`, `core/stages/input_guardrail` | AD-45 |
 | FR125–FR126 the router | `core/stages/router`, `adapters/anthropic_model`, `config/settings` | AD-28, AD-53 |
-| FR127–FR128 the comparison and the strong judge | `evals` (`run_evals --compare-models`, judge), ADR 12 | AD-23, AD-27, AD-53 |
+| FR127–FR128 the comparison and the strong judge | `evals` (`compare_models`, `evals/comparison.py`, judge), ADR 12 | AD-23, AD-27, AD-53 |
 | FR129–FR131 the cap's two steps | `core/stages/budget`, `core/stages/router`, `core/messages`, `docs/runbook.md` | AD-4, AD-7, AD-54 |
 | FR132 the phase 6 gate and baseline | `evals`, `docs/results-phase-6.md` | AD-25, AD-26 |
 | FR133 the replay | `evals` command `replay_conversations` | AD-7, AD-22, AD-55 |
